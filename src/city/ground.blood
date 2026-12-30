@@ -1,0 +1,81 @@
+namespace harbour
+
+// Land, quay, roads, pavements and road markings.
+
+pub fn build_ground(mut c: City) {
+    // Quay mass: top is the city floor, the south face is the harbour wall.
+    c.base.block(-150.0, -6.0, -130.0, 150.0, 0.0, SHORE_Z, paint(0.56, 0.50, 0.43))
+    // Promenade boardwalk.
+    let z: f32 = 59.0
+    let plank: u32 = 0
+    while z < 69.0 {
+        let k = if plank % 2 == 0 { 1.0 } else { 0.9 }
+        c.base.floor(-150.0, z, 150.0, z + 1.0, 0.03, surface(0.66, 0.46, 0.30, 0.8, 0.0).tint(k))
+        z += 1.0
+        plank += 1
+    }
+    c.base.block(-150.0, -0.35, 69.2, 150.0, 0.12, 70.05, paint(0.72, 0.68, 0.62))
+    ring(mut c.base)
+    cross_streets(mut c.base)
+    // Parks either side of the harbour.
+    c.base.floor(-145.0, -30.0, -112.0, 30.0, 0.02, paint(0.40, 0.55, 0.29))
+    c.base.floor(112.0, -30.0, 145.0, 30.0, 0.02, paint(0.40, 0.55, 0.29))
+}
+
+fn strip(mut m: Mesh, a: Station, b: Station, from: f32, to: f32, y: f32, mat: Mat) {
+    m.quad(a.beside(to, y), b.beside(to, y), b.beside(from, y), a.beside(from, y), mat)
+}
+
+fn ring(mut m: Mesh) {
+    let steps: u32 = 220
+    let step = loop_length() / steps.to_f32()
+    let asphalt = surface(0.23, 0.23, 0.26, 0.75, 0.0)
+    let walk = paint(0.70, 0.65, 0.58)
+    let kerb = paint(0.86, 0.82, 0.74)
+    let white = surface(0.93, 0.91, 0.84, 0.6, 0.0)
+    let amber = surface(0.95, 0.70, 0.16, 0.6, 0.0)
+    for i in 0..steps {
+        let a = loop_at(i.to_f32() * step)
+        let b = loop_at((i + 1).to_f32() * step)
+        strip(mut m, a, b, -ROAD_HALF, ROAD_HALF, 0.05, asphalt)
+        strip(mut m, a, b, ROAD_HALF, ROAD_HALF + 0.35, 0.09, kerb)
+        strip(mut m, a, b, -ROAD_HALF - 0.35, -ROAD_HALF, 0.09, kerb)
+        strip(mut m, a, b, ROAD_HALF + 0.35, ROAD_HALF + 3.0, 0.07, walk)
+        strip(mut m, a, b, -ROAD_HALF - 3.0, -ROAD_HALF - 0.35, 0.07, walk)
+        strip(mut m, a, b, ROAD_HALF - 0.6, ROAD_HALF - 0.4, 0.07, white)
+        strip(mut m, a, b, -ROAD_HALF + 0.4, -ROAD_HALF + 0.6, 0.07, white)
+        if i % 2 == 0 {
+            strip(mut m, a, b, -0.12, 0.12, 0.07, amber)
+        }
+    }
+}
+
+fn cross_streets(mut m: Mesh) {
+    let asphalt = surface(0.23, 0.23, 0.26, 0.75, 0.0)
+    let white = surface(0.93, 0.91, 0.84, 0.6, 0.0)
+    m.floor(-5.0, -44.0, 5.0, 44.0, 0.05, asphalt)
+    m.floor(-94.0, -5.0, -5.0, 5.0, 0.05, asphalt)
+    m.floor(5.0, -5.0, 94.0, 5.0, 0.05, asphalt)
+    let t: f32 = -40.0
+    while t < 40.0 {
+        if std.f32.abs(t) > 8.0 {
+            m.floor(-0.12, t, 0.12, t + 2.0, 0.07, white)
+        }
+        t += 4.0
+    }
+    let u: f32 = -90.0
+    while u < 90.0 {
+        if std.f32.abs(u) > 8.0 {
+            m.floor(u, -0.12, u + 2.0, 0.12, 0.07, white)
+        }
+        u += 4.0
+    }
+    // Zebra crossings from the city blocks to the promenade.
+    for k in 0..3 {
+        let x = -48.0 + k.to_f32() * 48.0
+        for j in 0..7 {
+            let z = 44.6 + j.to_f32() * 1.7
+            m.floor(x - 2.0, z, x + 2.0, z + 0.8, 0.075, white)
+        }
+    }
+}

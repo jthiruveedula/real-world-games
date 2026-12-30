@@ -1,0 +1,141 @@
+namespace harbour
+
+// Game state, the mesh table and the per-frame draw list.
+
+pub const MESH_BASE: u32 = 0
+pub const MESH_CHUNK: u32 = 1
+pub const MESH_EXTRA: u32 = 21
+pub const MESH_WATER: u32 = 21
+pub const MESH_SKY: u32 = 22
+
+pub struct World {
+    city: City
+    extra: Vec<Mesh>
+    time: f32
+    orbit_yaw: f32
+    orbit_pitch: f32
+    drag_x: f32
+    drag_y: f32
+    dragging: bool
+    drawn: u64
+}
+
+pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
+
+pub fn world_new(seed: u32) -> World {
+    let extra: Vec<Mesh> = []
+    extra.push(water_mesh())
+    extra.push(sky_mesh())
+    World { city: build_city(seed), extra: move extra, time: 0.0, orbit_yaw: 2.6, orbit_pitch: 0.42, drag_x: 0.0, drag_y: 0.0, dragging: false, drawn: 0 }
+}
+
+fn water_mesh() -> Mesh {
+    let m = mesh_new()
+    let cell: f32 = 5.0
+    let z: f32 = SHORE_Z
+    while z < 215.0 {
+        let x: f32 = -200.0
+        while x < 200.0 {
+            m.floor(x, z, x + cell, z + cell, SEA_Y, paint(0.1, 0.3, 0.4))
+            x += cell
+        }
+        z += cell
+    }
+    // Flat open sea out to the horizon.
+    m.floor(-900.0, 215.0, 900.0, 900.0, SEA_Y, paint(0.1, 0.3, 0.4))
+    m.floor(-900.0, SHORE_Z, -200.0, 215.0, SEA_Y, paint(0.1, 0.3, 0.4))
+    m.floor(200.0, SHORE_Z, 900.0, 215.0, SEA_Y, paint(0.1, 0.3, 0.4))
+    m.floor(-900.0, -600.0, -150.0, SHORE_Z, SEA_Y, paint(0.1, 0.3, 0.4))
+    m.floor(150.0, -600.0, 900.0, SHORE_Z, SEA_Y, paint(0.1, 0.3, 0.4))
+    m.floor(-150.0, -600.0, 150.0, -130.0, SEA_Y, paint(0.1, 0.3, 0.4))
+    m
+}
+
+/// One triangle that covers the whole screen.
+fn sky_mesh() -> Mesh {
+    let m = mesh_new()
+    m.tri(v3(-1.0, -1.0, 0.0), v3(3.0, -1.0, 0.0), v3(-1.0, 3.0, 0.0), paint(1.0, 1.0, 1.0))
+    m
+}
+
+fn World.drag_camera(mut w: World, inp: Input) {
+    if inp.pointer_count > 0 {
+        let p = inp.pointer_x
+        let q = inp.pointer_y
+        if w.dragging {
+            w.orbit_yaw -= (p - w.drag_x) * 0.006
+            w.orbit_pitch = clampf(w.orbit_pitch + (q - w.drag_y) * 0.004, 0.08, 1.2)
+        }
+        w.drag_x = p
+        w.drag_y = q
+        w.dragging = true
+    } else {
+        w.dragging = false
+    }
+}
+
+pub fn World.update(mut w: World, inp: Input) {
+    w.time += inp.dt
+    w.drag_camera(inp)
+    if !w.dragging {
+        w.orbit_yaw += inp.dt * 0.05
+    }
+}
+
+pub fn World.camera(w: World) -> Camera {
+    let target = v3(0.0, 2.0, 30.0)
+    let dist: f32 = 135.0
+    let cp = std.f32.cos(w.orbit_pitch)
+    let eye = target.add(v3(std.f32.sin(w.orbit_yaw) * cp * dist, std.f32.sin(w.orbit_pitch) * dist, std.f32.cos(w.orbit_yaw) * cp * dist))
+    Camera { eye: eye, target: target, fov: 0.85 }
+}
+
+pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
+    let cam = w.camera()
+    let aspect = inp.width / std.f32.max(inp.height, 1.0)
+    // Widen the view on tall phones so the road stays in frame.
+    let fovy = if aspect < 1.0 { 2.0 * std.f32.atan(std.f32.tan(cam.fov * 0.5) / std.f32.max(aspect, 0.6)) } else { cam.fov }
+    let view = look_at(cam.eye, cam.target)
+    let vp = perspective(fovy, aspect, 0.5, 1400.0).mul(view)
+    let d = Draw { n: 0 }
+    let drawn: u64 = 0
+    d.pass(mut out, 0)
+    d.state(mut out, true, true, 0, 1)
+    d.program(mut out, PROG_LIT)
+    d.matrix(mut out, U_VP, vp)
+    d.matrix(mut out, U_MODEL, m4_identity())
+    d.vec3(mut out, U_CAM, cam.eye)
+    d.vec3(mut out, U_SUN, sun_dir())
+    d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
+    d.mesh(mut out, MESH_BASE)
+    drawn += w.city.base.triangles()
+    for i in 0..w.city.chunks.len() {
+        let m = w.city.chunks[i]
+        if m.v.len() > 0 && sphere_visible(vp, v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
+            d.mesh(mut out, MESH_CHUNK + i.to_u32())
+            drawn += w.city.chunks[i].triangles()
+        }
+    }
+    d.program(mut out, PROG_WATER)
+    d.matrix(mut out, U_VP, vp)
+    d.vec3(mut out, U_CAM, cam.eye)
+    d.vec3(mut out, U_SUN, sun_dir())
+    d.float(mut out, U_TIME, w.time)
+    d.mesh(mut out, MESH_WATER)
+    drawn += w.extra[0].triangles()
+    // Sky last so covered pixels are skipped.
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v3(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let th = std.f32.tan(fovy * 0.5)
+    d.state(mut out, true, false, 0, 0)
+    d.program(mut out, PROG_SKY)
+    d.vec3(mut out, U_RIGHT, right.scale(th * aspect))
+    d.vec3(mut out, U_UP, up.scale(th))
+    d.vec3(mut out, U_FWD, back.scale(-1.0))
+    d.vec3(mut out, U_SUN, sun_dir())
+    d.float(mut out, U_TIME, w.time)
+    d.mesh(mut out, MESH_SKY)
+    w.drawn = drawn + 1
+    d.end(mut out)
+}

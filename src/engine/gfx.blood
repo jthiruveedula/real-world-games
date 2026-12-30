@@ -1,0 +1,90 @@
+namespace harbour
+
+// Draw list written into shared memory; the host replays it on WebGL.
+// 1 pass(target)  2 program(id)  3 uniform(slot, kind, count, values)  4 draw(mesh)  5 state(depth, write, blend, cull)  0 end
+
+pub struct Draw { n: u64 }
+
+fn Draw.word(mut d: Draw, mut out: [f32], v: f32) {
+    if d.n < out.len() {
+        out[d.n] = v
+        d.n += 1
+    }
+}
+pub fn Draw.pass(mut d: Draw, mut out: [f32], target: u32) {
+    d.word(mut out, 1.0)
+    d.word(mut out, target.to_f32())
+}
+pub fn Draw.program(mut d: Draw, mut out: [f32], id: u32) {
+    d.word(mut out, 2.0)
+    d.word(mut out, id.to_f32())
+}
+fn Draw.head(mut d: Draw, mut out: [f32], slot: u32, kind: u32, count: u32) {
+    d.word(mut out, 3.0)
+    d.word(mut out, slot.to_f32())
+    d.word(mut out, kind.to_f32())
+    d.word(mut out, count.to_f32())
+}
+pub fn Draw.sampler(mut d: Draw, mut out: [f32], slot: u32, unit: u32) {
+    d.head(mut out, slot, 0, 1)
+    d.word(mut out, unit.to_f32())
+}
+pub fn Draw.float(mut d: Draw, mut out: [f32], slot: u32, x: f32) {
+    d.head(mut out, slot, 1, 1)
+    d.word(mut out, x)
+}
+pub fn Draw.vec3(mut d: Draw, mut out: [f32], slot: u32, v: V3) {
+    d.head(mut out, slot, 3, 1)
+    d.word(mut out, v.x)
+    d.word(mut out, v.y)
+    d.word(mut out, v.z)
+}
+pub fn Draw.vec3s(mut d: Draw, mut out: [f32], slot: u32, v: Vec<V3>) {
+    d.head(mut out, slot, 3, v.len().to_u32())
+    for p in v {
+        d.word(mut out, p.x)
+        d.word(mut out, p.y)
+        d.word(mut out, p.z)
+    }
+}
+pub fn Draw.vec4(mut d: Draw, mut out: [f32], slot: u32, x: f32, y: f32, z: f32, w: f32) {
+    d.head(mut out, slot, 4, 1)
+    d.word(mut out, x)
+    d.word(mut out, y)
+    d.word(mut out, z)
+    d.word(mut out, w)
+}
+pub fn Draw.matrix(mut d: Draw, mut out: [f32], slot: u32, m: M4) {
+    d.head(mut out, slot, 16, 1)
+    d.word(mut out, m.a0)
+    d.word(mut out, m.a1)
+    d.word(mut out, m.a2)
+    d.word(mut out, m.a3)
+    d.word(mut out, m.b0)
+    d.word(mut out, m.b1)
+    d.word(mut out, m.b2)
+    d.word(mut out, m.b3)
+    d.word(mut out, m.c0)
+    d.word(mut out, m.c1)
+    d.word(mut out, m.c2)
+    d.word(mut out, m.c3)
+    d.word(mut out, m.d0)
+    d.word(mut out, m.d1)
+    d.word(mut out, m.d2)
+    d.word(mut out, m.d3)
+}
+pub fn Draw.mesh(mut d: Draw, mut out: [f32], id: u32) {
+    d.word(mut out, 4.0)
+    d.word(mut out, id.to_f32())
+}
+pub fn Draw.state(mut d: Draw, mut out: [f32], depth: bool, write: bool, blend: u32, cull: u32) {
+    d.word(mut out, 5.0)
+    d.word(mut out, if depth { 1.0 } else { 0.0 })
+    d.word(mut out, if write { 1.0 } else { 0.0 })
+    d.word(mut out, blend.to_f32())
+    d.word(mut out, cull.to_f32())
+}
+pub fn Draw.end(mut d: Draw, mut out: [f32]) -> u32 {
+    d.word(mut out, 0.0)
+    d.n.to_u32()
+}

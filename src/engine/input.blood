@@ -1,0 +1,31 @@
+namespace harbour
+
+// Input block from the host:
+// [dt, width, height, touch, keyCount, key*8, unused, pointerCount, (id, x, y)*5]
+
+pub const INPUT_FLOATS: u64 = 32
+pub const MAX_STEP: f32 = 0.05
+
+@derive(Copy)
+pub struct Input {
+    dt: f32
+    width: f32
+    height: f32
+    touch: bool
+    pointer_count: u32
+    pointer_x: f32
+    pointer_y: f32
+}
+
+pub fn read_input(raw: [f32]) -> Input {
+    let n = raw[14].to_u32_sat()
+    Input {
+        dt: clampf(raw[0], 0.0, MAX_STEP),
+        width: raw[1],
+        height: raw[2],
+        touch: raw[3] > 0.5,
+        pointer_count: n,
+        pointer_x: if n > 0 { raw[16] } else { 0.0 },
+        pointer_y: if n > 0 { raw[17] } else { 0.0 },
+    }
+}

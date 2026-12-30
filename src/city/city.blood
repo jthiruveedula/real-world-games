@@ -1,0 +1,36 @@
+namespace harbour
+
+/// Grow the whole harbour from the seed, then size each chunk for culling.
+pub fn build_city(seed: u32) -> City {
+    let c = City { base: mesh_new(), chunks: [], colliders: [] }
+    for row in 0..CHUNK_ROWS {
+        for col in 0..CHUNK_COLS {
+            let m = mesh_new()
+            m.cx = -150.0 + 60.0 * (col.to_f32() + 0.5)
+            m.cz = -130.0 + 65.0 * (row.to_f32() + 0.5)
+            c.chunks.push(move m)
+        }
+    }
+    let r = rng_seed(seed)
+    build_ground(mut c)
+    build_blocks(mut c, mut r)
+    build_props(mut c, mut r)
+    build_marina(mut c, mut r)
+    for m in mut c.chunks {
+        fit_radius(mut m)
+    }
+    c
+}
+
+fn fit_radius(mut m: Mesh) {
+    let i: u64 = 0
+    let best: f32 = 0.0
+    while i < m.v.len() {
+        let dx = m.v[i] - m.cx
+        let dy = m.v[i + 1]
+        let dz = m.v[i + 2] - m.cz
+        best = std.f32.max(best, dx * dx + dy * dy + dz * dz)
+        i += VERTEX_FLOATS
+    }
+    m.radius = std.f32.sqrt(best)
+}

@@ -1,0 +1,105 @@
+namespace harbour
+
+// Small linear algebra kit: y is up, +z points out to sea.
+
+pub const PI: f32 = 3.1415927
+pub const TAU: f32 = 6.2831853
+
+@derive(Copy)
+pub struct V3 { x: f32, y: f32, z: f32 }
+
+pub fn v3(x: f32, y: f32, z: f32) -> V3 { V3 { x: x, y: y, z: z } }
+pub fn V3.add(a: V3, b: V3) -> V3 { v3(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn V3.sub(a: V3, b: V3) -> V3 { v3(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn V3.scale(a: V3, s: f32) -> V3 { v3(a.x * s, a.y * s, a.z * s) }
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { v3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+pub fn V3.len(a: V3) -> f32 { std.f32.sqrt(a.dot(a)) }
+pub fn V3.norm(a: V3) -> V3 {
+    let l = a.len()
+    if l < 0.000001 {
+        return v3(0.0, 1.0, 0.0)
+    }
+    a.scale(1.0 / l)
+}
+pub fn V3.lerp(a: V3, b: V3, t: f32) -> V3 { a.add(b.sub(a).scale(t)) }
+
+pub fn clampf(x: f32, lo: f32, hi: f32) -> f32 { std.f32.min(std.f32.max(x, lo), hi) }
+pub fn lerpf(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+pub fn smooth_to(current: f32, target: f32, rate: f32, dt: f32) -> f32 {
+    lerpf(current, target, 1.0 - std.f32.exp(-rate * dt))
+}
+pub fn wrap_angle(a: f32) -> f32 {
+    let r = a
+    while r > PI {
+        r -= TAU
+    }
+    while r < -PI {
+        r += TAU
+    }
+    r
+}
+
+/// Column-major 4x4 matrix, held as four columns.
+@derive(Copy)
+pub struct M4 {
+    a0: f32
+    a1: f32
+    a2: f32
+    a3: f32
+    b0: f32
+    b1: f32
+    b2: f32
+    b3: f32
+    c0: f32
+    c1: f32
+    c2: f32
+    c3: f32
+    d0: f32
+    d1: f32
+    d2: f32
+    d3: f32
+}
+
+/// Affine matrix from three basis columns and a translation.
+pub fn m4_basis(x: V3, y: V3, z: V3, t: V3) -> M4 {
+    M4 { a0: x.x, a1: x.y, a2: x.z, a3: 0.0, b0: y.x, b1: y.y, b2: y.z, b3: 0.0, c0: z.x, c1: z.y, c2: z.z, c3: 0.0, d0: t.x, d1: t.y, d2: t.z, d3: 1.0 }
+}
+pub fn m4_identity() -> M4 { m4_basis(v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), v3(0.0, 0.0, 0.0)) }
+/// Rigid transform: heading `yaw` turns local +z towards +x.
+pub fn m4_yaw(pos: V3, yaw: f32) -> M4 {
+    let s = std.f32.sin(yaw)
+    let c = std.f32.cos(yaw)
+    m4_basis(v3(c, 0.0, -s), v3(0.0, 1.0, 0.0), v3(s, 0.0, c), pos)
+}
+pub fn m4_rot_x(pos: V3, a: f32) -> M4 {
+    let s = std.f32.sin(a)
+    let c = std.f32.cos(a)
+    m4_basis(v3(1.0, 0.0, 0.0), v3(0.0, c, s), v3(0.0, -s, c), pos)
+}
+pub fn m4_rot_z(pos: V3, a: f32) -> M4 {
+    let s = std.f32.sin(a)
+    let c = std.f32.cos(a)
+    m4_basis(v3(c, s, 0.0), v3(-s, c, 0.0), v3(0.0, 0.0, 1.0), pos)
+}
+
+pub fn M4.mul(m: M4, n: M4) -> M4 {
+    M4 {
+        a0: m.a0 * n.a0 + m.b0 * n.a1 + m.c0 * n.a2 + m.d0 * n.a3,
+        a1: m.a1 * n.a0 + m.b1 * n.a1 + m.c1 * n.a2 + m.d1 * n.a3,
+        a2: m.a2 * n.a0 + m.b2 * n.a1 + m.c2 * n.a2 + m.d2 * n.a3,
+        a3: m.a3 * n.a0 + m.b3 * n.a1 + m.c3 * n.a2 + m.d3 * n.a3,
+        b0: m.a0 * n.b0 + m.b0 * n.b1 + m.c0 * n.b2 + m.d0 * n.b3,
+        b1: m.a1 * n.b0 + m.b1 * n.b1 + m.c1 * n.b2 + m.d1 * n.b3,
+        b2: m.a2 * n.b0 + m.b2 * n.b1 + m.c2 * n.b2 + m.d2 * n.b3,
+        b3: m.a3 * n.b0 + m.b3 * n.b1 + m.c3 * n.b2 + m.d3 * n.b3,
+        c0: m.a0 * n.c0 + m.b0 * n.c1 + m.c0 * n.c2 + m.d0 * n.c3,
+        c1: m.a1 * n.c0 + m.b1 * n.c1 + m.c1 * n.c2 + m.d1 * n.c3,
+        c2: m.a2 * n.c0 + m.b2 * n.c1 + m.c2 * n.c2 + m.d2 * n.c3,
+        c3: m.a3 * n.c0 + m.b3 * n.c1 + m.c3 * n.c2 + m.d3 * n.c3,
+        d0: m.a0 * n.d0 + m.b0 * n.d1 + m.c0 * n.d2 + m.d0 * n.d3,
+        d1: m.a1 * n.d0 + m.b1 * n.d1 + m.c1 * n.d2 + m.d1 * n.d3,
+        d2: m.a2 * n.d0 + m.b2 * n.d1 + m.c2 * n.d2 + m.d2 * n.d3,
+        d3: m.a3 * n.d0 + m.b3 * n.d1 + m.c3 * n.d2 + m.d3 * n.d3,
+    }
+}
