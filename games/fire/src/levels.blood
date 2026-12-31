@@ -185,8 +185,8 @@ pub fn solids(n: u32) -> Vec<Block> {
             }
         }
     }
-    // The tall barn roof that call 9 must reach over.
-    v.push(block_at(41.0, -15.0, 1.6, 5.0, 9.0))
+    // The pitched barn roof that call 9 must reach over: its box sits halfway up.
+    v.push(block_at(41.0, -15.0, 1.6, 5.0, 8.0))
     if n == 7 {
         v.push(block_at(-15.0, -30.0, 3.0, 4.6, 1.2))
     }

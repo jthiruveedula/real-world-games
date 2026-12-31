@@ -1,3 +1,313 @@
 namespace fire
 
+fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
+
+fn gas(throttle: f32, brake: f32, steer: f32) -> Drive { Drive { throttle: throttle, brake: brake, steer: steer, vmax: 10.0 } }
+
 test "the world builds" { assert(all_meshes().len() == 29) }
+
+test "the engine reaches 9 m/s in about 4 s and 19 m" {
+    let e = engine_at(0.0, 0.0, 0.0)
+    let t: f32 = 0.0
+    while e.v < 9.0 && t < 10.0 {
+        e.step(gas(1.0, 0.0, 0.0))
+        t += TICK
+    }
+    assert(near(t, 4.0, 0.4))
+    assert(near(e.z, 19.0, 1.9))
+}
+
+test "braking from 9.9 m/s takes about 11.6 m and never goes backwards" {
+    let e = engine_at(0.0, 0.0, 0.0)
+    e.v = 9.9
+    let t: f32 = 0.0
+    while e.v > 0.0 && t < 10.0 {
+        e.step(gas(0.0, 1.0, 0.0))
+        assert(e.v >= 0.0)
+        t += TICK
+    }
+    assert(near(t, 2.2, 0.22))
+    assert(near(e.z, 11.6, 1.16))
+}
+
+fn radius(speed: f32) -> f32 {
+    let e = engine_at(0.0, 0.0, 0.0)
+    e.steer = MAX_STEER
+    for _ in 0..240 {
+        e.v = speed
+        e.step(gas(0.0, 0.0, 1.0))
+    }
+    let was = e.yaw
+    for _ in 0..60 {
+        e.v = speed
+        e.step(gas(0.0, 0.0, 1.0))
+    }
+    e.v / (simkit.wrap_angle(e.yaw - was) / (60.0 * TICK))
+}
+
+test "full lock turns in 6.66 m slowly and 28.6 m fast" {
+    let slow = radius(3.0)
+    let fast = radius(10.0)
+    assert(near(slow, 6.66, 0.2))
+    assert(near(fast, 28.6, 1.0))
+}
+
+test "a sudden 3.5 m/s2 corner leans the body about 4.7 degrees" {
+    let e = engine_at(0.0, 0.0, 0.0)
+    e.steer = MAX_STEER
+    let most: f32 = 0.0
+    for _ in 0..360 {
+        e.v = 7.0
+        e.step(gas(0.0, 0.0, 1.0))
+        most = std.f32.max(most, std.f32.abs(e.roll))
+    }
+    let deg = most * 180.0 / simkit.PI
+    assert(near(deg, 4.7, 0.3))
+}
+
+test "the ladder waits for its jacks, then climbs to 60 degrees without overshoot" {
+    let l = ladder_new()
+    let want = Aim { elev: 1.0472, slew: 0.0, ext: 0.0 }
+    for _ in 0..120 {
+        l.step(true, want)
+    }
+    assert(l.elev == 0.0)
+    let t: f32 = 0.0
+    while l.jacks < 1.0 {
+        l.step(true, want)
+    }
+    while std.f32.abs(l.elev - want.elev) > 0.001 && t < 20.0 {
+        l.step(true, want)
+        assert(l.elev <= want.elev + 0.002)
+        t += TICK
+    }
+    // Ideal trapezoid: 3.33 s cruising plus 0.75 s of speeding up and slowing.
+    assert(near(t, 4.08, 0.15))
+}
+
+test "a level stream from 8 m lands 17.7 m away" {
+    let calm = simkit.v3(0.0, 0.0, 0.0)
+    let d = Drop { p: simkit.v3(0.0, 8.0, 0.0), v: stream_dir(0.0, 0.0).scale(SPEED), age: 0.0, live: true }
+    while d.p.y > 0.0 {
+        d.fly(calm, TICK)
+    }
+    assert(near(d.p.z, 17.7, 0.3))
+}
+
+/// Seconds from the first hit until the smoke is out, spraying at call one.
+fn douse(error: f32, limit: f32) -> (f32, f32) {
+    let g = game_new(3)
+    g.solid = []
+    let from = simkit.v3(0.0, 9.0, 0.0)
+    g.smoke[0].p = simkit.v3(0.0, 7.0, 9.0)
+    let s = aim_at(from, g.smoke[0].p, simkit.v3(0.0, 0.0, 0.0))
+    s.yaw += error
+    let t: f32 = 0.0
+    let since: f32 = 0.0
+    while g.smoke[0].s > 0.0 && t < limit {
+        g.water.pour(from, s)
+        g.drops()
+        t += TICK
+        if g.smoke[0].s < 1.0 {
+            since += TICK
+        }
+    }
+    (since, g.smoke[0].s)
+}
+
+test "good aim clears a smoke in about six seconds" {
+    let (since, left) = douse(0.0, 20.0)
+    assert(left == 0.0)
+    assert(near(since, 6.0, 0.5))
+}
+
+test "aim twelve degrees off hardly helps" {
+    let (_, left) = douse(0.2094, 10.0)
+    assert(left > 0.9)
+}
+
+/// Spray over the barn at call nine from a given tip height.
+fn over_barn(high: f32) -> f32 {
+    let g = game_new(5)
+    g.load(8)
+    let at = g.stop_at()
+    g.engine = engine_at(at.x, at.z, g.lvl.byaw)
+    let aim = reach_for(g.engine, g.smoke[0].p, high)
+    g.ladder = Ladder { jacks: 1.0, elev: aim.elev, elev_v: 0.0, slew: aim.slew, slew_v: 0.0, ext: aim.ext, ext_v: 0.0, q: 0.0, qv: 0.0 }
+    let tip = g.ladder.tip(g.engine)
+    let s = aim_at(tip, g.smoke[0].p, g.wind())
+    for _ in 0..960 {
+        g.water.pour(tip, s)
+        g.drops()
+    }
+    g.smoke[0].s
+}
+
+test "at call nine the ladder must reach above the barn" {
+    assert(over_barn(8.0) > 0.99)
+    assert(over_barn(11.0) < 0.5)
+}
+
+test "no building or pond sits on a road" {
+    for n in 0..LEVELS {
+        let solid = solids(n)
+        for i in 0..solid.len() {
+            let b = solid[i]
+            // Call eight's sheep are on the bottom road on purpose.
+            if n == 7 && b.h < 2.0 {
+                continue
+            }
+            let x = b.x0 + 0.05
+            while x < b.x1 {
+                let z = b.z0 + 0.05
+                while z < b.z1 {
+                    assert(!on_road(x, z, 0.0))
+                    z += 0.45
+                }
+                x += 0.45
+            }
+        }
+    }
+    for i in 0..72 {
+        let a = i.to_f32() * simkit.TAU / 72.0
+        assert(!on_road(POND_X + std.f32.sin(a) * POND_R, POND_Z + std.f32.cos(a) * POND_R, 0.0))
+    }
+}
+
+test "every route and bay is clear of everything solid" {
+    for n in 0..LEVELS {
+        let solid = solids(n)
+        let path = route(n)
+        for k in 0..path.p.len() {
+            let p = path.p[k]
+            for i in 0..solid.len() {
+                let b = solid[i]
+                assert(p.x < b.x0 - 1.4 || p.x > b.x1 + 1.4 || p.z < b.z0 - 1.4 || p.z > b.z1 + 1.4)
+            }
+        }
+    }
+}
+
+/// Play a whole call for the youngest with nobody touching anything.
+fn alone(n: u32) {
+    let g = game_new(n + 1)
+    g.load(n)
+    g.picked = true
+    g.go_to(DRIVE)
+    let t: f32 = 0.0
+    let bumps: u32 = 0
+    let parked: f32 = 0.0
+    while g.screen != CHEER && t < 150.0 {
+        g.tick(no_hands())
+        t += TICK
+        if g.boop {
+            bumps += 1
+            g.boop = false
+        }
+        if g.screen == PARK && parked == 0.0 {
+            parked = t
+        }
+        if g.screen == SPRAY {
+            let len = g.ladder.length()
+            assert(len >= 4.39 && len <= 14.01)
+        }
+    }
+    assert(g.screen == CHEER)
+    assert(bumps == 0)
+}
+
+test "every call plays itself for the youngest" {
+    for n in 0..LEVELS {
+        alone(n)
+    }
+}
+
+/// Ages five to eight: hold Go to the call, raise, hold Water.
+fn helped(n: u32) {
+    let g = game_new(n + 1)
+    g.stage = 1
+    g.load(n)
+    g.picked = true
+    g.go_to(DRIVE)
+    let t: f32 = 0.0
+    let h = no_hands()
+    h.go = true
+    while g.screen == DRIVE && t < 90.0 {
+        g.tick(h)
+        t += TICK
+    }
+    assert(g.screen == PARK)
+    g.raise()
+    h = no_hands()
+    h.water = true
+    let wet: f32 = 0.0
+    while g.screen == SPRAY && wet < 90.0 {
+        g.tick(h)
+        wet += TICK
+    }
+    assert(g.screen == CHEER)
+}
+
+test "every call can be finished with two buttons" {
+    for n in 0..LEVELS {
+        helped(n)
+    }
+}
+
+/// Nine and up: the same calls, with the ladder and nozzle worked by hand.
+fn by_hand(n: u32) {
+    let g = game_new(n + 1)
+    g.stage = 2
+    g.load(n)
+    g.picked = true
+    let at = g.stop_at()
+    g.engine = engine_at(at.x, at.z, g.lvl.byaw)
+    g.go_to(PARK)
+    g.raise()
+    let t: f32 = 0.0
+    while g.screen == SPRAY && t < 90.0 {
+        let s = g.smoke[g.target()].p
+        let aim = reach_for(g.engine, s, g.lvl.tip_h)
+        g.aim = aim
+        if g.settled() {
+            let best = aim_at(g.ladder.tip(g.engine), s, g.wind())
+            g.aim.slew = simkit.wrap_angle(best.yaw - g.engine.yaw)
+            g.pitch = best.pitch
+        }
+        let h = no_hands()
+        h.water = true
+        g.tick(h)
+        t += TICK
+    }
+    assert(g.screen == CHEER)
+}
+
+test "every smoke is within reach by hand" {
+    for n in 0..LEVELS {
+        by_hand(n)
+    }
+}
+
+test "driving at a wall never goes through it, and waiting costs nothing" {
+    let g = game_new(9)
+    g.stage = 2
+    g.picked = true
+    g.go_to(DRIVE)
+    g.engine = engine_at(-4.0, -20.0, -simkit.PI * 0.5)
+    let h = no_hands()
+    h.go = true
+    for _ in 0..2400 {
+        g.tick(h)
+        for i in 0..g.solid.len() {
+            let b = g.solid[i]
+            assert(!(g.engine.x > b.x0 && g.engine.x < b.x1 && g.engine.z > b.z0 && g.engine.z < b.z1))
+        }
+    }
+    let smoke = g.smoke[0].s
+    for _ in 0..72000 {
+        g.tick(no_hands())
+    }
+    assert(g.smoke[0].s == smoke)
+    assert(g.engine.x > -68.1 && g.engine.x < 68.1 && g.engine.z > -54.1 && g.engine.z < 54.1)
+    assert(g.engine.v < 0.01)
+}
