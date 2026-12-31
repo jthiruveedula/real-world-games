@@ -1,0 +1,482 @@
+namespace fire
+
+// The day's calls: what is on screen, and how it moves on.
+
+pub const PUFFS: u64 = 120
+const REAR_BACK: f32 = 2.2
+
+@derive(Copy)
+pub struct Smoke { p: simkit.V3, s: f32, gone: f32 }
+
+/// A short-lived bit: steam (0), splash (1) or confetti (2).
+@derive(Copy)
+pub struct Puff { p: simkit.V3, v: simkit.V3, age: f32, life: f32, kind: u32, tone: u32 }
+
+/// What one tick of the game is told by hands and keys.
+@derive(Copy)
+pub struct Hands {
+    left: bool
+    right: bool
+    go: bool
+    back: bool
+    water: bool
+    out: bool
+    shorten: bool
+    up: bool
+    down: bool
+    raise: bool
+    lower: bool
+}
+
+pub fn no_hands() -> Hands { Hands { left: false, right: false, go: false, back: false, water: false, out: false, shorten: false, up: false, down: false, raise: false, lower: false } }
+
+pub struct Game {
+    screen: u32
+    stage: u32
+    call: u32
+    lvl: Level
+    path: Path
+    solid: Vec<Block>
+    smoke: Vec<Smoke>
+    engine: Engine
+    was: Engine
+    pursuit: Pursuit
+    ladder: Ladder
+    water: Water
+    puffs: Vec<Puff>
+    next_puff: u64
+    rng: simkit.Rng
+    /// Seconds on this screen.
+    clock: f32
+    /// Seconds since a hand was last on the game.
+    quiet: f32
+    /// The menu has been touched, so it waits.
+    picked: bool
+    /// The engine is allowed to park where it is.
+    armed: bool
+    held_back: f32
+    waved: f32
+    offset: f32
+    dry: f32
+    burst: f32
+    aim: Aim
+    pitch: f32
+    spray: Spray
+    spraying: bool
+    high: f32
+    think: f32
+    time: f32
+    /// One-frame news for the sound and pictures.
+    horn: bool
+    chime: bool
+    boop: bool
+    thump: bool
+    hiss: bool
+    cheer: bool
+    touching_wall: bool
+}
+
+fn smoke_of(l: Level) -> Vec<Smoke> {
+    let all: Vec<Smoke> = []
+    for i in 0..l.src.len() {
+        all.push(Smoke { p: l.src[i], s: 1.0, gone: 0.0 })
+    }
+    all
+}
+
+pub fn game_new(seed: u32) -> Game {
+    let puffs: Vec<Puff> = []
+    let none = Puff { p: simkit.v3(0.0, -10.0, 0.0), v: simkit.v3(0.0, 0.0, 0.0), age: 1.0, life: 0.5, kind: 0, tone: 0 }
+    for _ in 0..PUFFS {
+        puffs.push(none)
+    }
+    let start = engine_at(0.0, START_Z, 0.0)
+    let lvl = level(0)
+    let smoke = smoke_of(lvl)
+    Game { screen: MENU, stage: 0, call: 0, lvl: move lvl, path: route(0), solid: solids(0), smoke: move smoke, engine: start, was: start, pursuit: Pursuit { i: 0 }, ladder: ladder_new(), water: water_new(seed), puffs: move puffs, next_puff: 0, rng: simkit.rng_seed(seed + 7), clock: 0.0, quiet: 0.0, picked: false, armed: true, held_back: 0.0, waved: 0.0, offset: 0.0, dry: 0.0, burst: 0.0, aim: Aim { elev: 0.0, slew: 0.0, ext: 0.0 }, pitch: 0.2, spray: Spray { yaw: 0.0, pitch: 0.2 }, spraying: false, high: 0.0, think: 0.0, time: 0.0, horn: false, chime: false, boop: false, thump: false, hiss: false, cheer: false, touching_wall: false }
+}
+
+/// Lay out call `n`, with the engine back at the station.
+pub fn Game.load(mut g: Game, n: u32) {
+    g.call = n
+    g.lvl = level(n)
+    g.path = route(n)
+    g.solid = solids(n)
+    g.smoke = smoke_of(g.lvl)
+    g.engine = engine_at(0.0, START_Z, 0.0)
+    g.was = g.engine
+    g.pursuit = Pursuit { i: 0 }
+    g.ladder = ladder_new()
+    g.water = water_new(n + 11)
+    g.armed = true
+    g.held_back = 0.0
+    g.waved = 0.0
+    g.pitch = 0.2
+    g.high = 0.0
+    g.spraying = false
+    for i in 0..PUFFS {
+        g.puffs[i].age = g.puffs[i].life + 1.0
+    }
+}
+
+pub fn Game.go_to(mut g: Game, screen: u32) {
+    g.screen = screen
+    g.clock = 0.0
+    g.quiet = 0.0
+    g.spraying = false
+}
+
+/// Start the call: horn, beacons and away.
+pub fn Game.start(mut g: Game) {
+    g.load(g.call)
+    g.go_to(DRIVE)
+    g.horn = true
+}
+
+/// Where the rear axle stops: just behind the middle of the bay.
+pub fn Game.stop_at(g: Game) -> simkit.V3 {
+    simkit.v3(g.lvl.bx - std.f32.sin(g.lvl.byaw) * REAR_BACK, 0.0, g.lvl.bz - std.f32.cos(g.lvl.byaw) * REAR_BACK)
+}
+
+pub fn Game.off_bay(g: Game) -> f32 {
+    let at = g.stop_at()
+    let dx = g.engine.x - at.x
+    let dz = g.engine.z - at.z
+    std.f32.sqrt(dx * dx + dz * dz)
+}
+
+fn Game.near_enough(g: Game) -> bool {
+    if g.stage == 1 {
+        g.off_bay() < 3.0 && g.engine.v < 2.0
+    } else {
+        let turn = std.f32.abs(simkit.wrap_angle(g.engine.yaw - g.lvl.byaw))
+        let square = turn < 0.2618 || turn > simkit.PI - 0.2618
+        g.off_bay() < 1.0 && square && g.engine.v < 0.5
+    }
+}
+
+pub fn Game.wind(g: Game) -> simkit.V3 {
+    let w: f32 = if g.lvl.gust > 0.0 { g.lvl.gust * 0.5 * (1.0 + std.f32.sin(g.time * 0.9)) } else { g.lvl.wind }
+    simkit.v3(w, 0.0, 0.0)
+}
+
+/// The smoke being worked on: the first still rising.
+pub fn Game.target(g: Game) -> u64 {
+    for i in 0..g.smoke.len() {
+        if g.smoke[i].s > 0.0 {
+            return i
+        }
+    }
+    0
+}
+
+pub fn Game.all_clear(g: Game) -> bool {
+    for i in 0..g.smoke.len() {
+        if g.smoke[i].s > 0.0 {
+            return false
+        }
+    }
+    true
+}
+
+pub fn Game.puff(mut g: Game, p: simkit.V3, v: simkit.V3, life: f32, kind: u32, tone: u32) {
+    g.puffs[g.next_puff] = Puff { p: p, v: v, age: 0.0, life: life, kind: kind, tone: tone }
+    g.next_puff = (g.next_puff + 1) % PUFFS
+}
+
+fn Game.drive(mut g: Game, h: Hands) {
+    let d = Drive { throttle: 0.0, brake: 0.0, steer: 0.0, vmax: 7.0 }
+    g.pursuit.track(g.path, g.engine)
+    let e = g.engine
+    let auto = g.pursuit.steer(g.path, e)
+    let player: f32 = (if h.left { 1.0 } else { 0.0 }) - (if h.right { 1.0 } else { 0.0 })
+    if g.stage == 0 {
+        let top = g.pursuit.limit(g.path, 7.0)
+        let done = g.pursuit.left(g.path) < 0.3
+        d.vmax = 7.0
+        d.steer = auto
+        if done || e.v > top + 0.2 {
+            d.brake = if done { 1.0 } else { simkit.clampf((e.v - top) * 0.5, 0.0, 1.0) }
+        } else if e.v < top {
+            d.throttle = 1.0
+        }
+        if done && e.v < 0.1 {
+            g.arrive()
+        }
+    } else {
+        // Holding the pedal at rest changes between forwards and backwards.
+        if e.v < 0.05 {
+            let wants = if e.dir > 0.0 { h.back && !h.go } else { h.go && !h.back }
+            g.held_back = if wants { g.held_back + TICK } else { 0.0 }
+            if g.held_back > 0.4 {
+                g.engine.dir = -g.engine.dir
+                g.held_back = 0.0
+            }
+        }
+        let forward = g.engine.dir > 0.0
+        let push = if forward { h.go } else { h.back }
+        let stop = if forward { h.back } else { h.go }
+        d.vmax = if !forward { REVERSE_MAX } else if g.stage == 1 { 10.0 } else { 13.0 }
+        d.throttle = if push { 1.0 } else { 0.0 }
+        d.brake = if stop { 1.0 } else if push { 0.0 } else { 0.12 }
+        d.steer = player
+        if g.stage == 1 {
+            if forward {
+                d.steer = simkit.clampf(auto * 0.85 + player * 0.6, -1.0, 1.0)
+                let top = std.f32.max(g.pursuit.limit(g.path, 10.0), 1.5)
+                if g.pursuit.left(g.path) < 2.0 {
+                    d.throttle = 0.0
+                    d.brake = 1.0
+                } else if e.v > top {
+                    d.throttle = 0.0
+                    d.brake = simkit.clampf((e.v - top) * 0.5, 0.0, 1.0)
+                }
+            }
+        } else if g.pursuit.left(g.path) < 1.0 && g.off_bay() > 4.0 {
+            g.waved = 3.0
+        }
+    }
+    if g.ladder.jacks > 0.0 {
+        // Nothing drives off with its legs down.
+        d.throttle = 0.0
+        d.brake = 1.0
+    }
+    let braking = d.brake > 0.5 && g.engine.v > 2.0
+    g.engine.step(d)
+    if braking && g.engine.v <= 2.0 {
+        g.hiss = true
+    }
+    let hit = g.engine.collide(g.solid)
+    if hit && !g.touching_wall {
+        g.boop = true
+    }
+    g.touching_wall = hit
+    if !g.armed && g.off_bay() > 3.0 {
+        g.armed = true
+    }
+    if g.stage > 0 && g.armed && g.near_enough() {
+        g.arrive()
+    }
+}
+
+/// Stop square in the bay.
+fn Game.arrive(mut g: Game) {
+    let at = g.stop_at()
+    let turn = std.f32.abs(simkit.wrap_angle(g.engine.yaw - g.lvl.byaw))
+    g.engine.yaw = if turn > simkit.PI * 0.5 { simkit.wrap_angle(g.lvl.byaw + simkit.PI) } else { g.lvl.byaw }
+    g.engine.x = at.x
+    g.engine.z = at.z
+    if turn > simkit.PI * 0.5 {
+        // Facing the other way, the rear axle is the far one.
+        g.engine.x += std.f32.sin(g.lvl.byaw) * REAR_BACK * 2.0
+        g.engine.z += std.f32.cos(g.lvl.byaw) * REAR_BACK * 2.0
+    }
+    g.engine.v = 0.0
+    g.engine.dir = 1.0
+    g.engine.steer = 0.0
+    g.hiss = true
+    g.go_to(PARK)
+}
+
+/// Raise the ladder from where it is.
+pub fn Game.raise(mut g: Game) {
+    g.go_to(SPRAY)
+    g.thump = true
+    g.aim = Aim { elev: 0.45, slew: 0.0, ext: 0.0 }
+    g.pitch = 0.2
+    g.dry = 0.0
+    g.burst = 0.0
+    g.think = 0.0
+    g.offset = if g.call % 2 == 0 { 0.44 } else { -0.44 }
+}
+
+fn Game.ladder_wants(mut g: Game, h: Hands) -> Aim {
+    let i = g.target()
+    let s = g.smoke[i].p
+    if g.stage == 2 {
+        let turn: f32 = (if h.left { 1.0 } else { 0.0 }) - (if h.right { 1.0 } else { 0.0 })
+        let lift: f32 = (if h.up { 1.0 } else { 0.0 }) - (if h.down { 1.0 } else { 0.0 })
+        let reach: f32 = (if h.out { 1.0 } else { 0.0 }) - (if h.shorten { 1.0 } else { 0.0 })
+        g.aim.slew = simkit.wrap_angle(g.aim.slew + turn * 0.5236 * TICK)
+        g.aim.elev = simkit.clampf(g.aim.elev + lift * 0.3142 * TICK, 0.0, MAX_ELEV)
+        g.aim.ext = simkit.clampf(g.aim.ext + reach * 2.4 * TICK, 0.0, MAX_EXT)
+        g.pitch = simkit.clampf(g.pitch + ((if h.raise { 1.0 } else { 0.0 }) - (if h.lower { 1.0 } else { 0.0 })) * 0.5 * TICK, PITCH_LOW, PITCH_HIGH)
+        return g.aim
+    }
+    let want = reach_for(g.engine, s, g.lvl.tip_h)
+    if g.stage == 1 {
+        let turn: f32 = (if h.left { 1.0 } else { 0.0 }) - (if h.right { 1.0 } else { 0.0 })
+        g.offset = simkit.clampf(g.offset + turn * 0.35 * TICK, -1.0, 1.0)
+        if g.dry > 8.0 {
+            g.offset -= simkit.clampf(g.offset, -0.3 * TICK, 0.3 * TICK)
+        }
+        want.slew = simkit.wrap_angle(want.slew + g.offset)
+    }
+    g.aim = want
+    want
+}
+
+/// Where the water should be sent from the nozzle now.
+fn Game.point_water(mut g: Game) {
+    let tip = g.ladder.tip(g.engine)
+    let i = g.target()
+    let s = g.smoke[i].p
+    g.think -= TICK
+    if g.stage == 2 {
+        g.spray = Spray { yaw: simkit.wrap_angle(g.engine.yaw + g.ladder.slew), pitch: g.pitch }
+        return
+    }
+    if g.think > 0.0 {
+        return
+    }
+    g.think = 0.1
+    let best = aim_at(tip, s, g.wind())
+    if g.stage == 1 {
+        // Close is made closer: seven tenths of a small miss is taken away.
+        let miss = simkit.wrap_angle(g.engine.yaw + g.ladder.slew - std.f32.atan2(s.x - tip.x, s.z - tip.z))
+        let kept: f32 = if std.f32.abs(miss) <= 0.349 { miss * 0.3 } else { miss }
+        g.spray = Spray { yaw: simkit.wrap_angle(best.yaw + kept), pitch: best.pitch }
+    } else {
+        g.spray = best
+    }
+}
+
+/// True when the ladder is where it was asked to be.
+pub fn Game.settled(g: Game) -> bool {
+    let l = g.ladder
+    l.jacks >= 1.0 && std.f32.abs(l.elev - g.aim.elev) < 0.05 && std.f32.abs(simkit.wrap_angle(l.slew - g.aim.slew)) < 0.05 && std.f32.abs(l.ext - g.aim.ext) < 0.2
+}
+
+fn Game.spray_tick(mut g: Game, h: Hands) {
+    let want = g.ladder_wants(h)
+    let jacks = g.ladder.jacks
+    g.ladder.step(true, want)
+    if jacks < 1.0 && g.ladder.jacks >= 1.0 {
+        g.thump = true
+    }
+    g.point_water()
+    let on = h.water
+    if g.stage == 0 {
+        g.burst = std.f32.max(g.burst - TICK, 0.0)
+        on = g.settled() && (g.burst > 0.0 || h.water || g.quiet > 4.0)
+    } else {
+        on = on && g.ladder.jacks >= 1.0
+    }
+    g.spraying = on
+    if on {
+        g.water.pour(g.ladder.tip(g.engine), g.spray)
+    }
+    g.dry += TICK
+}
+
+/// Move every drop, and see what it wets.
+fn Game.drops(mut g: Game) {
+    let wind = g.wind()
+    for i in 0..DROPS {
+        if g.water.drops[i].live {
+            g.water.drops[i].fly(wind, TICK)
+            g.water.drops[i].age += TICK
+            let p = g.water.drops[i].p
+            let done = false
+            for k in 0..g.smoke.len() {
+                if !done && g.smoke[k].s > 0.0 && p.sub(g.smoke[k].p).len() < HIT {
+                    done = true
+                    g.dry = 0.0
+                    g.smoke[k].s = std.f32.max(g.smoke[k].s - 1.0 / 360.0, 0.0)
+                    if g.water.next % 4 == 0 || g.rng.unit() < 0.2 {
+                        let up = simkit.v3(g.rng.range(-0.6, 0.6), g.rng.range(1.2, 2.4), g.rng.range(-0.6, 0.6))
+                        g.puff(p, up, 1.2, 0, 0)
+                    }
+                    if g.smoke[k].s <= 0.001 {
+                        g.smoke[k].s = 0.0
+                        g.chime = true
+                    }
+                }
+            }
+            for k in 0..g.solid.len() {
+                let b = g.solid[k]
+                if !done && p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y < b.h {
+                    done = true
+                    if p.y > 2.0 {
+                        g.high = 1.5
+                    }
+                    if g.rng.unit() < 0.15 {
+                        g.puff(p, simkit.v3(g.rng.range(-1.0, 1.0), g.rng.range(0.5, 2.0), g.rng.range(-1.0, 1.0)), 0.5, 1, 0)
+                    }
+                }
+            }
+            if !done && p.y < 0.0 {
+                done = true
+                if g.rng.unit() < 0.2 {
+                    g.puff(simkit.v3(p.x, 0.1, p.z), simkit.v3(g.rng.range(-1.0, 1.0), g.rng.range(0.8, 1.8), g.rng.range(-1.0, 1.0)), 0.45, 1, 0)
+                }
+            }
+            if done || g.water.drops[i].age > LIFE {
+                g.water.drops[i].live = false
+            }
+        }
+    }
+}
+
+fn Game.confetti(mut g: Game) {
+    let at = g.engine.point(2.0)
+    for k in 0..70 {
+        let p = simkit.v3(at.x + g.rng.range(-5.0, 5.0), g.rng.range(5.0, 9.0), at.z + g.rng.range(-5.0, 5.0))
+        g.puff(p, simkit.v3(g.rng.range(-1.0, 1.0), g.rng.range(0.0, 2.5), g.rng.range(-1.0, 1.0)), 4.0 + g.rng.unit() * 2.0, 2, (k % 6).to_u32())
+    }
+}
+
+/// One step of the world.
+pub fn Game.tick(mut g: Game, h: Hands) {
+    g.time += TICK
+    g.clock += TICK
+    g.quiet += TICK
+    g.was = g.engine
+    g.waved = std.f32.max(g.waved - TICK, 0.0)
+    g.high = std.f32.max(g.high - TICK, 0.0)
+    if g.screen == MENU {
+        if g.stage == 0 && !g.picked && g.clock > 4.0 {
+            g.start()
+        }
+    } else if g.screen == DRIVE {
+        g.drive(h)
+    } else if g.screen == PARK {
+        if g.stage == 0 && g.clock > 0.8 {
+            g.raise()
+        }
+        // The body settles on its springs.
+        g.engine.step(Drive { throttle: 0.0, brake: 1.0, steer: 0.0, vmax: 0.0 })
+    } else if g.screen == SPRAY {
+        g.spray_tick(h)
+    } else {
+        g.ladder.step(false, g.aim)
+    }
+    if g.screen == DRIVE && (g.ladder.jacks > 0.0) {
+        g.ladder.step(false, g.aim)
+    }
+    g.drops()
+    for i in 0..g.smoke.len() {
+        if g.smoke[i].s <= 0.0 {
+            g.smoke[i].gone += TICK
+        }
+    }
+    for i in 0..PUFFS {
+        if g.puffs[i].age < g.puffs[i].life {
+            g.puffs[i].age += TICK
+            let fall: f32 = if g.puffs[i].kind == 0 { 0.3 } else if g.puffs[i].kind == 1 { -6.0 } else { -2.0 }
+            g.puffs[i].v.y += fall * TICK
+            if g.puffs[i].kind == 2 {
+                g.puffs[i].v = g.puffs[i].v.scale(0.99)
+                if g.puffs[i].p.y < 0.1 {
+                    g.puffs[i].v = simkit.v3(0.0, 0.0, 0.0)
+                }
+            }
+            g.puffs[i].p = g.puffs[i].p.add(g.puffs[i].v.scale(TICK))
+        }
+    }
+    if g.screen == SPRAY && g.all_clear() {
+        g.go_to(CHEER)
+        g.cheer = true
+        g.confetti()
+    }
+}

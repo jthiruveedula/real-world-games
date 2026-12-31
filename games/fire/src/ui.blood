@@ -1,0 +1,138 @@
+namespace fire
+
+// Which buttons each screen shows, and the words above them.
+
+pub const MENU: u32 = 0
+pub const DRIVE: u32 = 1
+pub const PARK: u32 = 2
+pub const SPRAY: u32 = 3
+pub const CHEER: u32 = 4
+
+pub const PAD_LEFT: u32 = 0
+pub const PAD_RIGHT: u32 = 1
+pub const PAD_GO: u32 = 2
+pub const PAD_BACK: u32 = 3
+pub const PAD_WATER: u32 = 4
+pub const PAD_MODE: u32 = 5
+pub const PAD_OUT: u32 = 6
+pub const PAD_IN: u32 = 7
+pub const PAD_UP: u32 = 8
+pub const PAD_HORN: u32 = 9
+pub const PAD_STAGE: u32 = 10
+pub const PAD_LEVEL: u32 = 13
+pub const PAD_NEXT: u32 = 23
+pub const PAD_MENU: u32 = 24
+pub const PAD_DOWN: u32 = 25
+
+fn add(mut all: Vec<simkit.Pad>, id: u32, label: str, place: u32, size: f32, hold: bool, code: u32) {
+    all.push(simkit.pad(id, label, place, size, hold, code))
+}
+
+/// The buttons of one screen. `stage` is 0 to 2; `ready` shows the park button while driving.
+pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    let low = simkit.PAD_LOW_LEFT
+    let high = simkit.PAD_LOW_RIGHT
+    let mid = simkit.PAD_LOW_MID
+    let top = simkit.PAD_TOP_RIGHT
+    let big = simkit.PAD_BIG
+    let medium = simkit.PAD_MEDIUM
+    let small = simkit.PAD_SMALL
+    if screen == MENU {
+        add(mut all, PAD_STAGE, "2-4", top, small, false, 90)
+        add(mut all, PAD_STAGE + 1, "5-8", top, small, false, 88)
+        add(mut all, PAD_STAGE + 2, "9+", top, small, false, 67)
+        add(mut all, PAD_LEVEL, "1", mid, small, false, 49)
+        add(mut all, PAD_LEVEL + 1, "2", mid, small, false, 50)
+        add(mut all, PAD_LEVEL + 2, "3", mid, small, false, 51)
+        add(mut all, PAD_LEVEL + 3, "4", mid, small, false, 52)
+        add(mut all, PAD_LEVEL + 4, "5", mid, small, false, 53)
+        add(mut all, PAD_LEVEL + 5, "6", mid, small, false, 54)
+        add(mut all, PAD_LEVEL + 6, "7", mid, small, false, 55)
+        add(mut all, PAD_LEVEL + 7, "8", mid, small, false, 56)
+        add(mut all, PAD_LEVEL + 8, "9", mid, small, false, 57)
+        add(mut all, PAD_LEVEL + 9, "10", mid, small, false, 48)
+        add(mut all, PAD_GO, "Go", high, big, false, 13)
+    } else if screen == DRIVE {
+        add(mut all, PAD_MENU, "Menu", top, small, false, 0)
+        if stage > 0 {
+            add(mut all, PAD_LEFT, "Left", low, big, true, 0)
+            add(mut all, PAD_RIGHT, "Right", low, big, true, 0)
+            add(mut all, PAD_GO, "Go", high, big, true, 0)
+            add(mut all, PAD_BACK, "Back", high, medium, true, 0)
+            add(mut all, PAD_HORN, "Horn", mid, medium, false, 32)
+        } else {
+            add(mut all, PAD_HORN, "Horn", high, big, false, 32)
+        }
+        if ready {
+            add(mut all, PAD_MODE, "Ladder", mid, medium, false, 13)
+        }
+    } else if screen == PARK {
+        add(mut all, PAD_MENU, "Menu", top, small, false, 0)
+        if stage == 1 {
+            add(mut all, PAD_MODE, "Up", high, big, false, 13)
+        } else if stage == 2 {
+            add(mut all, PAD_MODE, "Ladder", high, big, false, 13)
+        }
+    } else if screen == SPRAY {
+        add(mut all, PAD_MENU, "Menu", top, small, false, 0)
+        if stage == 2 {
+            add(mut all, PAD_MODE, "Drive", top, small, false, 13)
+            add(mut all, PAD_LEFT, "Left", low, medium, true, 0)
+            add(mut all, PAD_RIGHT, "Right", low, medium, true, 0)
+            add(mut all, PAD_UP, "Up", low, medium, true, 0)
+            add(mut all, PAD_DOWN, "Down", low, medium, true, 0)
+            add(mut all, PAD_WATER, "Water", high, big, true, 32)
+            add(mut all, PAD_OUT, "Out", high, small, true, 69)
+            add(mut all, PAD_IN, "In", high, small, true, 81)
+        } else if stage == 1 {
+            add(mut all, PAD_LEFT, "Left", low, big, true, 0)
+            add(mut all, PAD_RIGHT, "Right", low, big, true, 0)
+            add(mut all, PAD_WATER, "Water", high, big, true, 32)
+        } else {
+            add(mut all, PAD_WATER, "Water", high, big, true, 32)
+        }
+    } else {
+        add(mut all, PAD_MENU, "Menu", low, medium, false, 0)
+        add(mut all, PAD_NEXT, "Next", high, big, false, 13)
+    }
+    all
+}
+
+/// Two short lines above the buttons.
+pub fn words(screen: u32, stage: u32, call: u32, touch: bool, waved: bool, high: bool) -> str {
+    let s = ""
+    if screen == MENU {
+        s.push("Rescue Day\n")
+        s.push("Pick an age and a call, then Go")
+    } else if screen == DRIVE {
+        s.push("Call ${call}\n")
+        if waved {
+            s.push("A neighbour waves you round")
+        } else if stage == 0 {
+            s.push(if touch { "Off we go. Tap to toot" } else { "Off we go. Space toots" })
+        } else if stage == 1 {
+            s.push(if touch { "Hold Go to the yellow box" } else { "Hold Up to the yellow box" })
+        } else {
+            s.push("Park in the yellow box")
+        }
+    } else if screen == PARK {
+        s.push("We are here\n")
+        s.push(if stage == 0 { "The ladder is coming out" } else if stage == 1 { "Press Up" } else { "Press Ladder" })
+    } else if screen == SPRAY {
+        s.push("Water on the smoke\n")
+        if high {
+            s.push("Lift the ladder higher")
+        } else if stage == 0 {
+            s.push(if touch { "Tap to splash" } else { "Press any key to splash" })
+        } else if stage == 1 {
+            s.push(if touch { "Turn, then hold Water" } else { "Left, Right, then hold Space" })
+        } else {
+            s.push(if touch { "Drag to aim, hold Water" } else { "Arrows, Q E, R F, hold Space" })
+        }
+    } else {
+        s.push("All clear!\n")
+        s.push("The village says thank you")
+    }
+    s
+}
