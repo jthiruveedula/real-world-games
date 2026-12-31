@@ -1,0 +1,406 @@
+namespace boat
+
+// One trip after another: ferry passengers, then tow a ship, then the next level.
+
+pub const BOARD: u32 = 0
+pub const FERRY: u32 = 1
+pub const CHEER: u32 = 2
+pub const DEPART: u32 = 3
+pub const HOOK: u32 = 4
+pub const TOW: u32 = 5
+
+pub const EV_HORN: u32 = 1
+pub const EV_BELL: u32 = 2
+pub const EV_BOING: u32 = 4
+pub const EV_JINGLE: u32 = 8
+pub const EV_GULL: u32 = 16
+pub const EV_HOORAY: u32 = 32
+pub const EV_HOOK: u32 = 64
+
+pub const CHEER_TIME: f32 = 4.0
+pub const DEPART_TIME: f32 = 4.5
+pub const WAIT_TIME: f32 = 6.0
+
+/// What the player asks for during one step.
+@derive(Copy)
+pub struct Cmd {
+    lever: f32
+    wheel: f32
+    /// Any finger or key at all.
+    any: bool
+    /// A point on the water to steer to (stage 2).
+    aim: bool
+    ax: f32
+    az: f32
+}
+
+pub fn no_cmd() -> Cmd { Cmd { lever: 0.0, wheel: 0.0, any: false, aim: false, ax: 0.0, az: 0.0 } }
+
+pub struct Game {
+    boat: Boat
+    ship: Ship
+    env: Env
+    solids: Vec<Solid>
+    stage: u32
+    level: u32
+    phase: u32
+    /// Seconds in this phase, and since the start.
+    t: f32
+    time: f32
+    /// The pier behind and the pier ahead.
+    from: u32
+    to: u32
+    /// The cheer under way follows a tow.
+    towed: bool
+    /// Ferry trips still to make before the tow (level 10 has two).
+    trips: u32
+    hold: f32
+    final_run: bool
+    /// Times the tug went by the berth without stopping in it.
+    passes: u32
+    near: bool
+    events: u32
+    bump: f32
+    out_yaw: f32
+    /// No boing before this time.
+    quiet: f32
+}
+
+pub fn game_new() -> Game {
+    let g = Game {
+        boat: boat_at(0.0, -100.0, 0.0), ship: ship_at(ANCHOR_X, ANCHOR_Z, 0.0, 0.4), env: env_new(0.0, 0.0, 0.0, 0.0, 0.3),
+        solids: solids(1), stage: 1, level: 1, phase: BOARD, t: 0.0, time: 0.0, from: PIER_HOME, to: PIER_ISLET, towed: false,
+        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0,
+    }
+    g.apply_level()
+    g
+}
+
+/// Set the weather, the props and the trip for the level now reached.
+pub fn Game.apply_level(mut g: Game) {
+    let l = level(g.level)
+    g.env.wx = l.wind * std.f32.sin(l.wind_to)
+    g.env.wz = l.wind * std.f32.cos(l.wind_to)
+    g.env.cx = l.tide * std.f32.sin(l.tide_to)
+    g.env.cz = l.tide * std.f32.cos(l.tide_to)
+    g.env.k = l.waves
+    g.solids = solids(g.level)
+    g.to = ferry_to(g.level, g.from)
+    g.trips = if g.level >= TOP_LEVEL { 2 } else { 1 }
+    let size: f32 = if g.level <= 3 { 0.4 } else { 1.0 }
+    g.ship = ship_at(ANCHOR_X, ANCHOR_Z, 0.0, size)
+}
+
+/// Start a level afresh from the pier behind: the level picker and tests use this.
+pub fn Game.pick_level(mut g: Game, n: u32) {
+    g.level = if n < 1 { 1 } else if n > TOP_LEVEL { TOP_LEVEL } else { n }
+    g.from = PIER_HOME
+    g.apply_level()
+    g.go_home()
+    g.set_phase(BOARD)
+}
+
+fn Game.set_phase(mut g: Game, phase: u32) {
+    g.phase = phase
+    g.t = 0.0
+    g.hold = 0.0
+    g.final_run = false
+    g.passes = 0
+    g.near = false
+}
+
+/// Put the tug just outside the pier behind, facing out to sea.
+fn Game.go_home(mut g: Game) {
+    let p = pier(g.from)
+    g.boat = boat_at(p.x - std.f32.sin(p.h) * 10.0, p.z - std.f32.cos(p.h) * 10.0, simkit.wrap_angle(p.h + simkit.PI))
+}
+
+/// The reset key: back to the last pier, the rope let go.
+pub fn Game.reset(mut g: Game) {
+    g.go_home()
+    if g.phase == TOW || g.phase == HOOK {
+        g.ship = ship_at(ANCHOR_X, ANCHOR_Z, 0.0, g.ship.size)
+        g.set_phase(HOOK)
+    }
+    g.final_run = false
+}
+
+pub fn Game.unhook(mut g: Game) {
+    if g.phase == TOW {
+        g.ship.hooked = false
+        g.ship.u = 0.0
+        g.ship.v = 0.0
+        g.ship.r = 0.0
+        g.set_phase(HOOK)
+    }
+}
+
+pub fn Game.moving(g: Game) -> bool { g.phase == FERRY || g.phase == HOOK || g.phase == TOW }
+
+/// Where the player should go now.
+pub fn Game.goal(g: Game) -> simkit.V3 {
+    if g.phase == HOOK {
+        let b = g.ship.bow()
+        simkit.v3(b.x, 0.0, b.z + 11.0)
+    } else {
+        let p = pier(g.to)
+        simkit.v3(p.x, 0.0, p.z)
+    }
+}
+
+/// The solids, plus the ship lying at anchor and the slow ferry of level 7.
+pub fn Game.hazards(g: Game) -> Vec<Solid> {
+    let v: Vec<Solid> = []
+    for s in g.solids {
+        v.push(s)
+    }
+    if !g.ship.hooked {
+        let k = g.ship.scale()
+        for i in 0..3 {
+            let at = (i.to_f32() - 1.0) * 9.0 * k
+            v.push(disc(g.ship.x + std.f32.sin(g.ship.yaw) * at, g.ship.z + std.f32.cos(g.ship.yaw) * at, 4.5 * k))
+        }
+    }
+    if g.level == 7 {
+        let at = g.crossing()
+        v.push(disc(at.x, at.z, 7.0))
+    }
+    v
+}
+
+/// The crossing ferry goes to and fro, and holds back while the tug is close.
+pub fn Game.crossing(g: Game) -> simkit.V3 { simkit.v3(20.0 + 40.0 * std.f32.sin(g.bump), 0.0, 36.0) }
+
+/// Autopilot for stage 1 and the stage 2 helm: go round islands, then line up.
+fn Game.pilot(mut g: Game, nudge: f32, round: Vec<Solid>) -> Helm {
+    let goal = g.goal()
+    if g.phase == HOOK {
+        let w = detour(g.boat, goal.x + nudge * 10.0, goal.z, round)
+        let dx = goal.x - g.boat.x
+        let dz = goal.z - g.boat.z
+        return seek(g.boat, w.x, w.z, simkit.clampf(0.12 * std.f32.sqrt(dx * dx + dz * dz), 1.2, 3.5))
+    }
+    let p = pier(g.to)
+    let ax = std.f32.sin(p.h)
+    let az = std.f32.cos(p.h)
+    let sx = p.x - ax * 30.0
+    let sz = p.z - az * 30.0
+    let far = (p.x - g.boat.x) * (p.x - g.boat.x) + (p.z - g.boat.z) * (p.z - g.boat.z)
+    if !g.final_run && far > 1600.0 {
+        let w = detour(g.boat, sx + az * nudge * 10.0, sz - ax * nudge * 10.0, round)
+        if std.f32.abs(w.x - sx) > 11.0 || std.f32.abs(w.z - sz) > 11.0 || std.f32.abs(nudge) > 0.2 {
+            return seek(g.boat, w.x, w.z, 3.5)
+        }
+    }
+    autopilot(g.boat, p, g.env, mut g.final_run)
+}
+
+/// The helm this step: the player's own, helped as much as the stage allows.
+fn Game.helm(mut g: Game, c: Cmd) -> Helm {
+    let round = g.hazards()
+    if !g.moving() {
+        return Helm { lever: 0.0, wheel: 0.0, push: no_push() }
+    }
+    if g.stage == 1 {
+        return g.pilot(c.wheel, round)
+    }
+    let h = ahead(c.lever, c.wheel)
+    let free = g.stage == 2 || g.passes >= 3
+    if c.aim {
+        let w = detour(g.boat, c.ax, c.az, round)
+        let dx = c.ax - g.boat.x
+        let dz = c.az - g.boat.z
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        let cap = 0.6 + 0.15 * clearance(g.solids, g.boat.x, g.boat.z)
+        h = seek(g.boat, w.x, w.z, if d < 3.0 { 0.0 } else { std.f32.min(std.f32.min(0.25 * d, 4.0), std.f32.max(cap, 1.2)) })
+    } else if free && c.wheel == 0.0 {
+        // Stop the swing when the wheel is let go.
+        h.wheel = simkit.clampf(-8.0 * g.boat.r, -1.0, 1.0)
+        h.push.n = simkit.clampf(-4000000.0 * g.boat.r, -600000.0, 600000.0)
+        if c.lever == 0.0 {
+            h.lever = simkit.clampf(-0.5 * g.boat.u, -1.0, 1.0)
+        }
+    }
+    if free && g.phase != HOOK {
+        g.dock_help(mut h, c)
+    }
+    h
+}
+
+/// Within 10 m of the berth, draw the tug in and square it up.
+fn Game.dock_help(g: Game, mut h: Helm, c: Cmd) {
+    let p = pier(g.to)
+    let dx = g.boat.x - p.x
+    let dz = g.boat.z - p.z
+    if dx * dx + dz * dz < 144.0 && g.boat.speed(g.env) < 2.5 {
+        let share: f32 = if c.lever != 0.0 || c.aim { 0.35 } else { 1.0 }
+        let err = -simkit.wrap_angle(p.h - g.boat.yaw)
+        h.push.fx = (-30000.0 * dx - 80000.0 * g.boat.ground_x(g.env)) * share
+        h.push.fz = (-30000.0 * dz - 80000.0 * g.boat.ground_z(g.env)) * share
+        h.push.n = simkit.clampf(1500000.0 * err - 3000000.0 * g.boat.r, -600000.0, 600000.0) * share
+    }
+}
+
+/// One fixed step of the whole game.
+pub fn Game.step(mut g: Game, c: Cmd) {
+    g.time += DT
+    g.t += DT
+    g.env.tick()
+    if g.level == 7 {
+        let at = g.crossing()
+        let dx = at.x - g.boat.x
+        let dz = at.z - g.boat.z
+        if dx * dx + dz * dz > 1600.0 {
+            g.bump += 0.05 * DT
+        }
+    }
+    if g.level == 9 && g.t > 20.0 {
+        // The shower turns the wind a little.
+        let l = level(9)
+        let way = l.wind_to + 0.52 * simkit.clampf((g.t - 20.0) * 0.1, 0.0, 1.0)
+        g.env.wx = l.wind * std.f32.sin(way)
+        g.env.wz = l.wind * std.f32.cos(way)
+    }
+    if g.phase == BOARD {
+        g.drift()
+        if (g.t > 2.0 && (c.any || g.stage != 1)) || g.t > WAIT_TIME {
+            g.set_phase(FERRY)
+            g.events = g.events | EV_HORN
+        }
+    } else if g.phase == CHEER {
+        g.drift()
+        if g.t > CHEER_TIME {
+            g.after_cheer()
+        }
+    } else if g.phase == DEPART {
+        g.depart()
+    } else {
+        g.sail(c)
+    }
+}
+
+/// At rest beside a pier: only the sea moves the tug.
+fn Game.drift(mut g: Game) {
+    g.boat.u = g.boat.u * 0.97
+    g.boat.v = g.boat.v * 0.97
+    g.boat.r = g.boat.r * 0.97
+    g.boat.thrust = g.boat.thrust * 0.97
+    g.boat.float(g.env)
+}
+
+fn Game.sail(mut g: Game, c: Cmd) {
+    let h = g.helm(c)
+    let e = g.env
+    if g.level == 8 && g.boat.x > -20.0 && g.boat.x < 40.0 && g.boat.z > 10.0 && g.boat.z < 60.0 {
+        e.cx += 0.4
+    }
+    let round = g.hazards()
+    let bumps = fenders(g.boat, e, round)
+    if (bumps.fx != 0.0 || bumps.fz != 0.0) && g.boat.speed(e) > 0.5 && g.time > g.quiet {
+        g.quiet = g.time + 1.5
+        g.events = g.events | EV_BOING
+    }
+    let ship_push = no_push()
+    if g.ship.hooked {
+        for s in g.solids {
+            let b = g.ship.bow()
+            let t = s.inside(b.x, b.z)
+            if t.depth > 0.0 {
+                ship_push = ship_push.add(Push { fx: t.nx * 60000.0 * t.depth, fz: t.nz * 60000.0 * t.depth, n: 0.0 })
+            }
+            let m = s.inside(g.ship.x, g.ship.z)
+            if m.depth > 0.0 {
+                ship_push = ship_push.add(Push { fx: m.nx * 90000.0 * m.depth, fz: m.nz * 90000.0 * m.depth, n: 0.0 })
+            }
+        }
+    }
+    let pull = g.ship.step(g.boat, e, ship_push)
+    let push = h.push.add(bumps).add(pull).add(reef(g.boat.x, g.boat.z))
+    g.boat.step(h.lever, h.wheel, e, push)
+    if g.phase == HOOK {
+        g.try_hook()
+    } else {
+        g.try_dock()
+    }
+}
+
+fn Game.try_hook(mut g: Game) {
+    let from = g.boat.point(-TOW_AFT, 0.0)
+    let bow = g.ship.bow()
+    let dx = bow.x - from.x
+    let dz = bow.z - from.z
+    let reach: f32 = if g.stage == 1 { 17.0 } else if g.stage == 2 { 15.0 } else { 8.0 }
+    let quick: f32 = if g.stage == 3 { 1.0 } else { 3.5 }
+    if dx * dx + dz * dz < reach * reach && g.boat.speed(g.env) < quick {
+        g.ship.hooked = true
+        g.set_phase(TOW)
+        g.to = PIER_CARGO
+        g.events = g.events | EV_HOOK | EV_HORN
+    }
+}
+
+fn Game.try_dock(mut g: Game) {
+    let p = pier(g.to)
+    let l = level(g.level)
+    let speed: f32 = if g.stage == 3 { l.speed } else { 0.6 }
+    let turn: f32 = if g.stage == 3 { l.turn } else { 0.35 }
+    let dx = g.boat.x - p.x
+    let dz = g.boat.z - p.z
+    let d2 = dx * dx + dz * dz
+    if d2 < 144.0 {
+        g.near = true
+    } else if g.near && d2 > 625.0 {
+        g.near = false
+        g.passes += 1
+    }
+    g.hold = if berthed(g.boat, p, g.env, speed, turn) { g.hold + DT } else { 0.0 }
+    // Stage 1 never leaves a child waiting: close and slow is good enough in the end.
+    let patient = g.stage == 1 && g.t > 150.0 && d2 < 100.0
+    if g.hold > 1.5 || patient {
+        g.towed = g.phase == TOW
+        g.set_phase(CHEER)
+        g.events = g.events | EV_BELL | EV_HOORAY | EV_JINGLE
+    }
+}
+
+fn Game.after_cheer(mut g: Game) {
+    let here = g.to
+    g.from = here
+    if g.towed {
+        g.level = if g.level < TOP_LEVEL { g.level + 1 } else { TOP_LEVEL }
+        g.apply_level()
+    } else if g.trips > 1 {
+        g.trips -= 1
+        g.to = ferry_to(g.level, here)
+    } else {
+        g.trips = 0
+    }
+    let p = pier(here)
+    let next = if g.towed || g.trips > 0 { pier(g.to) } else { Berth { x: ANCHOR_X, z: ANCHOR_Z, h: 0.0 } }
+    let ox = p.x - std.f32.sin(p.h) * 14.0
+    let oz = p.z - std.f32.cos(p.h) * 14.0
+    g.out_yaw = std.f32.atan2(next.x - ox, next.z - oz)
+    g.set_phase(DEPART)
+}
+
+/// Back out of the berth and swing round toward the next place.
+fn Game.depart(mut g: Game) {
+    let p = pier(g.from)
+    let s = simkit.clampf(g.t / DEPART_TIME, 0.0, 1.0)
+    let ease = s * s * (3.0 - 2.0 * s)
+    let turn = simkit.clampf((s - 0.4) / 0.6, 0.0, 1.0)
+    let spin = turn * turn * (3.0 - 2.0 * turn)
+    g.boat.x = p.x - std.f32.sin(p.h) * 14.0 * ease
+    g.boat.z = p.z - std.f32.cos(p.h) * 14.0 * ease
+    g.boat.yaw = simkit.wrap_angle(p.h + simkit.wrap_angle(g.out_yaw - p.h) * spin)
+    g.boat.u = 0.0
+    g.boat.v = 0.0
+    g.boat.r = 0.0
+    g.boat.thrust = -12000.0 * (1.0 - s)
+    g.boat.float(g.env)
+    if s >= 1.0 {
+        let tow = !g.towed && g.trips == 0
+        g.set_phase(if tow { HOOK } else { BOARD })
+        g.towed = false
+    }
+}

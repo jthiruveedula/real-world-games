@@ -1,0 +1,142 @@
+namespace boat
+
+// The boundary with the host.
+
+@export("sim_init")
+pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new()) }
+
+@export("sim_title")
+pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Pilot", mut out) }
+
+@export("sim_help")
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Pilot: ferry friends across the bay, then tow the ship home. Up and Down work the engine, Left and Right steer, Space sounds the horn, C changes the view, R goes back to the pier, 1 2 3 choose the age", mut out) }
+
+@export("sim_program_count")
+pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
+
+@export("sim_shader")
+pub fn export_shader(prog: u32, stage: u32, mut out: [u8]) -> u32 {
+    if prog == simkit.PROG_OWN && stage == 0 {
+        let vs = ""
+        vs.push(simkit.HEAD)
+        vs.push(WATER_VS)
+        return simkit.copy_text(vs, mut out)
+    }
+    let text = if prog == simkit.PROG_OWN { simkit.own_shader(stage, WATER_BODY, look()) } else { simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look()) }
+    simkit.copy_text(text, mut out)
+}
+
+/// The kit's names, then this game's own in the order of its `U_*` constants.
+@export("sim_uniforms")
+pub fn export_uniforms(mut out: [u8]) -> u32 {
+    let names = ""
+    names.push(simkit.UNIFORMS)
+    names.push(" uWave uIsle uWake")
+    simkit.copy_text(names, mut out)
+}
+
+@export("sim_mesh_count")
+pub fn export_mesh_count(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.meshes.len().to_u32()
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_mesh")
+pub fn export_mesh(h: u64, id: u32, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = simkit.copy_floats(w.meshes[id.to_u64()].v, mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_frame")
+pub fn export_frame(h: u64, raw: [f32], mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let inp = simkit.read_input(raw)
+    w.update(inp)
+    let n = w.render(inp, mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// [triangles in the meshes, triangles drawn last frame]
+@export("sim_stats")
+pub fn export_stats(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n: u64 = 0
+    for m in w.meshes {
+        n += m.triangles()
+    }
+    out[0] = n.to_f32()
+    out[1] = n.to_f32()
+    std.hot.box_put(h, move w)
+    2
+}
+
+fn number(n: u32) -> str {
+    let names: [str; 11] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    let s = ""
+    s.push(names[n.to_u64()])
+    s
+}
+
+fn hud_text(g: Game, picker: bool, touch: bool) -> str {
+    let s = ""
+    if picker {
+        s.push("Choose a level")
+        return s
+    }
+    let title = if g.phase == BOARD { "All aboard!" } else if g.phase == FERRY { if g.to == PIER_ISLET { "Sail to Gull Islet" } else if g.to == PIER_PALM { "Sail to Palm Island" } else if g.to == PIER_CARGO { "Sail to the Cargo Dock" } else { "Sail home" } } else if g.phase == CHEER { if g.towed { "Ship delivered. Hooray!" } else { "Everyone made it. Hooray!" } } else if g.phase == DEPART { "Off we go again" } else if g.phase == HOOK { "Pick up the ship's rope" } else { "Tow the ship to the Cargo Dock" }
+    s.push(title)
+    s.push("\nLevel ")
+    s.push(number(g.level))
+    s.push("\n")
+    let near = g.hold > 0.0
+    let tip = if near { "Lovely. Hold it there..." } else if g.stage == 1 { if touch { "Hold the screen to help steer" } else { "Press a key or click to go" } } else if g.stage == 2 { if touch { "Hold your finger on the water" } else { "Click and hold the water, or use the arrows" } } else if touch { "Work the wheel and the lever. Come in slowly" } else { "Up and Down engine, Left and Right wheel. Come in slowly" }
+    s.push(tip)
+    s
+}
+
+@export("sim_hud")
+pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = hud_text(w.game, w.picker, touch > 0)
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+/// Where each button's name goes, for the host to write over the discs.
+@export("sim_labels")
+pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = labels_for(w.game.stage, w.towing(), w.picker, width, height)
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+@export("sim_env")
+pub fn export_env(level: u32, mut out: [f32]) -> u32 { simkit.env_level_with(look(), level, mut out) }
+
+@export("sim_sound_label")
+pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.mix.label()
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+@export("sim_mix")
+pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.mix.write(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_sound_info")
+pub fn export_sound_info(mut out: [f32]) -> u32 { simkit.sound_info(sound_loop_list(), mut out) }
+
+@export("sim_sound")
+pub fn export_sound(id: u32, mut out: [f32]) -> u32 { simkit.copy_floats(sound(id), mut out) }

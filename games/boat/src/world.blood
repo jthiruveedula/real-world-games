@@ -1,0 +1,346 @@
+namespace boat
+
+// What the player sees and hears: input, the camera, the scene and the delights.
+
+const U_WAVE: u32 = simkit.UNIFORM_COUNT
+const U_ISLE: u32 = simkit.UNIFORM_COUNT + 1
+const U_WAKE: u32 = simkit.UNIFORM_COUNT + 2
+const WAKE: u64 = 20
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    harmonics: Vec<simkit.V3>
+    game: Game
+    /// The tug and ship one tick ago, for drawing between ticks.
+    old_boat: Boat
+    old_ship: Ship
+    steps: simkit.Steps
+    mix: simkit.Mixer
+    down: u32
+    picker: bool
+    /// How long the age button has been held.
+    age_held: f32
+    /// The stage 3 lever stays where it is put; the wheel springs back.
+    lever: f32
+    wheel: f32
+    cam_yaw: f32
+    cam_back: f32
+    cam_up: f32
+    cam_eye: simkit.V3
+    cam_target: simkit.V3
+    close: bool
+    /// Seconds since the page started, for animation.
+    time: f32
+    /// Wake points, newest first; z of each is its strength.
+    wake: Vec<simkit.V3>
+    wake_z: Vec<f32>
+    wake_wait: f32
+    /// Where the finger steers to, and how long the marker still shows.
+    aim: simkit.V3
+    aim_left: f32
+    gull_wait: f32
+}
+
+pub fn world_new() -> World {
+    let game = game_new()
+    let wake: Vec<simkit.V3> = []
+    let wake_z: Vec<f32> = []
+    for i in 0..WAKE {
+        wake.push(simkit.v3(game.boat.x, game.boat.z, 0.0))
+        wake_z.push(0.0)
+    }
+    let boat = game.boat
+    let ship = game.ship
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0 }
+    w.aim_camera(0.0, true)
+    w
+}
+
+fn World.towing(w: World) -> bool { w.game.phase == TOW }
+
+fn World.pads(w: World) -> Vec<simkit.Pad> { pads_for(w.game.stage, w.towing(), w.picker) }
+
+/// The camera before this frame's picking and drawing.
+fn World.camera(w: World) -> simkit.Camera {
+    simkit.Camera { eye: w.cam_eye, target: w.cam_target, fov: 0.85 }
+}
+
+fn World.aim_camera(mut w: World, dt: f32, calm: bool) {
+    let b = w.shown_boat()
+    let goal = w.game.goal()
+    let near = (w.game.phase == FERRY || w.game.phase == TOW) && (goal.x - b.x) * (goal.x - b.x) + (goal.z - b.z) * (goal.z - b.z) < 900.0
+    let rate: f32 = if dt == 0.0 { 1000.0 } else { 1.2 }
+    let step: f32 = if dt == 0.0 { 1.0 } else { dt }
+    let turn = 1.0 - std.f32.exp(-rate * step)
+    w.cam_yaw = simkit.wrap_angle(w.cam_yaw + simkit.wrap_angle(b.yaw - w.cam_yaw) * turn)
+    let back: f32 = if w.close { 17.0 } else if near { 30.0 } else { 27.0 }
+    let up: f32 = if w.close { 7.0 } else if near { 24.0 } else { 12.0 }
+    w.cam_back = simkit.smooth_to(w.cam_back, back, 1.5, dt)
+    w.cam_up = simkit.smooth_to(w.cam_up, up, 1.5, dt)
+    let dir = simkit.v3(std.f32.sin(w.cam_yaw), 0.0, std.f32.cos(w.cam_yaw))
+    let heave: f32 = if calm { 0.0 } else { b.y * 0.3 }
+    // A short swoop down to the tug when the game opens.
+    let intro: f32 = if calm { 0.0 } else { 1.0 - simkit.clampf(w.time / 3.0, 0.0, 1.0) }
+    let ease = intro * intro
+    let back_now = w.cam_back + ease * 30.0
+    let up_now = w.cam_up + ease * 26.0 + heave
+    w.cam_eye = simkit.v3(b.x - dir.x * back_now, up_now, b.z - dir.z * back_now)
+    w.cam_target = simkit.v3(b.x + dir.x * 8.0, 1.0 + heave, b.z + dir.z * 8.0)
+}
+
+fn World.shown_boat(w: World) -> Boat {
+    let t = w.steps.blend()
+    let b = w.game.boat
+    let a = w.old_boat
+    b.x = simkit.lerpf(a.x, b.x, t)
+    b.z = simkit.lerpf(a.z, b.z, t)
+    b.y = simkit.lerpf(a.y, b.y, t)
+    b.yaw = simkit.lerp_angle(a.yaw, b.yaw, t)
+    b.p = simkit.lerpf(a.p, b.p, t)
+    b.q = simkit.lerpf(a.q, b.q, t)
+    b
+}
+
+fn World.shown_ship(w: World) -> Ship {
+    let t = w.steps.blend()
+    let s = w.game.ship
+    let a = w.old_ship
+    // A ship moved to the anchorage jumps there.
+    if std.f32.abs(s.x - a.x) + std.f32.abs(s.z - a.z) < 2.0 {
+        s.x = simkit.lerpf(a.x, s.x, t)
+        s.z = simkit.lerpf(a.z, s.z, t)
+        s.yaw = simkit.lerp_angle(a.yaw, s.yaw, t)
+    }
+    s
+}
+
+fn World.choose(mut w: World, stage: u32) {
+    w.game.stage = stage
+    w.lever = 0.0
+    w.wheel = 0.0
+    w.aim_left = 0.0
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    let dt = simkit.clampf(inp.dt, 0.0, simkit.MAX_STEP)
+    w.time += dt
+    let all = w.pads()
+    let touch = simkit.read_pads(all, inp, w.down)
+    w.down = touch.down
+    let horn = false
+    let picked: u32 = 0
+    if (touch.held & (1 << PAD_AGE)) != 0 {
+        if w.age_held >= 0.0 {
+            w.age_held += dt
+            if w.age_held > 0.9 && !w.picker {
+                w.picker = true
+                w.age_held = -1.0
+                w.down = w.down | (1 << PAD_AGE)
+            }
+        }
+    } else {
+        if w.age_held > 0.0 {
+            if w.picker {
+                w.picker = false
+            } else {
+                w.choose(w.game.stage % 3 + 1)
+            }
+        }
+        w.age_held = 0.0
+    }
+    if w.picker {
+        for i in 0..10 {
+            if (touch.pressed & (1 << (PAD_LEVEL + i.to_u32()))) != 0 {
+                picked = i.to_u32() + 1
+            }
+        }
+    } else {
+        if (touch.pressed & (1 << PAD_VIEW)) != 0 {
+            w.close = !w.close
+        }
+        if (touch.pressed & (1 << PAD_HORN)) != 0 {
+            horn = true
+        }
+        if (touch.pressed & (1 << PAD_UNHOOK)) != 0 {
+            w.game.unhook()
+        }
+    }
+    if picked > 0 {
+        w.picker = false
+        w.game.pick_level(picked)
+        w.jump()
+    }
+    for code in inp.codes {
+        if code >= KEY_ONE && code < KEY_ONE + 3 && w.game.stage != code - KEY_ONE + 1 {
+            w.choose(code - KEY_ONE + 1)
+        }
+    }
+    if inp.reset_key {
+        w.game.reset()
+        w.lever = 0.0
+        w.jump()
+    }
+
+    let c = w.command(inp, touch.free)
+    if touch.free != simkit.NO_POINTER && (touch.pressed & 1) == 0 && w.tapped_boat(inp, touch.free) {
+        horn = true
+    }
+    if w.picker {
+        c = no_cmd()
+    }
+
+    w.steps.add(inp.dt)
+    while w.steps.next() {
+        w.old_boat = w.game.boat
+        w.old_ship = w.game.ship
+        w.game.step(c)
+        w.trail()
+    }
+    w.aim_left = std.f32.max(w.aim_left - dt, 0.0)
+    w.aim_camera(dt, inp.calm)
+    w.sound(inp, horn)
+}
+
+/// After the tug is moved, forget where it was.
+fn World.jump(mut w: World) {
+    w.old_boat = w.game.boat
+    w.old_ship = w.game.ship
+    w.cam_yaw = w.game.boat.yaw
+    for i in 0..WAKE {
+        w.wake_z[i] = 0.0
+    }
+}
+
+/// True when a press landed on the tug: it toots back.
+fn World.tapped_boat(w: World, inp: simkit.Input, at: u64) -> bool {
+    if w.down != 0 || w.aim_left > 0.0 && w.game.stage != 1 {
+        return false
+    }
+    let cam = w.camera()
+    let aspect = simkit.aspect_of(inp)
+    let spot = simkit.pick_ground(cam, simkit.view_fovy(cam.fov, aspect), inp, inp.px[at], inp.py[at], 1.0, 400.0)
+    if spot is .Some(p) {
+        let dx = p.x - w.game.boat.x
+        let dz = p.z - w.game.boat.z
+        return dx * dx + dz * dz < 36.0
+    }
+    false
+}
+
+/// What the player is asking for: any touch, a place on the water, or lever and wheel.
+fn World.command(mut w: World, inp: simkit.Input, free: u64) -> Cmd {
+    let c = no_cmd()
+    let keys = inp.keys
+    c.any = free != simkit.NO_POINTER || keys.throttle || keys.left || keys.right || keys.back || w.down != 0
+    let turning: f32 = 0.0
+    if w.game.stage == 3 {
+        for i in 0..inp.px.len() {
+            if on_wheel(inp.px[i], inp.py[i], inp.width, inp.height) {
+                turning = wheel_from(inp.px[i], inp.width, inp.height)
+                c.any = true
+            } else if on_lever(inp.px[i], inp.py[i], inp.width, inp.height) {
+                w.lever = lever_from(inp.py[i], inp.width, inp.height)
+                c.any = true
+            }
+        }
+    }
+    if keys.left {
+        turning = -1.0
+    }
+    if keys.right {
+        turning = 1.0
+    }
+    // The drawn wheel follows the hand quickly but not at once: it has weight.
+    w.wheel = simkit.smooth_to(w.wheel, turning, 9.0, inp.dt)
+    c.wheel = if std.f32.abs(w.wheel) < 0.03 { 0.0 } else { w.wheel }
+    c.lever = w.lever
+    let back = keys.back || holds(inp.codes, KEY_S)
+    if keys.throttle {
+        c.lever = 1.0
+        w.lever = 0.0
+    }
+    if back {
+        c.lever = -1.0
+        w.lever = 0.0
+    }
+    if w.game.stage == 2 {
+        if free != simkit.NO_POINTER {
+            let cam = w.camera()
+            let aspect = simkit.aspect_of(inp)
+            let spot = simkit.pick_ground(cam, simkit.view_fovy(cam.fov, aspect), inp, inp.px[free], inp.py[free], 0.0, 200.0)
+            if spot is .Some(p) {
+                w.aim = p
+                w.aim_left = 0.25
+                c.aim = true
+                c.ax = p.x
+                c.az = p.z
+            }
+        }
+        if c.aim && (keys.throttle || back) {
+            c.aim = false
+        }
+    }
+    c
+}
+
+fn holds(codes: Vec<u32>, key: u32) -> bool {
+    for code in codes {
+        if code == key {
+            return true
+        }
+    }
+    false
+}
+
+/// Leave foam behind the stern as the tug moves.
+fn World.trail(mut w: World) {
+    for i in 0..WAKE {
+        w.wake_z[i] = w.wake_z[i] * 0.9975
+    }
+    w.wake_wait += DT
+    if w.wake_wait < 0.22 {
+        return
+    }
+    w.wake_wait = 0.0
+    let b = w.game.boat
+    let i = WAKE - 1
+    while i > 0 {
+        w.wake[i] = w.wake[i - 1]
+        w.wake_z[i] = w.wake_z[i - 1]
+        i -= 1
+    }
+    let stern = b.point(-5.5, 0.0)
+    w.wake[0] = simkit.v3(stern.x, stern.z, 0.0)
+    w.wake_z[0] = simkit.clampf(std.f32.abs(b.u) * 0.28 + std.f32.abs(b.thrust) / 90000.0, 0.0, 1.0)
+}
+
+fn World.sound(mut w: World, inp: simkit.Input, horn: bool) {
+    let ev = w.game.events
+    w.game.events = 0
+    let b = w.game.boat
+    let power = simkit.clampf(std.f32.abs(b.thrust) / 48000.0, 0.0, 1.0)
+    let speed = simkit.clampf(std.f32.abs(b.u) / 5.0, 0.0, 1.0)
+    w.mix.key(inp.mute_key)
+    w.mix.voice(SOUND_ENGINE, 0.16 + 0.24 * power, 0.75 + 0.55 * power)
+    w.mix.voice(SOUND_WASH, 0.02 + 0.2 * speed, 0.7 + 0.5 * speed)
+    w.mix.voice(SOUND_SEA, 0.14, 1.0)
+    w.mix.voice(SOUND_HORN, 0.45, 1.0)
+    w.mix.voice(SOUND_BELL, 0.4, 1.0)
+    w.mix.voice(SOUND_BOING, 0.5, 1.0)
+    w.mix.voice(SOUND_JINGLE, 0.4, 1.0)
+    w.mix.voice(SOUND_GULL, 0.16, 1.0)
+    w.mix.voice(SOUND_HOORAY, 0.4, 1.0)
+    let strain: f32 = if w.game.ship.hooked { simkit.clampf(w.game.ship.tension / 60000.0, 0.0, 1.0) } else { 0.0 }
+    w.mix.voice(SOUND_CREAK, 0.3 * strain, 0.8 + 0.4 * strain)
+    w.gull_wait -= inp.dt
+    let gull = w.gull_wait < 0.0
+    if gull {
+        w.gull_wait = 11.0 + 6.0 * std.f32.sin(w.time)
+    }
+    w.mix.shot(SOUND_HORN, horn || (ev & EV_HORN) != 0)
+    w.mix.shot(SOUND_BELL, (ev & EV_BELL) != 0)
+    w.mix.shot(SOUND_BOING, (ev & EV_BOING) != 0)
+    w.mix.shot(SOUND_JINGLE, (ev & (EV_JINGLE | EV_HOOK)) != 0)
+    w.mix.shot(SOUND_GULL, gull || (ev & EV_GULL) != 0)
+    w.mix.shot(SOUND_HOORAY, (ev & EV_HOORAY) != 0)
+}

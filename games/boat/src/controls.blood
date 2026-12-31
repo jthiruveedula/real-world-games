@@ -1,0 +1,96 @@
+namespace boat
+
+// Buttons, keys, and the stage 3 wheel and lever. Each screen shows only what it needs.
+
+pub const PAD_AGE: u32 = 0
+pub const PAD_VIEW: u32 = 1
+pub const PAD_HORN: u32 = 2
+pub const PAD_UNHOOK: u32 = 3
+/// The level picker's ten buttons are ids 10 to 19.
+pub const PAD_LEVEL: u32 = 10
+
+pub const KEY_ONE: u32 = 49
+pub const KEY_S: u32 = 83
+pub const WHEEL_R: f32 = 62.0
+pub const LEVER_W: f32 = 72.0
+pub const LEVER_H: f32 = 184.0
+
+/// The buttons for one screen.
+pub fn pads_for(stage: u32, towing: bool, picker: bool) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    let age = if stage == 1 { "Age 2-4" } else if stage == 2 { "Age 5-7" } else { "Age 8+" }
+    all.push(simkit.pad(PAD_AGE, if picker { "Back" } else { age }, simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0))
+    if picker {
+        let names: [str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+        for i in 0..10 {
+            all.push(simkit.pad(PAD_LEVEL + i.to_u32(), names[i], simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 0))
+        }
+        return all
+    }
+    all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
+    if stage > 1 {
+        all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 32))
+    }
+    if stage == 3 && towing {
+        all.push(simkit.pad(PAD_UNHOOK, "Unhook", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 72))
+    }
+    all
+}
+
+/// Where the stage 3 wheel sits: bottom left.
+pub fn wheel_at(width: f32, height: f32) -> simkit.V3 {
+    simkit.v3(WHEEL_R + 18.0, height - WHEEL_R - 34.0, 0.0)
+}
+
+/// The middle of the stage 3 lever: bottom right.
+pub fn lever_at(width: f32, height: f32) -> simkit.V3 {
+    simkit.v3(width - LEVER_W * 0.5 - 16.0, height - LEVER_H * 0.5 - 30.0, 0.0)
+}
+
+pub fn on_wheel(x: f32, y: f32, width: f32, height: f32) -> bool {
+    let c = wheel_at(width, height)
+    (x - c.x) * (x - c.x) + (y - c.y) * (y - c.y) < WHEEL_R * WHEEL_R * 2.2
+}
+
+pub fn on_lever(x: f32, y: f32, width: f32, height: f32) -> bool {
+    let c = lever_at(width, height)
+    std.f32.abs(x - c.x) < LEVER_W * 0.5 + 14.0 && std.f32.abs(y - c.y) < LEVER_H * 0.5 + 14.0
+}
+
+/// How far the wheel is turned by a finger at `x`: -1 is hard to port.
+pub fn wheel_from(x: f32, width: f32, height: f32) -> f32 {
+    simkit.clampf((x - wheel_at(width, height).x) / 52.0, -1.0, 1.0)
+}
+
+/// Five notches, full ahead at the top and full astern at the bottom.
+pub fn lever_from(y: f32, width: f32, height: f32) -> f32 {
+    let c = lever_at(width, height)
+    let up = simkit.clampf((c.y - y) / (LEVER_H * 0.5 - 14.0), -1.0, 1.0)
+    std.f32.floor(up * 2.0 + 0.5) * 0.5
+}
+
+fn line(mut s: str, x: f32, y: f32, r: f32, text: str) {
+    s.push(simkit.glsl_num(x))
+    s.push("\t")
+    s.push(simkit.glsl_num(y))
+    s.push("\t")
+    s.push(simkit.glsl_num(r))
+    s.push("\t")
+    s.push(text)
+    s.push("\n")
+}
+
+/// Names for the buttons, and for the wheel and lever when they show.
+pub fn labels_for(stage: u32, towing: bool, picker: bool, width: f32, height: f32) -> str {
+    let s = ""
+    s.push(simkit.label_lines(pads_for(stage, towing, picker), width, height))
+    if stage == 3 && !picker {
+        let w = wheel_at(width, height)
+        let l = lever_at(width, height)
+        line(mut s, w.x, w.y + WHEEL_R + 14.0, 30.0, "Steer")
+        line(mut s, l.x, l.y - LEVER_H * 0.5 + 12.0, 30.0, "Ahead")
+        line(mut s, l.x, l.y, 30.0, "Stop")
+        line(mut s, l.x, l.y + LEVER_H * 0.5 - 12.0, 30.0, "Astern")
+    }
+    s
+}
