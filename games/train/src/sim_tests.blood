@@ -1,0 +1,204 @@
+namespace train
+
+// The numbers in the design brief, run headless.
+
+fn train_of(wagons: u64, head: f32, speed: f32) -> Sim {
+    let cars: Vec<Car> = []
+    let loco = car_new(head, PATH_MAIN, true, ST_NONE, 0)
+    loco.v = speed
+    loco.b = 0.0
+    cars.push(loco)
+    let at = head
+    for i in 0..wagons {
+        at -= if i == 0 { 7.0 } else { 6.5 }
+        let w = car_new(at, PATH_MAIN, false, ST_SUMMIT, 0)
+        w.v = speed
+        w.b = 0.0
+        cars.push(w)
+    }
+    let s = sim_new(move cars, wagons + 1)
+    for i in 0..s.hist.len() {
+        s.hist[i] = 0.0
+    }
+    if speed == 0.0 {
+        for i in 0..s.hist.len() {
+            s.hist[i] = 1.0
+        }
+        for i in 0..s.n {
+            s.cars[i].b = 1.0
+        }
+    }
+    s.vmax = 30.0
+    s
+}
+
+fn flat(mut s: Sim, grade: f32, radius: f32) {
+    s.flat_test = true
+    s.test_grade = grade
+    s.test_radius = radius
+}
+
+/// Metres the loco runs from now until it stands, under full brake.
+fn stopping(mut s: Sim) -> f32 {
+    let far: f32 = 0.0
+    for _ in 0..12000 {
+        let before = s.cars[0].s
+        s.step(0.0, 1.0)
+        far += gap_s(s.cars[0].s, before)
+        if s.stopped() {
+            break
+        }
+    }
+    far
+}
+
+test "full brake from 8 on the level stops a loco in about 24 m" {
+    let s = train_of(0, 400.0, 8.0)
+    flat(mut s, 0.0, 0.0)
+    let far = stopping(mut s)
+    assert(std.f32.abs(far - 24.0) < 1.0)
+}
+
+test "three wagons take longer downhill and shorter uphill" {
+    let down = train_of(3, 400.0, 8.0)
+    flat(mut down, -0.05, 0.0)
+    let d = stopping(mut down)
+    assert(std.f32.abs(d - 36.8) < 1.5)
+    let up = train_of(3, 400.0, 8.0)
+    flat(mut up, 0.06, 0.0)
+    let u = stopping(mut up)
+    assert(std.f32.abs(u - 17.8) < 1.5)
+}
+
+test "a stopped train stays put on the 6 per cent" {
+    let s = train_of(5, 290.0, 0.0)
+    let at = s.cars[0].s
+    for _ in 0..1200 {
+        s.step(0.0, 0.0)
+    }
+    assert(std.f32.abs(gap_s(s.cars[0].s, at)) < 0.05)
+}
+
+test "coasting loses a little on the straight and more on a bend" {
+    let straight = train_of(0, 400.0, 6.0)
+    flat(mut straight, 0.0, 0.0)
+    let bent = train_of(0, 400.0, 6.0)
+    flat(mut bent, 0.0, 40.0)
+    for _ in 0..1200 {
+        straight.step(0.0, 0.0)
+        bent.step(0.0, 0.0)
+    }
+    assert(std.f32.abs(straight.speed() - 5.80) < 0.05)
+    assert(std.f32.abs(bent.speed() - 5.07) < 0.05)
+}
+
+test "ten minutes of full throttle with five wagons stays coupled and finite" {
+    let s = train_of(5, 100.0, 0.0)
+    s.vmax = 10.0
+    for _ in 0..72000 {
+        s.step(1.0, 0.0)
+    }
+    assert(s.stretch <= 0.2)
+    assert(s.peak < 80000.0)
+    assert(s.speed() == s.speed())
+    assert(s.speed() > 1.0)
+}
+
+test "the loop closes and the summit stands 13.8 m up" {
+    assert(std.f32.abs(height_at(LINE - 0.001) - height_at(0.0)) < 0.01)
+    assert(std.f32.abs(height_at(480.0) - 13.8) < 0.05)
+    let at: f32 = 0.0
+    let h: f32 = 0.0
+    while at < LINE - 0.5 {
+        h += grade_at(at + 0.25) * 0.5
+        assert(std.f32.abs(h - height_at(at + 0.5)) < 0.05)
+        at += 0.5
+    }
+}
+
+test "crossing the start of the loop does not jerk the couplers" {
+    let s = train_of(3, 8.0, 6.0)
+    flat(mut s, 0.0, 0.0)
+    for _ in 0..600 {
+        s.step(0.0, 0.0)
+    }
+    assert(s.peak < 100.0)
+}
+
+test "the line has no gaps and its bends have a 40 m radius" {
+    let before = main_point(0.0)
+    let at: f32 = 0.25
+    while at <= LINE {
+        let p = main_point(at)
+        assert(p.sub(before).len() < 0.27)
+        before = p
+        at += 0.25
+    }
+    let c = main_point(206.0)
+    assert(std.f32.abs(c.sub(simkit.v3(130.0, 0.0, 40.0)).len() - 40.0) < 0.05)
+}
+
+test "the governor holds the train to the bend speed" {
+    let s = train_of(2, 100.0, 0.0)
+    s.vmax = 10.0
+    let worst: f32 = 0.0
+    for _ in 0..12000 {
+        s.step(1.0, 0.0)
+        if radius_at(s.cars[0].s) > 0.0 {
+            worst = std.f32.max(worst, s.speed())
+        }
+    }
+    assert(worst > 4.0)
+    assert(worst <= 7.2)
+}
+
+fn assisted(grade: f32) -> f32 {
+    let s = train_of(2, 400.0, 8.0)
+    flat(mut s, grade, 0.0)
+    let mark: f32 = 450.0
+    for _ in 0..4800 {
+        let a = assist(gap_s(mark, s.cars[0].s), s.speed(), grade)
+        s.step(a.0, a.1)
+    }
+    std.f32.abs(gap_s(mark, s.cars[0].s))
+}
+
+test "the helping hand stops within half a metre on any slope" {
+    assert(assisted(0.0) < 0.5)
+    assert(assisted(-0.05) < 0.5)
+    assert(assisted(0.06) < 0.5)
+}
+
+test "backing onto a wagon couples it gently and occupied points stay put" {
+    let cars: Vec<Car> = []
+    cars.push(car_new(135.0, PATH_MAIN, true, ST_NONE, 0))
+    cars.push(car_new(15.0, PATH_A, false, ST_WATER, 0))
+    let s = sim_new(move cars, 1)
+    assert(s.set_points(1, true))
+    assert(s.reverse())
+    let top: f32 = 0.0
+    for _ in 0..12000 {
+        s.step(if s.n == 1 { 1.0 } else { 0.0 }, if s.n == 1 { 0.0 } else { 1.0 })
+        if s.n == 2 && top == 0.0 {
+            top = s.clank
+        }
+    }
+    assert(s.n == 2)
+    assert(top > 0.0 && top <= 1.3)
+    assert(s.cars[0].path == PATH_A)
+    let on = sim_new([car_new(105.0, PATH_MAIN, true, ST_NONE, 0)], 1)
+    assert(!on.set_points(1, true))
+}
+
+test "a wagon left on the line stops the train short, without a bump" {
+    let cars: Vec<Car> = []
+    cars.push(car_new(300.0, PATH_MAIN, true, ST_NONE, 0))
+    cars.push(car_new(350.0, PATH_MAIN, false, ST_WATER, 0))
+    let s = sim_new(move cars, 1)
+    for _ in 0..6000 {
+        s.step(1.0, 0.0)
+    }
+    let gap = gap_s(s.cars[1].s, s.cars[0].s) - 6.5
+    assert(gap > 0.0 && gap < 2.0)
+    assert(s.stopped())
+}

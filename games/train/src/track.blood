@@ -1,0 +1,208 @@
+namespace train
+
+// The line. One number, `s`, is the distance along the main loop. Sidings and the summit
+// passing loop are sideways offsets on the same `s`, so a path is just a small id.
+
+/// Length of the main loop in metres.
+pub const LINE: f32 = 931.327
+pub const HALF_LINE: f32 = 465.6635
+
+pub const PATH_MAIN: u32 = 0
+pub const PATH_A: u32 = 1
+pub const PATH_B: u32 = 2
+pub const PATH_LOOP: u32 = 3
+
+/// Where the points stand.
+pub const S_P1: f32 = 105.0
+pub const S_P2: f32 = 81.0
+pub const S_P3: f32 = 410.664
+pub const S_LOOP_END: f32 = 520.664
+
+/// Buffers on the two sidings, as an x position on the top straight.
+pub const BUFFER_X: f32 = -60.0
+
+pub const ST_VALLEY: u32 = 0
+pub const ST_SUMMIT: u32 = 1
+pub const ST_HALT: u32 = 2
+pub const ST_WATER: u32 = 3
+pub const ST_NONE: u32 = 9
+
+pub fn station_s(id: u32) -> f32 { if id == ST_SUMMIT { 480.0 } else if id == ST_HALT { 750.0 } else if id == ST_WATER { 125.0 } else { 45.0 } }
+
+pub fn station_name(id: u32) -> str { if id == ST_SUMMIT { "Summit" } else if id == ST_HALT { "Halt" } else if id == ST_WATER { "Water tower" } else { "Valley" } }
+
+pub fn wrap_s(s: f32) -> f32 { std.f32.rem_euclid(s, LINE) }
+
+/// `a - b` the short way round the loop.
+pub fn gap_s(a: f32, b: f32) -> f32 {
+    let d = std.f32.rem_euclid(a - b, LINE)
+    if d > HALF_LINE { d - LINE } else { d }
+}
+
+/// The x of a point on the top straight, where the yard is.
+pub fn yard_x(s: f32) -> f32 { gap_s(s, 45.0) }
+
+/// Slope as rise over run, positive uphill towards larger `s`.
+pub fn grade_at(at: f32) -> f32 {
+    let s = wrap_s(at)
+    if s < 130.0 {
+        0.0
+    } else if s < 160.0 {
+        0.06 * (s - 130.0) / 30.0
+    } else if s < 360.0 {
+        0.06
+    } else if s < 390.0 {
+        0.06 * (390.0 - s) / 30.0
+    } else if s < 540.0 {
+        0.0
+    } else if s < 570.0 {
+        -0.05 * (s - 540.0) / 30.0
+    } else if s < 816.0 {
+        -0.05
+    } else if s < 846.0 {
+        -0.05 * (846.0 - s) / 30.0
+    } else {
+        0.0
+    }
+}
+
+/// Height of the rails, the integral of `grade_at`.
+pub fn height_at(at: f32) -> f32 {
+    let s = wrap_s(at)
+    if s < 130.0 {
+        0.0
+    } else if s < 160.0 {
+        0.001 * (s - 130.0) * (s - 130.0)
+    } else if s < 360.0 {
+        0.9 + 0.06 * (s - 160.0)
+    } else if s < 390.0 {
+        13.8 - 0.001 * (390.0 - s) * (390.0 - s)
+    } else if s < 540.0 {
+        13.8
+    } else if s < 570.0 {
+        13.8 - 0.00083333333 * (s - 540.0) * (s - 540.0)
+    } else if s < 816.0 {
+        13.05 - 0.05 * (s - 570.0)
+    } else if s < 846.0 {
+        0.00083333333 * (846.0 - s) * (846.0 - s)
+    } else {
+        0.0
+    }
+}
+
+/// Radius of the bend at `s`, or 0 on a straight.
+pub fn radius_at(at: f32) -> f32 {
+    let s = wrap_s(at)
+    let bend = (s >= 175.0 && s < 237.832) || (s >= 317.832 && s < 380.664) || (s >= 640.664 && s < 703.496) || (s >= 783.496 && s < 846.327)
+    if bend { 40.0 } else { 0.0 }
+}
+
+fn arc(cx: f32, cz: f32, a: f32) -> simkit.V3 { simkit.v3(cx + 40.0 * std.f32.sin(a), 0.0, cz + 40.0 * std.f32.cos(a)) }
+
+/// The main loop on the ground, at height 0.
+pub fn main_point(at: f32) -> simkit.V3 {
+    let s = wrap_s(at)
+    let quarter = simkit.PI * 0.5
+    if s < 175.0 {
+        simkit.v3(s - 45.0, 0.0, 80.0)
+    } else if s < 237.832 {
+        arc(130.0, 40.0, (s - 175.0) / 40.0)
+    } else if s < 317.832 {
+        simkit.v3(170.0, 0.0, 40.0 - (s - 237.832))
+    } else if s < 380.664 {
+        arc(130.0, -40.0, quarter + (s - 317.832) / 40.0)
+    } else if s < 640.664 {
+        simkit.v3(130.0 - (s - 380.664), 0.0, -80.0)
+    } else if s < 703.496 {
+        arc(-130.0, -40.0, quarter * 2.0 + (s - 640.664) / 40.0)
+    } else if s < 783.496 {
+        simkit.v3(-170.0, 0.0, -40.0 + (s - 703.496))
+    } else if s < 846.327 {
+        arc(-130.0, 40.0, quarter * 3.0 + (s - 783.496) / 40.0)
+    } else {
+        simkit.v3(s - LINE - 45.0, 0.0, 80.0)
+    }
+}
+
+fn ease(t: f32) -> f32 {
+    let c = simkit.clampf(t, 0.0, 1.0)
+    c * c * (3.0 - 2.0 * c)
+}
+
+/// How far a path stands to the +z side of the main loop at `s`.
+pub fn offset_at(path: u32, s: f32) -> f32 {
+    if path == PATH_A || path == PATH_B {
+        let x = yard_x(s)
+        if std.f32.abs(x) > 120.0 {
+            0.0
+        } else if path == PATH_B && x < 36.0 {
+            6.0 + 6.0 * ease((36.0 - x) / 24.0)
+        } else {
+            6.0 * ease((60.0 - x) / 24.0)
+        }
+    } else if path == PATH_LOOP {
+        let x = 130.0 - (wrap_s(s) - S_P3 + 30.0)
+        if x > -10.0 && x < 100.0 { 6.0 * ease(std.f32.min(100.0 - x, x + 10.0) / 24.0) } else { 0.0 }
+    } else {
+        0.0
+    }
+}
+
+/// A point on a path, at rail height.
+pub fn track_point(path: u32, s: f32) -> simkit.V3 {
+    let p = main_point(s)
+    simkit.v3(p.x, height_at(s), p.z + offset_at(path, s))
+}
+
+/// Which way the three sets of points stand. True is towards the siding or loop.
+@derive(Copy)
+pub struct Points { p1: bool, p2: bool, p3: bool }
+
+fn crossed(from: f32, to: f32, at: f32) -> bool {
+    let a = gap_s(from, at)
+    let b = gap_s(to, at)
+    std.f32.abs(a) < 200.0 && std.f32.abs(b) < 200.0 && ((a < 0.0 && b >= 0.0) || (a > 0.0 && b <= 0.0))
+}
+
+/// The path after moving from `from` to `to` with these points.
+pub fn path_after(path: u32, from: f32, to: f32, pts: Points) -> u32 {
+    let p = path
+    if gap_s(to, from) < 0.0 {
+        if crossed(from, to, S_P1) && p == PATH_MAIN && pts.p1 {
+            p = PATH_A
+        }
+        if crossed(from, to, S_P2) && p == PATH_A && pts.p2 {
+            p = PATH_B
+        }
+        if crossed(from, to, S_LOOP_END) && p == PATH_MAIN && pts.p3 {
+            p = PATH_LOOP
+        }
+        if crossed(from, to, S_P3) && p == PATH_LOOP {
+            p = PATH_MAIN
+        }
+    } else {
+        if crossed(from, to, S_P2) && p == PATH_B {
+            p = PATH_A
+        }
+        if crossed(from, to, S_P1) && p == PATH_A {
+            p = PATH_MAIN
+        }
+        if crossed(from, to, S_P3) && p == PATH_MAIN && pts.p3 {
+            p = PATH_LOOP
+        }
+        if crossed(from, to, S_LOOP_END) && p == PATH_LOOP {
+            p = PATH_MAIN
+        }
+    }
+    p
+}
+
+/// A wheel running the wrong way through points pushes them over.
+pub fn sprung(mut pts: Points, was: u32, now: u32) {
+    if was == PATH_B && now == PATH_A {
+        pts.p2 = true
+    }
+    if was == PATH_A && now == PATH_MAIN {
+        pts.p1 = true
+    }
+}

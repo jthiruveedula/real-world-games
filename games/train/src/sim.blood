@@ -1,0 +1,343 @@
+namespace train
+
+// The train: one dimension along the line, a weight for every vehicle, slack couplers,
+// air brakes that take a moment, and the rules that keep it kind (a bend governor, a
+// gentle stop short of anything in the way, a soft coupling).
+
+pub const DT: f32 = 0.0083333333
+pub const GRAV: f32 = 9.81
+pub const LOCO_MASS: f32 = 20000.0
+pub const WAGON_MASS: f32 = 6000.0
+pub const LOCO_HALF: f32 = 3.5
+pub const WAGON_HALF: f32 = 3.0
+/// Space between two coupled buffers.
+pub const LINK: f32 = 0.5
+const K_LINK: f32 = 600000.0
+const C_LINK: f32 = 60000.0
+const SLACK: f32 = 0.1
+const PULL: f32 = 45000.0
+const POWER: f32 = 300000.0
+const BRAKE: f32 = 1.5
+const FROST_BRAKE: f32 = 1.0
+const ROLL: f32 = 0.002
+const CURVE: f32 = 0.3
+const HIST: u64 = 128
+
+@derive(Copy)
+pub struct Car {
+    s: f32
+    /// Where it was one tick ago, for drawing between ticks.
+    was: f32
+    v: f32
+    /// Brake cylinder, 0 off to 1 full.
+    b: f32
+    path: u32
+    loco: bool
+    /// Station it is bound for, or `ST_NONE`.
+    dest: u32
+    cargo: u32
+    /// Delivered, or part of the waiting train: it cannot be coupled.
+    fixed: bool
+    gone: bool
+}
+
+pub fn car_new(s: f32, path: u32, loco: bool, dest: u32, cargo: u32) -> Car {
+    Car { s: wrap_s(s), was: wrap_s(s), v: 0.0, b: 1.0, path: path, loco: loco, dest: dest, cargo: cargo, fixed: false, gone: false }
+}
+
+pub fn Car.half(c: Car) -> f32 { if c.loco { LOCO_HALF } else { WAGON_HALF } }
+
+/// The first `n` cars are the train, front to back; the rest stand where they were left.
+pub struct Sim {
+    cars: Vec<Car>
+    n: u64
+    pts: Points
+    /// +1 ahead, -1 back.
+    dir: f32
+    /// Regulator as it really is: it follows the lever slowly.
+    steam: f32
+    cap: f32
+    hist: Vec<f32>
+    tick: u64
+    vmax: f32
+    frost: bool
+    /// Set by tests to hold the slope and bend still.
+    flat_test: bool
+    test_grade: f32
+    test_radius: f32
+    /// Speed of the last coupling, 0 once read.
+    clank: f32
+    /// Something in the way is holding the train.
+    blocked: bool
+    /// Hardest a coupler has pulled or pushed, in newtons.
+    peak: f32
+    /// Widest a coupler has been from its rest length.
+    stretch: f32
+}
+
+pub fn sim_new(move cars: Vec<Car>, n: u64) -> Sim {
+    let hist: Vec<f32> = []
+    for _ in 0..HIST {
+        hist.push(1.0)
+    }
+    Sim { cars: move cars, n: n, pts: Points { p1: false, p2: false, p3: false }, dir: 1.0, steam: 0.0, cap: 100.0, hist: move hist, tick: 0, vmax: 8.0, frost: false, flat_test: false, test_grade: 0.0, test_radius: 0.0, clank: 0.0, blocked: false, peak: 0.0, stretch: 0.0 }
+}
+
+/// Rest distance between the centres of two cars.
+pub fn rest_between(a: Car, b: Car) -> f32 { a.half() + b.half() + LINK }
+
+pub fn Sim.speed(s: Sim) -> f32 { s.cars[0].v }
+
+pub fn Sim.stopped(s: Sim) -> bool {
+    for i in 0..s.n {
+        if std.f32.abs(s.cars[i].v) > 0.03 {
+            return false
+        }
+    }
+    true
+}
+
+fn Sim.grade(s: Sim, at: f32) -> f32 { if s.flat_test { s.test_grade } else { grade_at(at) } }
+
+fn Sim.radius(s: Sim, at: f32) -> f32 { if s.flat_test { s.test_radius } else { radius_at(at) } }
+
+/// Mean slope under the train, positive uphill towards larger `s`.
+pub fn Sim.slope(s: Sim) -> f32 {
+    let g: f32 = 0.0
+    let m: f32 = 0.0
+    for i in 0..s.n {
+        let w: f32 = if s.cars[i].loco { LOCO_MASS } else { WAGON_MASS }
+        g += w * s.grade(s.cars[i].s)
+        m += w
+    }
+    g / m
+}
+
+/// The end that leads the way.
+pub fn Sim.front(s: Sim) -> Car { if s.dir > 0.0 { s.cars[0] } else { s.cars[s.n - 1] } }
+
+/// The nearest car ahead on this road: its index and the gap still to close.
+/// Index 99 and a gap of 999 when the road is clear.
+pub fn Sim.ahead(s: Sim) -> (u64, f32) {
+    let end = s.front()
+    let best: u64 = 99
+    let gap: f32 = 999.0
+    for i in s.n..s.cars.len() {
+        let c = s.cars[i]
+        if !c.gone {
+            let d = std.f32.rem_euclid((c.s - end.s) * s.dir, LINE)
+            if d < 240.0 {
+                let road = path_after(end.path, end.s, c.s, s.pts)
+                if std.f32.abs(offset_at(road, c.s) - offset_at(c.path, c.s)) < 3.0 {
+                    let g = d - end.half() - c.half() - LINK
+                    if g < gap {
+                        gap = g
+                        best = i
+                    }
+                }
+            }
+        }
+    }
+    (best, gap)
+}
+
+/// Metres to the nearest bend that is under the train or coming, 99 when none is near.
+fn Sim.bend_near(s: Sim) -> f32 {
+    for i in 0..s.n {
+        if s.radius(s.cars[i].s) > 0.0 {
+            return 0.0
+        }
+    }
+    let end = s.front()
+    for k in 1..13 {
+        let d = k.to_u32().to_f32() * 5.0
+        if s.radius(end.s + s.dir * d) > 0.0 {
+            return d
+        }
+    }
+    99.0
+}
+
+/// The fastest the line allows just now.
+pub fn Sim.limit(s: Sim) -> f32 {
+    let lim = s.vmax
+    let bend = s.bend_near()
+    if bend < 99.0 {
+        lim = std.f32.min(lim, std.f32.sqrt(44.0 + 0.6 * bend))
+    }
+    let near = s.ahead()
+    if near.0 < 99 {
+        let c = s.cars[near.0]
+        let couples = s.dir < 0.0 && !c.fixed
+        let room = std.f32.max(near.1 - 0.8, 0.0)
+        let soft = if couples {
+            if near.1 < 10.0 { 1.0 } else { 1.0 + std.f32.sqrt(1.2 * (near.1 - 10.0)) }
+        } else {
+            std.f32.sqrt(1.2 * room)
+        }
+        lim = std.f32.min(lim, soft)
+    }
+    lim
+}
+
+/// Change direction; only when standing.
+pub fn Sim.reverse(mut s: Sim) -> bool {
+    if !s.stopped() {
+        return false
+    }
+    s.dir = -s.dir
+    s.steam = 0.0
+    true
+}
+
+/// Move points 1, 2 or 3; refused while anything stands on them.
+pub fn Sim.set_points(mut s: Sim, which: u32, to: bool) -> bool {
+    let at: f32 = if which == 1 { S_P1 } else if which == 2 { S_P2 } else { S_P3 }
+    let now = if which == 1 { s.pts.p1 } else if which == 2 { s.pts.p2 } else { s.pts.p3 }
+    if now == to {
+        return true
+    }
+    for i in 0..s.cars.len() {
+        let c = s.cars[i]
+        if !c.gone && std.f32.abs(gap_s(c.s, at)) < 4.0 {
+            return false
+        }
+    }
+    if which == 1 {
+        s.pts.p1 = to
+    } else if which == 2 {
+        s.pts.p2 = to
+    } else {
+        s.pts.p3 = to
+    }
+    true
+}
+
+/// Uncouple the last `count` cars. Only when standing; the loco stays.
+pub fn Sim.drop(mut s: Sim, count: u64) -> bool {
+    if count == 0 || count >= s.n || !s.stopped() {
+        return false
+    }
+    for i in (s.n - count)..s.n {
+        s.cars[i].v = 0.0
+        s.cars[i].b = 1.0
+    }
+    s.n -= count
+    true
+}
+
+fn Sim.couple(mut s: Sim, i: u64) {
+    let found = s.cars[i]
+    let other = s.cars[s.n]
+    s.cars[i] = other
+    s.cars[s.n] = found
+    let tail = s.cars[s.n - 1]
+    s.cars[s.n].v = tail.v
+    s.cars[s.n].b = tail.b
+    s.clank = std.f32.max(std.f32.abs(tail.v), 0.2)
+    s.n += 1
+}
+
+/// One tick of 1/120 s with the lever at `u` and the brake asked for at `bd`, both 0 to 1.
+pub fn Sim.step(mut s: Sim, u: f32, bd: f32) {
+    let lever = simkit.clampf(u, 0.0, 1.0)
+    let brake = simkit.clampf(bd, 0.0, 1.0)
+    if lever <= 0.0 && s.stopped() {
+        brake = 1.0
+    }
+    let lim = s.limit()
+    let first = s.cars[0]
+    let over = s.dir * first.v - lim
+    if over > 0.0 {
+        let hill = std.f32.max(-GRAV * s.slope() * s.dir, 0.0) / BRAKE
+        brake = std.f32.max(brake, simkit.clampf(0.8 * (over - 0.1) + hill * simkit.clampf(over * 4.0, 0.0, 1.0), 0.0, 1.0))
+    }
+    let near = s.ahead()
+    s.blocked = false
+    if near.0 < 99 {
+        let c = s.cars[near.0]
+        if (c.fixed || s.dir > 0.0) && near.1 < 1.2 {
+            brake = 1.0
+            lever = 0.0
+            s.blocked = true
+        }
+    }
+    s.steam += (lever - s.steam) * DT / 0.8
+    if brake > 0.3 {
+        s.steam = 0.0
+    }
+    s.hist[s.tick % HIST] = brake
+
+    let force: [f32; 8] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for i in 1..s.n {
+        let a = s.cars[i - 1]
+        let c = s.cars[i]
+        let e = gap_s(a.s, c.s) - rest_between(a, c)
+        let edot = a.v - c.v
+        let pull: f32 = if e > SLACK {
+            std.f32.max(0.0, K_LINK * (e - SLACK) + C_LINK * edot)
+        } else if e < -SLACK {
+            std.f32.min(0.0, K_LINK * (e + SLACK) + C_LINK * edot)
+        } else {
+            0.0
+        }
+        force[i - 1] -= pull
+        force[i] += pull
+        s.peak = std.f32.max(s.peak, std.f32.abs(pull))
+        s.stretch = std.f32.max(s.stretch, std.f32.abs(e))
+    }
+    let grip = std.f32.min(PULL, POWER / std.f32.max(std.f32.abs(first.v), 0.1))
+    // The pull comes back gently after a slow stretch, so the slack is not snatched.
+    s.cap = std.f32.min(lim, s.cap + 0.4 * DT)
+    force[0] += s.dir * s.steam * grip * simkit.clampf(s.cap - s.dir * first.v, 0.0, 1.0)
+
+    for i in 0..s.n {
+        let c = s.cars[i]
+        let delay = 12 * i
+        let asked = s.hist[(s.tick + HIST - delay) % HIST]
+        let b = c.b + (asked - c.b) * DT / 0.4
+        let mass: f32 = if c.loco { LOCO_MASS } else { WAGON_MASS }
+        let f = force[i]
+        if (c.path == PATH_A || c.path == PATH_B) {
+            let over = BUFFER_X + c.half() - yard_x(c.s)
+            if over > 0.0 {
+                f += K_LINK * over - C_LINK * c.v
+            }
+        }
+        let next = c.v + DT * (f / mass - GRAV * s.grade(c.s))
+        let radius = s.radius(c.s)
+        let bend: f32 = if radius > 0.0 { CURVE * GRAV / radius } else { 0.0 }
+        let shoe: f32 = if s.frost && height_at(c.s) > 10.0 { FROST_BRAKE } else { BRAKE }
+        let hold = DT * (ROLL * GRAV + shoe * b + bend)
+        let v: f32 = if std.f32.abs(next) <= hold { 0.0 } else if next > 0.0 { next - hold } else { next + hold }
+        let to = wrap_s(c.s + DT * v)
+        let road = path_after(c.path, c.s, to, s.pts)
+        sprung(mut s.pts, c.path, road)
+        s.cars[i].was = c.s
+        s.cars[i].s = to
+        s.cars[i].v = v
+        s.cars[i].b = b
+        s.cars[i].path = road
+    }
+    s.tick += 1
+
+    if s.dir < 0.0 && near.0 < 99 {
+        let now = s.ahead()
+        if now.0 < 99 && !s.cars[now.0].fixed && now.1 <= 0.05 {
+            s.couple(now.0)
+        }
+    }
+}
+
+/// Lever and brake that bring a train to a stand `d` metres ahead, travelling at `v`
+/// towards it on a slope of `grade` (positive uphill that way).
+pub fn assist(d: f32, v: f32, grade: f32) -> (f32, f32) {
+    if d <= 0.3 {
+        return (0.0, 1.0)
+    }
+    let vt = std.f32.max(std.f32.min(8.0, std.f32.sqrt(1.2 * d)), 0.6)
+    let u = simkit.clampf(vt - v, 0.0, 1.0)
+    let ff: f32 = if v >= vt - 0.1 { (0.6 - GRAV * grade) / BRAKE } else { 0.0 }
+    let bd = simkit.clampf(0.8 * (v - vt) + ff, 0.0, 1.0)
+    (u, bd)
+}
