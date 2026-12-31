@@ -88,3 +88,38 @@ pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
 /// One mip level of the prefiltered sky; returns its float count, 0 past the last.
 @export("hr_env")
 pub fn export_env(level: u32, mut out: [f32]) -> u32 { env_level(level, mut out) }
+
+/// The sound button's text.
+@export("hr_sound_label")
+pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.sound.label()
+    std.hot.box_put(h, move w)
+    copy_text(text, mut out)
+}
+
+@export("hr_mix")
+pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.sound.write(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Voices, samples a second, and which voices loop, as a bit per voice.
+@export("hr_sound_info")
+pub fn export_sound_info(mut out: [f32]) -> u32 {
+    if out.len() < 2 + SOUND_COUNT.to_u64() {
+        return 0
+    }
+    out[0] = SOUND_COUNT.to_f32()
+    out[1] = SOUND_RATE.to_f32()
+    for id in 0..SOUND_COUNT {
+        out[2 + id.to_u64()] = if sound_loops(id) { 1.0 } else { 0.0 }
+    }
+    2 + SOUND_COUNT
+}
+
+/// Copy a voice's samples into `out` when they fit; always returns the sample count.
+@export("hr_sound")
+pub fn export_sound(id: u32, mut out: [f32]) -> u32 { copy_floats(sound_samples(id), mut out) }

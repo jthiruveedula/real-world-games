@@ -41,6 +41,7 @@ pub struct World {
     car_glow_id: u32
     beam_id: u32
     braking: bool
+    sound: Sound
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -73,7 +74,7 @@ pub fn world_new(seed: u32) -> World {
     let beam_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(beam_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new() }
 }
 
 fn water_mesh() -> Mesh {
@@ -158,6 +159,8 @@ pub fn World.update(mut w: World, inp: Input) {
     w.braking = c.back && v.u > 0.3
     w.car = car_pose(w.before, w.now, w.backlog / TICK)
     w.rig.follow(w.car, w.now.speed(), inp, touches.free, w.city.colliders)
+    let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: c.throttle, wet: w.wet, z: w.now.z, delivered: w.drops.done }
+    w.sound.update(inp.mute_key, heard, inp.dt)
 }
 
 pub fn World.camera(w: World) -> Camera { w.rig.camera(w.now.speed()) }
@@ -185,7 +188,7 @@ pub fn World.hud_text(w: World, touch: bool) -> str {
     s.push("$kmh km/h  $gear")
     s.push("\nNext drop $metres m · $n delivered")
     if !touch && !w.compact && w.time < 14.0 {
-        s.push("\nWASD or arrows drive · Space drift · C camera · T rain · R reset")
+        s.push("\nWASD or arrows drive · Space drift · C camera · T rain · R reset · M mute")
     }
     s
 }

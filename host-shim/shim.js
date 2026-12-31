@@ -69,6 +69,64 @@
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   gl.activeTexture(gl.TEXTURE0);
 
+  // Sound: Blood makes the samples and the mix; the host only plays them.
+  // Audio may not start until the player has done something, and stops while the tab is hidden.
+  const mute = document.getElementById('mute'), mixAt = alloc(64);
+  let audio = null, tapped = false;
+  const wake = () => {
+    if (audio) { if (!document.hidden && audio.ctx.state !== 'running') audio.ctx.resume(); return; }
+    const Context = window.AudioContext || window.webkitAudioContext;
+    if (!Context) return;
+    const ctx = new Context();
+    x.hr_sound_info(scratch, 16);
+    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 16);
+    const master = ctx.createGain();
+    master.gain.value = 0;
+    master.connect(ctx.destination);
+    const voices = [];
+    for (let id = 0; id < count; id++) {
+      const len = x.hr_sound(id, scratch, 0);
+      const at = alloc(len * 4);
+      x.hr_sound(id, at, len);
+      const buffer = ctx.createBuffer(1, len, rate);
+      buffer.copyToChannel(new Float32Array(x.memory.buffer, at, len), 0);
+      x.blood_free(at, len * 4, 16);
+      const gain = ctx.createGain();
+      gain.gain.value = 0;
+      gain.connect(master);
+      const voice = { buffer, gain, source: null };
+      if (loops[id]) {
+        voice.source = ctx.createBufferSource();
+        voice.source.buffer = buffer;
+        voice.source.loop = true;
+        voice.source.connect(gain);
+        voice.source.start();
+      }
+      voices.push(voice);
+    }
+    audio = window.harbour.audio = { ctx, master, voices };
+  };
+  const hear = () => {
+    const n = x.hr_mix(game, mixAt, 16);
+    if (!audio || !n) return;
+    const mix = new Float32Array(x.memory.buffer, mixAt, n), now = audio.ctx.currentTime;
+    audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
+    audio.voices.forEach((v, i) => {
+      v.gain.gain.setTargetAtTime(mix[1 + i * 2], now, 0.05);
+      if (v.source) v.source.playbackRate.setTargetAtTime(mix[2 + i * 2], now, 0.05);
+      else if (mix[n - 1]) {
+        const once = audio.ctx.createBufferSource();
+        once.buffer = v.buffer;
+        once.connect(v.gain);
+        once.start();
+      }
+    });
+  };
+  for (const t of ['keydown', 'pointerdown', 'pointerup']) addEventListener(t, wake, true);
+  // The button presses the mute key for one frame; Blood decides what that does.
+  mute.addEventListener('pointerdown', (e) => e.preventDefault());
+  mute.addEventListener('click', () => { wake(); tapped = true; });
+
   const keys = new Set();
   const pointers = new Map();
   let touch = matchMedia('(pointer: coarse)').matches;
@@ -211,8 +269,10 @@
     const t0 = performance.now();
     const input = new Float32Array(x.memory.buffer, inAt, INPUT);
     input.fill(0);
-    input.set([dt, w, h, touch ? 1 : 0, Math.min(keys.size, 8)]);
-    input.set([...keys].slice(0, 8), 5);
+    const down = tapped ? [77, ...keys] : [...keys];
+    tapped = false;
+    input.set([dt, w, h, touch ? 1 : 0, Math.min(down.length, 8)]);
+    input.set(down.slice(0, 8), 5);
     input[13] = calm.matches ? 1 : 0;
     input.set([canvas.width, canvas.height], 30);
     input[14] = Math.min(pointers.size, 5);
@@ -227,12 +287,15 @@
       return;
     }
     replay(new Float32Array(x.memory.buffer, outAt, used));
+    hear();
     stats.cpu += (performance.now() - t0 - stats.cpu) * 0.05;
     stats.frames++;
     if (now - hudAt >= 100) {
       hudAt = now;
       const n = x.hr_hud(game, touch ? 1 : 0, textAt, 256);
       hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
+      const m = x.hr_sound_label(game, textAt, 256);
+      mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
@@ -250,7 +313,9 @@
     cancelAnimationFrame(running);
     keys.clear();
     pointers.clear();
-    if (!document.hidden) start();
+    if (document.hidden) { if (audio) audio.ctx.suspend(); return; }
+    if (audio) audio.ctx.resume();
+    start();
   });
   start();
 })().catch((err) => {

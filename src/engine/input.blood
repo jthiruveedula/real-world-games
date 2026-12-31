@@ -20,6 +20,7 @@ pub struct Input {
     camera_key: bool
     reset_key: bool
     rain_key: bool
+    mute_key: bool
     px: Vec<f32>
     py: Vec<f32>
 }
@@ -29,6 +30,7 @@ pub fn read_input(raw: [f32]) -> Input {
     let camera_key = false
     let reset_key = false
     let rain_key = false
+    let mute_key = false
     let count = std.num.min(raw[4].to_u32_sat(), 8)
     for i in 0..count.to_u64() {
         let k = raw[5 + i].to_u32_sat()
@@ -48,6 +50,8 @@ pub fn read_input(raw: [f32]) -> Input {
             reset_key = true
         } else if k == 84 {
             rain_key = true
+        } else if k == 77 {
+            mute_key = true
         }
     }
     let px: Vec<f32> = []
@@ -59,5 +63,5 @@ pub fn read_input(raw: [f32]) -> Input {
     }
     let wide = if raw[30] > 0.0 { raw[30] } else { raw[1] }
     let high = if raw[31] > 0.0 { raw[31] } else { raw[2] }
-    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5 }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5 }
 }

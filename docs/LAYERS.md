@@ -114,6 +114,21 @@ Files: `src/engine/post.blood`, `src/engine/post_tests.blood`,
 `src/engine/world.blood`, `host-shim/shim.js` (multisampled pictures, the
 preference and the canvas pixel size), `tests/wasm.test.mjs`.
 
+## Sound
+
+Added: seven voices, all synthesised sample by sample at 22050 Hz: an engine
+loop whose pitch climbs through four gears and rises with the throttle, tyre
+rumble, skid squeal, wet-road hiss, rain, a soft sea that grows louder towards
+the front, and a two-note chime on each delivery. Blood also decides every
+loudness and playback rate each frame. The host copies each buffer into Web
+Audio once, starts audio on the first key press or touch, and suspends it while
+the tab is hidden. A labelled button under the speed panel, or M, mutes.
+
+Files: `src/audio/synth.blood`, `src/audio/mix.blood`,
+`src/audio/audio_tests.blood`, `src/engine/input.blood`,
+`src/engine/world.blood`, `src/engine/exports.blood`, `package.blood`,
+`host-shim/shim.js`, `host-shim/page.html`, `tests/wasm.test.mjs`.
+
 ## Frame rate after layer 9
 
 Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over

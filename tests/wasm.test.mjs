@@ -98,3 +98,22 @@ test('driving to the first drop counts a delivery', async () => {
   for (let i = 0; i < 600 && !g.hud().includes('1 delivered'); i++) g.frame({ keys: [87] });
   assert.match(g.hud(), /1 delivered/);
 });
+
+test('sound samples and the mix come out of the module', async () => {
+  const { x, scratch, game, frame } = await boot();
+  x.hr_sound_info(scratch, 16);
+  const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 9);
+  assert.deepEqual([count, rate, loops.join('')], [7, 22050, '1111110']);
+  for (let id = 0; id < count; id++) {
+    const len = x.hr_sound(id, scratch, 0);
+    assert.ok(len > rate / 2 && len <= rate * 6, `voice ${id}: ${len} samples`);
+  }
+  const mix = () => { assert.equal(x.hr_mix(game, scratch, 16), 16); return [...new Float32Array(x.memory.buffer, scratch, 16)]; };
+  frame();
+  const idle = mix();
+  for (let i = 0; i < 120; i++) frame({ keys: [87] });
+  const driving = mix();
+  assert.ok(driving[1] > idle[1] && driving[2] > idle[2], 'engine louder and higher when driving');
+  frame({ keys: [77] });
+  assert.equal(mix()[0], 0, 'M mutes');
+});

@@ -1,0 +1,90 @@
+namespace harbour
+
+// How loud and how fast each voice plays this frame.
+// Written to the host as [master, (gain, rate) for each voice, ring the chime].
+
+pub const MIX_FLOATS: u64 = 16
+pub const MASTER: f32 = 0.8
+
+/// What the ears need to know about the frame.
+pub struct Heard {
+    speed: f32
+    slide: f32
+    throttle: bool
+    wet: f32
+    z: f32
+    delivered: u32
+}
+
+pub struct Sound {
+    muted: bool
+    was_key: bool
+    revs: f32
+    delivered: u32
+    ring: bool
+    levels: Vec<f32>
+}
+
+pub fn sound_new() -> Sound {
+    let levels: Vec<f32> = []
+    for _ in 0..SOUND_COUNT {
+        levels.push(0.0)
+        levels.push(1.0)
+    }
+    Sound { muted: false, was_key: false, revs: 0.0, delivered: 0, ring: false, levels: move levels }
+}
+
+/// Engine speed from 0 to 1. It climbs through each of four gears and drops at the change.
+pub fn revs_for(speed: f32, throttle: bool) -> f32 {
+    let v = std.f32.abs(speed)
+    let into = if v < 7.0 {
+        v / 7.0 * 0.75
+    } else if v < 14.0 {
+        0.35 + (v - 7.0) / 7.0 * 0.5
+    } else if v < 22.0 {
+        0.45 + (v - 14.0) / 8.0 * 0.45
+    } else {
+        0.55 + (v - 22.0) / 18.0 * 0.45
+    }
+    clampf(into + (if throttle { 0.12 } else { 0.0 }), 0.0, 1.0)
+}
+
+fn Sound.voice(mut s: Sound, id: u32, gain: f32, rate: f32) {
+    let at = id.to_u64() * 2
+    s.levels[at] = gain
+    s.levels[at + 1] = rate
+}
+
+pub fn Sound.update(mut s: Sound, key: bool, h: Heard, dt: f32) {
+    if key && !s.was_key {
+        s.muted = !s.muted
+    }
+    s.was_key = key
+    s.ring = h.delivered > s.delivered
+    s.delivered = h.delivered
+    s.revs = lerpf(s.revs, revs_for(h.speed, h.throttle), clampf(dt * 8.0, 0.0, 1.0))
+    let pace = std.f32.abs(h.speed)
+    let load: f32 = if h.throttle { 0.12 } else { 0.0 }
+    s.voice(SOUND_ENGINE, 0.17 + load + 0.06 * s.revs, 0.75 + 1.5 * s.revs)
+    s.voice(SOUND_ROAD, clampf(pace / 25.0, 0.0, 1.0) * 0.34, 0.8 + pace / 60.0)
+    s.voice(SOUND_SKID, clampf((std.f32.abs(h.slide) - 1.5) / 5.0, 0.0, 1.0) * 0.20 * (1.0 - 0.7 * h.wet), 0.9 + clampf(pace / 60.0, 0.0, 0.3))
+    s.voice(SOUND_WET, clampf(pace / 22.0, 0.0, 1.0) * h.wet * 0.26, 0.85 + pace / 90.0)
+    s.voice(SOUND_RAIN, h.wet * 0.24, 1.0)
+    s.voice(SOUND_SEA, 0.07 + 0.2 * clampf((h.z + 60.0) / 130.0, 0.0, 1.0), 1.0)
+    s.voice(SOUND_CHIME, 0.42, 1.0)
+}
+
+pub fn Sound.write(s: Sound, mut out: [f32]) -> u32 {
+    if out.len() < MIX_FLOATS {
+        return 0
+    }
+    out[0] = if s.muted { 0.0 } else { MASTER }
+    for i in 0..s.levels.len() {
+        out[1 + i] = s.levels[i]
+    }
+    out[MIX_FLOATS - 1] = if s.ring { 1.0 } else { 0.0 }
+    MIX_FLOATS.to_u32()
+}
+
+/// What the sound button says.
+pub fn Sound.label(s: Sound) -> str { if s.muted { "Sound off · unmute (M)" } else { "Sound on · mute (M)" } }
