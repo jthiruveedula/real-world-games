@@ -1,0 +1,193 @@
+namespace plane
+
+// The island and the ten levels: where the ground is, and where the rings hang.
+
+pub const SEA_Y: f32 = -18.0
+pub const ISLET_X: f32 = -560.0
+pub const ISLET_Y: f32 = -15.0
+pub const LEVELS: u32 = 10
+
+pub const STAGE_LITTLE: u32 = 0
+pub const STAGE_MIDDLE: u32 = 1
+pub const STAGE_BIG: u32 = 2
+
+pub fn coast_x(z: f32) -> f32 { -190.0 + 40.0 * std.f32.sin(z / 170.0) }
+
+/// Height of the meadows: flat round the runway, rolling hills beyond x 200.
+pub fn land_height(x: f32, z: f32) -> f32 {
+    let rise = simkit.clampf((x - 200.0) / 250.0, 0.0, 1.0)
+    let roll = 0.55 + 0.45 * std.f32.sin(x * 0.013 + 1.0) * std.f32.cos(z * 0.011)
+    40.0 * rise * rise * (3.0 - 2.0 * rise) * roll
+}
+
+pub fn on_islet(x: f32, z: f32) -> bool { std.f32.abs(x - ISLET_X) < 15.0 && z > 0.0 && z < 200.0 }
+
+/// Where a wheel or a float would meet something.
+pub fn floor_at(x: f32, z: f32) -> f32 {
+    if on_islet(x, z) {
+        return ISLET_Y
+    }
+    if x < coast_x(z) || std.f32.abs(z) > 1200.0 || x > 900.0 {
+        return SEA_Y
+    }
+    land_height(x, z)
+}
+
+@derive(Copy)
+pub struct Wp { x: f32, y: f32, z: f32, ring: bool }
+
+fn wp(x: f32, y: f32, z: f32, ring: bool) -> Wp { Wp { x: x, y: y, z: z, ring: ring } }
+
+pub const CIRCUIT: u32 = 16
+
+/// The coast circuit, flown anticlockwise from the runway and back to it.
+pub fn circuit(i: u32, ring: bool) -> Wp {
+    if i == 0 { wp(0.0, 6.0, 10.0, ring) }
+    else if i == 1 { wp(0.0, 25.0, 250.0, ring) }
+    else if i == 2 { wp(0.0, 35.0, 400.0, ring) }
+    else if i == 3 { wp(-44.0, 40.0, 506.0, ring) }
+    else if i == 4 { wp(-150.0, 45.0, 550.0, ring) }
+    else if i == 5 { wp(-256.0, 48.0, 506.0, ring) }
+    else if i == 6 { wp(-300.0, 50.0, 400.0, ring) }
+    else if i == 7 { wp(-300.0, 50.0, 150.0, ring) }
+    else if i == 8 { wp(-300.0, 50.0, -100.0, ring) }
+    else if i == 9 { wp(-300.0, 45.0, -350.0, ring) }
+    else if i == 10 { wp(-300.0, 40.0, -500.0, ring) }
+    else if i == 11 { wp(-256.0, 37.0, -606.0, ring) }
+    else if i == 12 { wp(-150.0, 35.0, -650.0, ring) }
+    else if i == 13 { wp(-44.0, 33.0, -606.0, ring) }
+    else if i == 14 { wp(0.0, 30.0, -500.0, ring) }
+    else { wp(0.0, 20.0, -350.0, ring) }
+}
+
+fn push_circuit(mut r: Vec<Wp>, from: u32, to: u32, ring: bool) {
+    for i in from..to {
+        r.push(circuit(i, ring))
+    }
+}
+
+/// Heights of the climbing and dipping level.
+fn hill_height(i: u32) -> f32 {
+    let k = i % 4
+    if k == 0 { 24.0 } else if k == 1 { 38.0 } else if k == 2 { 52.0 } else { 38.0 }
+}
+
+/// Every point of level `level` (1..10), rings first, then the way home.
+pub fn level_route(level: u32) -> Vec<Wp> {
+    let r: Vec<Wp> = []
+    if level == 1 {
+        push_circuit(mut r, 0, 3, true)
+        push_circuit(mut r, 3, CIRCUIT, false)
+    } else if level == 2 || level == 5 {
+        push_circuit(mut r, 0, 7, true)
+        push_circuit(mut r, 7, CIRCUIT, false)
+    } else if level == 3 {
+        push_circuit(mut r, 0, 1, true)
+        for i in 1u32..12u32 {
+            let c = circuit(i, true)
+            r.push(wp(c.x, hill_height(i), c.z, true))
+        }
+        push_circuit(mut r, 12, CIRCUIT, false)
+    } else if level == 4 {
+        push_circuit(mut r, 0, CIRCUIT, true)
+    } else if level == 6 {
+        r.push(wp(-44.0, 33.0, -606.0, true))
+        r.push(wp(0.0, 30.0, -500.0, true))
+        r.push(wp(0.0, 21.0, -350.0, true))
+        r.push(wp(0.0, 11.0, -230.0, true))
+    } else if level == 7 {
+        r.push(wp(0.0, 6.0, 10.0, true))
+        r.push(wp(0.0, 20.0, 130.0, true))
+        r.push(wp(0.0, 30.0, 260.0, true))
+        r.push(wp(0.0, 35.0, 400.0, true))
+        push_circuit(mut r, 3, CIRCUIT, false)
+    } else if level == 8 {
+        r.push(wp(80.0, 90.0, -300.0, true))
+        r.push(wp(120.0, 82.0, -150.0, true))
+        r.push(wp(140.0, 74.0, 0.0, true))
+        r.push(wp(100.0, 66.0, 200.0, true))
+        push_circuit(mut r, 2, CIRCUIT, false)
+    } else if level == 9 {
+        // A figure of eight: left round the far balloon, then right round the near one.
+        r.push(wp(0.0, 30.0, 260.0, true))
+        r.push(wp(47.0, 40.0, 373.0, true))
+        r.push(wp(160.0, 44.0, 420.0, true))
+        r.push(wp(273.0, 40.0, 373.0, true))
+        r.push(wp(320.0, 40.0, 260.0, true))
+        r.push(wp(273.0, 40.0, 147.0, true))
+        r.push(wp(160.0, 40.0, 100.0, true))
+        r.push(wp(47.0, 40.0, 53.0, true))
+        r.push(wp(0.0, 40.0, -60.0, true))
+        r.push(wp(47.0, 40.0, -173.0, true))
+        r.push(wp(160.0, 40.0, -220.0, true))
+        r.push(wp(273.0, 40.0, -173.0, true))
+        r.push(wp(320.0, 40.0, -60.0, true))
+        r.push(wp(273.0, 40.0, 53.0, true))
+        r.push(wp(160.0, 40.0, 100.0, true))
+        r.push(wp(30.0, 36.0, 230.0, false))
+        push_circuit(mut r, 2, CIRCUIT, false)
+    } else {
+        r.push(wp(-500.0, 14.0, -300.0, true))
+        r.push(wp(ISLET_X, 6.0, -160.0, true))
+        r.push(wp(ISLET_X, -4.0, -60.0, true))
+    }
+    r
+}
+
+pub fn ring_count(route: Vec<Wp>) -> u32 {
+    let n: u32 = 0
+    for p in route {
+        if p.ring {
+            n += 1
+        }
+    }
+    n
+}
+
+/// Where a level begins.
+pub fn level_start(level: u32) -> Plane {
+    if level == 6 { flying(-150.0, 35.0, -650.0, -1.5707963, 25.0) }
+    else if level == 8 { flying(60.0, 100.0, -440.0, -0.14, 25.0) }
+    else if level == 10 { flying(-380.0, 25.0, -430.0, 0.745, 24.0) }
+    else { parked(0.0, 0.0, -140.0, 0.0) }
+}
+
+/// The strip a level ends on: its middle line, where to aim, its height, the stretch the
+/// wheels may touch (`from` to `to`) and where its grass stops.
+@derive(Copy)
+pub struct Strip { x: f32, aim: f32, y: f32, from: f32, to: f32, end: f32 }
+
+pub fn strip_of(level: u32) -> Strip {
+    if level == 10 { Strip { x: ISLET_X, aim: 10.0, y: ISLET_Y, from: -320.0, to: 120.0, end: 190.0 } }
+    else { Strip { x: 0.0, aim: -110.0, y: 0.0, from: -230.0, to: 60.0, end: 140.0 } }
+}
+
+/// Stage speeds: the youngest fly slowest.
+pub fn stage_speed(stage: u32) -> f32 { if stage == STAGE_LITTLE { 22.0 } else if stage == STAGE_MIDDLE { 25.0 } else { 28.0 } }
+
+pub fn ring_radius(stage: u32) -> f32 { if stage == STAGE_LITTLE { 20.0 } else if stage == STAGE_MIDDLE { 14.0 } else { 10.0 } }
+
+/// Warm air over the gold fields, only in the soaring level.
+pub fn lift_at(level: u32, x: f32, z: f32) -> f32 {
+    if level != 8 {
+        return 0.0
+    }
+    let best: f32 = 0.0
+    for i in 0u32..4u32 {
+        let c = level_thermal(i)
+        let dx = x - c.x
+        let dz = z - c.z
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        best = std.f32.max(best, simkit.clampf((90.0 - d) / 40.0, 0.0, 1.0))
+    }
+    best * 2.5
+}
+
+pub fn level_thermal(i: u32) -> simkit.V3 {
+    if i == 0 { simkit.v3(80.0, 0.0, -300.0) }
+    else if i == 1 { simkit.v3(120.0, 0.0, -150.0) }
+    else if i == 2 { simkit.v3(140.0, 0.0, 0.0) }
+    else { simkit.v3(100.0, 0.0, 200.0) }
+}
+
+pub fn wind_of(level: u32) -> f32 { if level == 7 { 3.0 } else { 0.0 } }

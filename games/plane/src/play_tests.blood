@@ -1,0 +1,210 @@
+namespace plane
+
+// The play loop as the host drives it: keys and fingers into Game.update.
+
+const DT: f32 = 0.0333333333
+
+/// One frame of input. A key of 0 and an x below 0 mean none.
+fn frame(w: f32, h: f32, k1: u32, k2: u32, x: f32, y: f32) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = DT
+    raw[1] = w
+    raw[2] = h
+    let n: u64 = 0
+    if k1 != 0 {
+        raw[5] = k1.to_f32()
+        n = 1
+    }
+    if k2 != 0 {
+        raw[5 + n] = k2.to_f32()
+        n += 1
+    }
+    raw[4] = n.to_f32()
+    if x >= 0.0 {
+        raw[14] = 1.0
+        raw[16] = x
+        raw[17] = y
+    }
+    simkit.read_input(raw)
+}
+
+fn keys(mut g: Game, k1: u32, k2: u32, seconds: f32) {
+    for _ in 0..(seconds / DT).to_u32_sat() {
+        g.update(frame(1280.0, 720.0, k1, k2, -1.0, -1.0))
+    }
+}
+
+fn on_runway(g: Game) -> bool {
+    let p = g.plane
+    let s = strip_of(g.level)
+    std.f32.abs(p.x - s.x) < 16.0 && p.z > s.from - 1.0 && p.z < s.end
+}
+
+test "a tap on Menu leaves the menu open while the finger stays down" {
+    for size in 0u32..4u32 {
+        let w: f32 = if size == 0 { 667.0 } else if size == 1 { 844.0 } else if size == 2 { 932.0 } else { 800.0 }
+        let h: f32 = if size == 0 { 375.0 } else if size == 1 { 390.0 } else if size == 2 { 430.0 } else { 360.0 }
+        let g = game_new(1, STAGE_MIDDLE)
+        g.update(frame(w, h, 0, 0, -1.0, -1.0))
+        g.update(frame(w, h, 0, 0, w * 0.5, h * 0.5))
+        g.update(frame(w, h, 0, 0, -1.0, -1.0))
+        let x: f32 = -1.0
+        let y: f32 = -1.0
+        for b in simkit.pad_layout(pads_for(g.stage, g.phase), w, h) {
+            if b.id == PAD_MENU {
+                x = b.x
+                y = b.y
+            }
+        }
+        for _ in 0..8 {
+            g.update(frame(w, h, 0, 0, x, y))
+        }
+        assert(g.menu)
+        assert(g.level == 1 && g.stage == STAGE_MIDDLE)
+        g.update(frame(w, h, 0, 0, -1.0, -1.0))
+        assert(g.menu)
+    }
+}
+
+test "the words under a level choose it too" {
+    for size in 0u32..4u32 {
+        let w: f32 = if size == 0 { 375.0 } else if size == 1 { 1280.0 } else if size == 2 { 768.0 } else { 667.0 }
+        let h: f32 = if size == 0 { 667.0 } else if size == 1 { 720.0 } else if size == 2 { 1024.0 } else { 375.0 }
+        for s in menu_layout(w, h) {
+            assert(spot_at(w, h, s.x, s.y) == s.id)
+            if s.id >= SPOT_LEVEL {
+                assert(spot_at(w, h, s.x, s.y + s.r + 11.0) == s.id)
+            }
+        }
+    }
+}
+
+test "holding the nose down from the start never strands the plane" {
+    let g = game_new(1, STAGE_BIG)
+    keys(mut g, 40, 0, 26.0)
+    keys(mut g, 69, 38, 8.0)
+    assert(!g.plane.ground)
+}
+
+test "a plane stopped past the runway with rings left takes off again" {
+    for level in 1u32..11u32 {
+        let g = game_new(level, STAGE_BIG)
+        let s = strip_of(level)
+        g.plane = parked(s.x, s.y, 190.0, 0.0)
+        g.before = g.plane
+        g.flown = true
+        g.throttle = 0.0
+        g.phase = PHASE_FLY
+        keys(mut g, 69, 38, 10.0)
+        assert(!g.plane.ground)
+    }
+}
+
+/// Fly with one key held from `from` for `hold` seconds, then nothing, watching the wheels.
+fn wheels_stay_on_runways(level: u32, stage: u32, key: u32, from: f32, hold: f32, seconds: f32) -> bool {
+    let g = game_new(level, stage)
+    keys(mut g, 13, 0, DT)
+    let t: f32 = 0.0
+    let ok = true
+    while t < seconds {
+        let k: u32 = if t >= from && t < from + hold { key } else { 0 }
+        g.update(frame(1280.0, 720.0, k, 0, -1.0, -1.0))
+        t += DT
+        if g.plane.ground && g.flown && !on_runway(g) {
+            ok = false
+        }
+    }
+    ok
+}
+
+test "the wheels only ever touch a runway" {
+    assert(wheels_stay_on_runways(8, STAGE_BIG, 81, 0.0, 300.0, 300.0))
+    assert(wheels_stay_on_runways(10, STAGE_BIG, 81, 0.0, 300.0, 300.0))
+    assert(wheels_stay_on_runways(6, STAGE_BIG, 40, 9.0, 4.0, 300.0))
+    assert(wheels_stay_on_runways(4, STAGE_BIG, 37, 5.0, 20.0, 300.0))
+    for level in 1u32..11u32 {
+        assert(wheels_stay_on_runways(level, STAGE_BIG, 38, 0.0, 1.0, 400.0))
+        assert(wheels_stay_on_runways(level, STAGE_MIDDLE, 40, 8.0, 3.0, 400.0))
+    }
+}
+
+test "one key and then nothing finishes every level at every age" {
+    for stage in 0u32..3u32 {
+        for level in 1u32..11u32 {
+            let g = game_new(level, stage)
+            keys(mut g, 13, 0, DT)
+            keys(mut g, 38, 0, 0.2)
+            let t: f32 = 0.0
+            while t < 600.0 && g.phase != PHASE_DONE {
+                g.update(frame(1280.0, 720.0, 0, 0, -1.0, -1.0))
+                t += DT
+            }
+            assert(g.phase == PHASE_DONE)
+            assert(on_runway(g))
+        }
+    }
+}
+
+test "a crosswind carries the plane sideways" {
+    let p = flying(0.0, 60.0, 0.0, 0.0, 25.0)
+    let c = no_cmd()
+    c.auto_thr = true
+    let a = still_air(-1000.0)
+    a.wind = 3.0
+    for _ in 0..1200 {
+        p.step(c, a, FLY_TICK)
+    }
+    assert(p.x > 27.0 && p.x < 33.0)
+}
+
+test "a hard touchdown gives one soft hop" {
+    let p = flying(0.0, 0.05, 0.0, 0.0, 25.0)
+    p.gm = -0.25
+    p.th = -0.25
+    assert(p.step(no_cmd(), still_air(0.0), FLY_TICK) == HAPPENED_BOING)
+    assert(p.gm > 0.0 && !p.ground)
+}
+
+test "on the ground the brake stops the plane and Up lifts the nose" {
+    let g = game_new(5, STAGE_BIG)
+    keys(mut g, 38, 0, DT)
+    keys(mut g, 0, 0, 3.0)
+    assert(g.plane.ground && g.plane.v > 5.0 && g.plane.th == 0.0)
+    keys(mut g, 32, 0, 8.0)
+    assert(g.plane.v < 0.5)
+    keys(mut g, 38, 0, 14.0)
+    assert(!g.plane.ground)
+}
+
+test "letting go of a stall is noticed and ends" {
+    let g = game_new(4, STAGE_BIG)
+    g.help = false
+    g.plane = flying(0.0, 100.0, 0.0, 0.0, 28.0)
+    g.before = g.plane
+    g.flown = true
+    g.phase = PHASE_FLY
+    g.throttle = 0.0
+    let stalled = false
+    for _ in 0..180 {
+        g.update(frame(1280.0, 720.0, 38, 0, -1.0, -1.0))
+        stalled = stalled || g.stalling
+    }
+    assert(stalled)
+    g.throttle = 1.0
+    keys(mut g, 0, 0, 4.0)
+    assert(!g.stalling)
+}
+
+test "the plane wiggles after a ring and in a stall, never in calm mode" {
+    let g = game_new(1, STAGE_BIG)
+    assert(g.wag() == 0.0)
+    g.spark_age = 0.1
+    assert(g.wag() > 0.1)
+    g.calm = true
+    assert(g.wag() == 0.0)
+    g.calm = false
+    g.spark_age = 100.0
+    g.stalling = true
+    g.time = 0.17
+    assert(g.wag() > 0.05)
+}

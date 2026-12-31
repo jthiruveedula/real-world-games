@@ -1,1 +1,1 @@
-Workspace { members: ["kit", "games/harbour", "games/sample", "games/tractor", "games/boat", "games/train"] }
+Workspace { members: ["kit", "games/harbour", "games/sample", "games/plane", "games/tractor", "games/boat", "games/train"] }

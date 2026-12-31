@@ -1,0 +1,65 @@
+namespace plane
+
+// The autopilot, and the rule for when a point of the route has been passed.
+
+const BANK_AUTO: f32 = 0.52
+const BANK_FINAL: f32 = 0.26
+const LEAD: f32 = 70.0
+
+/// The course, as a psi, from one point towards another.
+pub fn course(fx: f32, fz: f32, tx: f32, tz: f32) -> f32 { std.f32.atan2(fx - tx, tz - fz) }
+
+/// Steer for point `to` along the leg from `from`, `side` metres right of it.
+pub fn auto_cmd(p: Plane, from: Wp, to: Wp, side: f32, wind: f32, vt: f32) -> Cmd {
+    let lx = to.x - from.x
+    let lz = to.z - from.z
+    let len = std.f32.max(std.f32.sqrt(lx * lx + lz * lz), 1.0)
+    let s = simkit.clampf(((p.x - from.x) * lx + (p.z - from.z) * lz) / (len * len) + LEAD / len, 0.0, 1.0)
+    let cx = from.x + lx * s - side * lz / len
+    let cz = from.z + lz * s + side * lx / len
+    let want = course(p.x, p.z, cx, cz)
+    // Point a little into the wind.
+    let err = simkit.wrap_angle(want + wind * std.f32.cos(want) / std.f32.max(p.v, 10.0) - p.psi)
+    let dx = to.x - p.x
+    let dz = to.z - p.z
+    let flat = std.f32.max(std.f32.sqrt(dx * dx + dz * dz), 20.0)
+    let c = no_cmd()
+    c.bank = simkit.clampf(1.6 * err, -BANK_AUTO, BANK_AUTO)
+    c.gt = simkit.clampf(std.f32.atan2(to.y - p.y, flat), -0.12, 0.14)
+    c.auto_thr = true
+    c.vt = vt
+    c.thr = 1.0
+    c
+}
+
+/// Come down on the strip.
+pub fn final_cmd(p: Plane, s: Strip, wind: f32) -> Cmd {
+    let d = s.aim - p.z
+    let agl = p.y - s.y
+    let gt: f32 = if d > 1.0 { std.f32.max(-0.12, -std.f32.atan2(agl, d)) } else { -0.05 }
+    let c = no_cmd()
+    c.gt = flare(gt, agl, p.v)
+    let want = std.f32.atan2(p.x - s.x, 80.0)
+    let err = simkit.wrap_angle(want + wind / std.f32.max(p.v, 10.0) - p.psi)
+    c.bank = simkit.clampf(1.6 * err, -BANK_FINAL, BANK_FINAL)
+    c.auto_thr = true
+    c.vt = 22.0
+    c
+}
+
+/// Near the ground, ease the path out so the wheels touch softly.
+pub fn flare(gt: f32, agl: f32, v: f32) -> f32 {
+    if agl >= 8.0 {
+        return gt
+    }
+    std.f32.max(gt, -std.f32.atan(std.f32.max(0.8, 0.3 * agl) / std.f32.max(v, 6.0)))
+}
+
+/// Whether the plane is past `to`, coming from `from`, and near enough that it will not turn back.
+pub fn passed(p: Plane, from: Wp, to: Wp) -> bool {
+    let dx = p.x - to.x
+    let dz = p.z - to.z
+    dx * (to.x - from.x) + dz * (to.z - from.z) >= 0.0 && dx * dx + dz * dz < 150.0 * 150.0
+}
+
+pub fn distance(p: Plane, to: Wp) -> f32 { simkit.v3(p.x - to.x, p.y - to.y, p.z - to.z).len() }

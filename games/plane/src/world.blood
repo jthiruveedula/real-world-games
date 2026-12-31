@@ -1,0 +1,425 @@
+namespace plane
+
+// What the host holds: the meshes, the sound mixer and the play, and how a frame is drawn.
+
+// Mesh ids, in the order `world_new` pushes them.
+const MESH_TERRAIN: u32 = 0
+const MESH_CLIFF: u32 = 1
+const MESH_RUNWAY: u32 = 2
+const MESH_FARM: u32 = 3
+const MESH_ISLET: u32 = 4
+const MESH_SEA: u32 = 5
+const MESH_PLANE: u32 = 6
+const MESH_PROP: u32 = 7
+const MESH_SCARF: u32 = 8
+const MESH_HOOP: u32 = 9
+const MESH_HOOP_NEXT: u32 = 10
+const MESH_CHEVRON: u32 = 11
+const MESH_FLOCK_A: u32 = 12
+const MESH_FLOCK_B: u32 = 13
+const MESH_BALLOON: u32 = 14
+const MESH_BALLOON_B: u32 = 15
+const MESH_CLOUD: u32 = 16
+const MESH_BOAT: u32 = 17
+const MESH_WHALE: u32 = 18
+const MESH_SPOUT: u32 = 19
+const MESH_BLADES: u32 = 20
+const MESH_SOCK: u32 = 21
+const MESH_CHIP_GOLD: u32 = 22
+const MESH_CHIP_PINK: u32 = 23
+const MESH_CHIP_BLUE: u32 = 24
+const MESH_SCREEN: u32 = 25
+const MESH_DISC: u32 = 26
+const MESH_HOOP_ICON: u32 = 27
+const MESH_ICON: u32 = 28
+
+const U_SWELL: u32 = simkit.UNIFORM_COUNT
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    harmonics: Vec<simkit.V3>
+    g: Game
+    mix: simkit.Mixer
+    /// Triangles drawn last frame.
+    drawn: u64
+}
+
+/// A bright afternoon over the sea.
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.40, 0.75, -0.53)
+    l.zenith = simkit.v3(0.08, 0.28, 0.75)
+    l.horizon = simkit.v3(0.55, 0.75, 0.95)
+    l.haze = 0.0006
+    l.exposure = 0.72
+    l.clouds = 0.7
+    l.saturation = 1.18
+    l.shadow_half = 48.0
+    l
+}
+
+pub fn world_new() -> World {
+    let meshes: Vec<simkit.Mesh> = []
+    meshes.push(terrain_mesh())
+    meshes.push(cliff_mesh())
+    meshes.push(runway_mesh())
+    meshes.push(farm_mesh())
+    meshes.push(islet_mesh())
+    meshes.push(sea_mesh())
+    meshes.push(plane_mesh())
+    meshes.push(prop_mesh())
+    meshes.push(scarf_mesh())
+    meshes.push(hoop_mesh(0.085, shine(1.4, 0.10, 0.70, 0.8), shine(1.0, 0.75, 0.05, 0.8)))
+    meshes.push(hoop_mesh(0.045, shine(0.9, 0.35, 0.75, 0.25), shine(0.9, 0.80, 0.55, 0.25)))
+    meshes.push(chevron_mesh())
+    meshes.push(flock_mesh(0))
+    meshes.push(flock_mesh(1))
+    meshes.push(balloon_mesh(lin(0.75, 0.03, 0.02), lin(0.95, 0.70, 0.03)))
+    meshes.push(balloon_mesh(lin(0.02, 0.22, 0.75), lin(0.85, 0.85, 0.80)))
+    meshes.push(cloud_mesh())
+    meshes.push(boat_mesh())
+    meshes.push(whale_mesh())
+    meshes.push(spout_mesh())
+    meshes.push(blades_mesh())
+    meshes.push(sock_mesh())
+    meshes.push(chip_mesh(shine(1.0, 0.70, 0.02, 0.9)))
+    meshes.push(chip_mesh(shine(1.0, 0.08, 0.50, 0.7)))
+    meshes.push(chip_mesh(shine(0.05, 0.50, 1.0, 0.7)))
+    meshes.push(simkit.screen_mesh())
+    meshes.push(simkit.disc_mesh())
+    meshes.push(hoop_icon())
+    for i in 0..LEVELS {
+        meshes.push(icon_mesh(i + 1))
+    }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), g: game_new(1, STAGE_LITTLE), mix: simkit.mixer_new(move sound_loop_list()), drawn: 0 }
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    let g = w.g
+    g.update(inp)
+    w.g = g
+    w.voices(inp)
+}
+
+fn World.voices(mut w: World, inp: simkit.Input) {
+    let g = w.g
+    let p = g.plane
+    let flying = !g.menu && g.phase != PHASE_DONE
+    let thr = if p.ground && p.v < 1.0 { 0.0 } else { p.thr }
+    let calm: f32 = if g.calm { 0.5 } else { 1.0 }
+    w.mix.key(inp.mute_key)
+    w.mix.voice(SOUND_ENGINE, (0.05 + 0.10 * thr) * calm * (if flying { 1.0 } else { 0.5 }), 0.55 + thr * 0.5 + p.v * 0.004)
+    let gust = if flying { simkit.clampf((p.v - 10.0) / 30.0, 0.0, 1.0) } else { 0.0 }
+    w.mix.voice(SOUND_WIND, gust * 0.15 * calm, 0.8 + gust * 0.5)
+    let step = g.rings_got % 5
+    let pitch: f32 = if step == 1 { 1.0 } else if step == 2 { 1.122 } else if step == 3 { 1.26 } else if step == 4 { 1.498 } else { 1.682 }
+    w.mix.voice(SOUND_CHIME, 0.45, pitch)
+    w.mix.voice(SOUND_HOO, 0.35, 1.0)
+    w.mix.voice(SOUND_SQUEAK, 0.30, 1.0)
+    w.mix.voice(SOUND_TOOT, 0.45, 1.0)
+    w.mix.voice(SOUND_TUNE, 0.5, 1.0)
+    w.mix.shot(SOUND_CHIME, g.chimed)
+    w.mix.shot(SOUND_HOO, g.warned)
+    w.mix.shot(SOUND_SQUEAK, g.squeaked || g.hopped)
+    w.mix.shot(SOUND_TOOT, g.tooted)
+    w.mix.shot(SOUND_TUNE, g.tuned)
+}
+
+fn turned(pos: simkit.V3, yaw: f32, s: f32) -> simkit.M4 {
+    simkit.m4_yaw(pos, yaw).mul(simkit.m4_basis(simkit.v3(s, 0.0, 0.0), simkit.v3(0.0, s, 0.0), simkit.v3(0.0, 0.0, s), simkit.v3(0.0, 0.0, 0.0)))
+}
+
+/// Model to world for the plane: model +x is its left, +y up, +z forward.
+pub fn plane_matrix(p: Plane) -> simkit.M4 {
+    let f = simkit.v3(-std.f32.sin(p.psi) * std.f32.cos(p.th), std.f32.sin(p.th), std.f32.cos(p.psi) * std.f32.cos(p.th))
+    let r0 = simkit.v3(-std.f32.cos(p.psi), 0.0, -std.f32.sin(p.psi))
+    let up0 = r0.cross(f)
+    let r = r0.scale(std.f32.cos(p.ph)).sub(up0.scale(std.f32.sin(p.ph)))
+    let up = up0.scale(std.f32.cos(p.ph)).add(r0.scale(std.f32.sin(p.ph)))
+    simkit.m4_basis(r.scale(-1.0), up, f, simkit.v3(p.x, p.y, p.z))
+}
+
+fn World.put(mut w: World, mut d: simkit.Draw, mut out: [f32], mesh: u32, at: simkit.M4) {
+    d.matrix(mut out, simkit.U_MODEL, at)
+    d.mesh(mut out, mesh)
+    w.drawn += w.meshes[mesh.to_u64()].triangles()
+}
+
+fn balloon_spot(i: u32) -> simkit.V3 {
+    if i == 0 { simkit.v3(160.0, 28.0, 260.0) } else if i == 1 { simkit.v3(160.0, 34.0, -60.0) } else if i == 2 { simkit.v3(-120.0, 70.0, 420.0) } else if i == 3 { simkit.v3(330.0, 55.0, -320.0) } else if i == 4 { simkit.v3(-420.0, 48.0, 250.0) } else { simkit.v3(140.0, 85.0, 560.0) }
+}
+
+/// Everything that casts a shadow and moves.
+fn World.movers(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, body: simkit.M4) {
+    let g = w.g
+    let t = g.time
+    let quiet: f32 = if g.calm { 0.4 } else { 1.0 }
+    let spin = t * (8.0 + pose.thr * 30.0)
+    if g.view != VIEW_SEAT {
+        w.put(mut d, mut out, MESH_PLANE, body)
+        w.put(mut d, mut out, MESH_PROP, body.mul(simkit.m4_rot_z(simkit.v3(0.0, 1.28, 2.58), spin)))
+        let flap = std.f32.sin(t * (6.0 + pose.v * 0.2)) * 0.22 * quiet
+        let long = 0.35 + simkit.clampf(pose.v / 24.0, 0.0, 1.1)
+        let tail = simkit.m4_yaw(simkit.v3(0.0, 2.02, -0.05), flap).mul(simkit.m4_basis(simkit.v3(1.0, 0.0, 0.0), simkit.v3(0.0, 1.0, 0.0), simkit.v3(0.0, -(1.0 - std.f32.min(long, 1.0)), long), simkit.v3(0.0, 0.0, 0.0)))
+        w.put(mut d, mut out, MESH_SCARF, body.mul(tail))
+    }
+    let hop: f32 = if g.phase == PHASE_DONE { std.f32.abs(std.f32.sin(t * 5.0)) * 1.3 * quiet } else { 0.0 }
+    let hop_b: f32 = if g.phase == PHASE_DONE { std.f32.abs(std.f32.sin(t * 5.0 + 1.6)) * 1.3 * quiet } else { 0.0 }
+    w.put(mut d, mut out, MESH_FLOCK_A, simkit.m4_yaw(simkit.v3(0.0, hop, 0.0), 0.0))
+    w.put(mut d, mut out, MESH_FLOCK_B, simkit.m4_yaw(simkit.v3(0.0, hop_b, 0.0), 0.0))
+}
+
+/// Clouds, balloons, boats, the whale, windmill sails and the windsock.
+fn World.life(mut w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4) {
+    let g = w.g
+    let t = g.time
+    let quiet: f32 = if g.calm { 0.3 } else { 1.0 }
+    let rise: f32 = if g.phase == PHASE_DONE { std.f32.min(g.since * 3.0, 40.0) } else { 0.0 }
+    for i in 0u32..6u32 {
+        let at = balloon_spot(i)
+        at.y += std.f32.sin(t * 0.5 + i.to_f32() * 2.0) * 1.5 * quiet + rise
+        if simkit.sphere_visible(vp, at.add(simkit.v3(0.0, 8.0, 0.0)), 12.0) {
+            let mesh: u32 = if i % 2 == 0 { MESH_BALLOON } else { MESH_BALLOON_B }
+            w.put(mut d, mut out, mesh, simkit.m4_yaw(at, i.to_f32()))
+        }
+    }
+    for i in 0..22 {
+        let k = i.to_f32()
+        let z = std.f32.rem_euclid(noise(k, 51.0) * 2400.0 + t * 3.0 * quiet, 2400.0) - 1200.0
+        let at = simkit.v3(-900.0 + noise(k, 52.0) * 1800.0, 125.0 + noise(k, 53.0) * 90.0, z)
+        if simkit.sphere_visible(vp, at, 30.0) {
+            w.put(mut d, mut out, MESH_CLOUD, turned(at, noise(k, 54.0) * 6.0, 0.7 + noise(k, 55.0)))
+        }
+    }
+    for i in 0..6 {
+        let k = i.to_f32()
+        let z = -620.0 + k * 250.0 + noise(k, 61.0) * 80.0
+        let x = coast_x(z) - 50.0 - noise(k, 62.0) * 170.0
+        let at = simkit.v3(x, SEA_Y + std.f32.sin(t * 1.3 + k) * 0.3 * quiet, z)
+        if simkit.sphere_visible(vp, at, 10.0) {
+            let roll = std.f32.sin(t * 0.9 + k * 2.0) * 0.06 * quiet
+            w.put(mut d, mut out, MESH_BOAT, simkit.m4_yaw(at, noise(k, 63.0) * 6.0).mul(simkit.m4_rot_z(simkit.v3(0.0, 0.0, 0.0), roll)))
+        }
+    }
+    // The whale comes up to blow every nine seconds.
+    let breath = std.f32.rem_euclid(t, 9.0)
+    let surfacing = std.f32.sin(simkit.clampf(breath / 5.0, 0.0, 1.0) * simkit.PI)
+    let whale = simkit.v3(-300.0, SEA_Y - 2.0 + surfacing * 2.2, 40.0)
+    if simkit.sphere_visible(vp, whale, 12.0) {
+        w.put(mut d, mut out, MESH_WHALE, simkit.m4_yaw(whale, 0.5))
+        if breath > 1.8 && breath < 4.0 {
+            let grow = std.f32.sin((breath - 1.8) / 2.2 * simkit.PI)
+            w.put(mut d, mut out, MESH_SPOUT, turned(simkit.v3(-298.5, SEA_Y + 1.5, 42.5), 0.5, 0.3 + grow))
+        }
+    }
+    for i in 0u32..3u32 {
+        let at = mill_at(i).add(simkit.v3(-3.6, 16.0, 0.0))
+        if simkit.sphere_visible(vp, at, 12.0) {
+            w.put(mut d, mut out, MESH_BLADES, simkit.m4_yaw(at, -simkit.PI * 0.5).mul(simkit.m4_rot_z(simkit.v3(0.0, 0.0, 0.0), t * 0.8 * quiet + i.to_f32())))
+        }
+    }
+    let windy = wind_of(g.level) != 0.0
+    let flutter = std.f32.sin(t * (if windy { 9.0 } else { 3.0 })) * 0.08 * quiet
+    let sag: f32 = if windy { 0.12 } else { 0.9 }
+    w.put(mut d, mut out, MESH_SOCK, simkit.m4_yaw(simkit.v3(25.0, 7.0, -100.0), simkit.PI * 0.5 + flutter).mul(simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), sag)))
+}
+
+/// Rings, the arrow that leads to them, sparkles, warm air and confetti.
+fn World.marks(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, vp: simkit.M4) {
+    let g = w.g
+    let t = g.time
+    let n = g.route.len().to_u32()
+    let shown: u32 = 0
+    let prev = simkit.v3(g.from.x, g.from.y, g.from.z)
+    let size = std.f32.min(ring_radius(g.stage) * 0.65, 11.0)
+    let i = g.idx
+    while i < n && shown < 3 {
+        let r = g.route[i.to_u64()]
+        let at = simkit.v3(r.x, r.y, r.z)
+        if r.ring {
+            let yaw = -course(prev.x, prev.z, at.x, at.z)
+            if shown == 0 {
+                let beat: f32 = if g.calm { 1.0 } else { 1.0 + 0.07 * std.f32.sin(t * 5.0) }
+                w.put(mut d, mut out, MESH_HOOP, turned(at, yaw, size * beat))
+                // The chevron floats ahead of the nose and points the way.
+                let away = at.sub(simkit.v3(pose.x, pose.y, pose.z))
+                let far = away.len()
+                // It steps aside when the ring is straight ahead, so it never covers it.
+                let flat = std.f32.sqrt(away.x * away.x + away.z * away.z)
+                let ahead: f32 = (away.z * std.f32.cos(pose.psi) - away.x * std.f32.sin(pose.psi)) / std.f32.max(flat, 1.0)
+                if far > 28.0 && ahead < 0.95 && g.phase == PHASE_FLY && g.view != VIEW_SEAT {
+                    let dir = away.norm()
+                    let bob: f32 = if g.calm { 0.0 } else { std.f32.sin(t * 6.0) * 0.6 }
+                    let spot = simkit.v3(pose.x, pose.y + 4.2, pose.z).add(dir.scale(9.0 + bob))
+                    w.put(mut d, mut out, MESH_CHEVRON, turned(spot, -course(pose.x, pose.z, at.x, at.z), 1.8).mul(simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), -1.0)))
+                }
+            } else if simkit.sphere_visible(vp, at, size * 1.2) {
+                w.put(mut d, mut out, MESH_HOOP_NEXT, turned(at, yaw, size * 0.8))
+            }
+            shown += 1
+        }
+        prev = at
+        i += 1
+    }
+    if g.spark_age < 0.9 {
+        let s = 2.0 + g.spark_age * 12.0
+        w.put(mut d, mut out, MESH_CHIP_GOLD, turned(g.spark, g.spark_age * 3.0, s))
+        w.put(mut d, mut out, MESH_CHIP_PINK, turned(g.spark, -g.spark_age * 4.0, s * 0.7))
+    }
+    if g.level == 8 {
+        for k in 0u32..3u32 {
+            let c = level_thermal(k)
+            for j in 0..5 {
+                let up = std.f32.rem_euclid(j.to_f32() * 12.0 + t * 6.0, 60.0)
+                let at = simkit.v3(c.x, 6.0 + up, c.z)
+                if simkit.sphere_visible(vp, at, 8.0) {
+                    w.put(mut d, mut out, MESH_CHIP_GOLD, turned(at, t + j.to_f32(), 5.0))
+                }
+            }
+        }
+    }
+    if g.phase == PHASE_DONE {
+        let pace: f32 = if g.calm { 0.6 } else { 2.2 }
+        for j in 0..12 {
+            let k = j.to_f32()
+            let fall = std.f32.rem_euclid(g.since * pace + noise(k, 71.0) * 14.0, 14.0)
+            let at = simkit.v3(pose.x + (noise(k, 72.0) - 0.5) * 24.0, pose.y + 13.0 - fall, pose.z + (noise(k, 73.0) - 0.5) * 24.0)
+            let mesh: u32 = if j % 3 == 0 { MESH_CHIP_GOLD } else if j % 3 == 1 { MESH_CHIP_PINK } else { MESH_CHIP_BLUE }
+            w.put(mut d, mut out, mesh, turned(at, k + g.since * 1.5, 2.6))
+        }
+    }
+}
+
+/// The kit's sky, turned with the camera's roll.
+fn rolled_sky(mut d: simkit.Draw, mut out: [f32], l: simkit.Look, cam: simkit.Camera, fovy: f32, aspect: f32, time: f32, roll: f32) {
+    let back = cam.eye.sub(cam.target).norm()
+    let right = simkit.v3(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let th = std.f32.tan(fovy * 0.5)
+    let c = std.f32.cos(roll)
+    let s = std.f32.sin(roll)
+    d.state(mut out, true, false, 0, 0)
+    d.program(mut out, simkit.PROG_SKY)
+    d.vec3(mut out, simkit.U_RIGHT, right.scale(c).sub(up.scale(s)).scale(th * aspect))
+    d.vec3(mut out, simkit.U_UP, right.scale(s).add(up.scale(c)).scale(th))
+    d.vec3(mut out, simkit.U_FWD, back.scale(-1.0))
+    d.vec3(mut out, simkit.U_SUN, l.sun.norm())
+    d.float(mut out, simkit.U_TIME, time)
+    d.float(mut out, simkit.U_WET, 0.0)
+    d.mesh(mut out, MESH_SCREEN)
+}
+
+pub fn view_matrix(cam: simkit.Camera, fovy: f32, aspect: f32, roll: f32) -> simkit.M4 {
+    let c = std.f32.cos(roll)
+    let s = std.f32.sin(roll)
+    let turn = simkit.m4_basis(simkit.v3(c, s, 0.0), simkit.v3(-s, c, 0.0), simkit.v3(0.0, 0.0, 1.0), simkit.v3(0.0, 0.0, 0.0))
+    simkit.perspective(fovy, aspect, 0.8, 3200.0).mul(turn).mul(simkit.look_at(cam.eye, cam.target))
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let l = look()
+    let g = w.g
+    let pose = g.pose()
+    let shown = g.pose()
+    shown.ph += g.wag()
+    let body = plane_matrix(shown)
+    let cam = g.cam
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = view_matrix(cam, fovy, aspect, g.roll)
+    let d = simkit.draw_new()
+    w.drawn = 0
+
+    // The shadow box sits half way along the plane's own shadow ray.
+    let sun = l.sun.norm()
+    let agl = std.f32.max(pose.y - floor_at(pose.x, pose.z), 0.0)
+    let centre = simkit.v3(pose.x, pose.y, pose.z).sub(sun.scale(agl / sun.y * 0.5))
+    let light = simkit.shadow_matrix_with(l, centre)
+    simkit.shadow_pass(mut d, mut out, light)
+    w.movers(mut d, mut out, pose, body)
+    w.put(mut d, mut out, MESH_FARM, simkit.m4_identity())
+
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, g.time, 0.0)
+    simkit.scene_pass(mut d, mut out, inp, 0.0)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    let still = simkit.m4_identity()
+    w.put(mut d, mut out, MESH_TERRAIN, still)
+    w.put(mut d, mut out, MESH_CLIFF, still)
+    w.put(mut d, mut out, MESH_RUNWAY, still)
+    w.put(mut d, mut out, MESH_FARM, still)
+    w.put(mut d, mut out, MESH_ISLET, still)
+    w.movers(mut d, mut out, pose, body)
+    w.life(mut d, mut out, vp)
+    w.marks(mut d, mut out, pose, vp)
+
+    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, g.time)
+    let swell: f32 = if g.calm { 0.3 } else { 1.0 }
+    d.float(mut out, U_SWELL, swell)
+    w.put(mut d, mut out, MESH_SEA, still)
+    rolled_sky(mut d, mut out, l, cam, fovy, aspect, g.time, g.roll)
+
+    let smear = if g.menu || g.phase == PHASE_DONE { simkit.no_smear() } else { simkit.smear(pose.v * 0.6, 0.0, g.calm) }
+    simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, smear, MESH_SCREEN)
+    simkit.hud_begin(mut d, mut out)
+    w.hud(mut d, mut out, inp)
+    d.end(mut out)
+}
+
+fn tint(mut d: simkit.Draw, mut out: [f32], r: f32, g: f32, b: f32, a: f32) { d.vec4(mut out, simkit.U_TINT, r, g, b, a) }
+
+fn World.hud(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    let g = w.g
+    if g.menu {
+        tint(mut d, mut out, 0.03, 0.05, 0.14, 0.62)
+        simkit.mark(mut d, mut out, inp, MESH_DISC, inp.width * 0.5, inp.height * 0.5, inp.width + inp.height, 0.0)
+        for s in menu_layout(inp.width, inp.height) {
+            let chosen = if s.id < SPOT_LEVEL { s.id == g.stage } else { s.id - SPOT_LEVEL + 1 == g.level }
+            if chosen {
+                tint(mut d, mut out, 1.0, 1.0, 1.0, 1.0)
+                simkit.mark(mut d, mut out, inp, MESH_DISC, s.x, s.y, s.r + 4.0, 0.0)
+                tint(mut d, mut out, 0.90, 0.36, 0.05, 1.0)
+            } else {
+                tint(mut d, mut out, 0.07, 0.30, 0.55, 0.95)
+            }
+            simkit.mark(mut d, mut out, inp, MESH_DISC, s.x, s.y, s.r, 0.0)
+            if s.id >= SPOT_LEVEL {
+                tint(mut d, mut out, 1.0, 0.95, 0.80, 1.0)
+                simkit.mark(mut d, mut out, inp, MESH_ICON + s.id - SPOT_LEVEL, s.x, s.y, s.r, 0.0)
+            }
+        }
+        return
+    }
+    let t = g.time
+    if g.phase == PHASE_WAIT {
+        // A finger tip that taps.
+        let x = inp.width * 0.5
+        let y = inp.height * 0.82
+        let beat = std.f32.rem_euclid(t, 1.4) / 1.4
+        let wave: f32 = if g.calm { 0.3 } else { beat }
+        tint(mut d, mut out, 1.0, 1.0, 1.0, 0.9 * (1.0 - wave))
+        simkit.mark(mut d, mut out, inp, MESH_HOOP_ICON, x, y, 30.0 + wave * 34.0, 0.0)
+        tint(mut d, mut out, 1.0, 0.92, 0.55, 0.95)
+        let press: f32 = if g.calm { 0.0 } else { std.f32.sin(beat * simkit.TAU) * 3.0 }
+        simkit.mark(mut d, mut out, inp, MESH_DISC, x, y + press, 24.0, 0.0)
+    }
+    if g.stick_on && g.phase != PHASE_DONE {
+        tint(mut d, mut out, 1.0, 1.0, 1.0, 0.45)
+        simkit.mark(mut d, mut out, inp, MESH_HOOP_ICON, g.ox, g.oy, 62.0, 0.0)
+        tint(mut d, mut out, 1.0, 1.0, 1.0, 0.55)
+        simkit.mark(mut d, mut out, inp, MESH_DISC, g.ox + g.sx * 44.0, g.oy - g.sy * 44.0, 22.0, 0.0)
+    }
+    if g.stage == STAGE_BIG && g.phase != PHASE_DONE {
+        // Throttle, as a column of lamps on the left.
+        for i in 0..6 {
+            let lit = g.throttle > (i.to_f32() + 0.2) / 6.0
+            if lit {
+                tint(mut d, mut out, 1.0, 0.65, 0.05, 0.95)
+            } else {
+                tint(mut d, mut out, 0.08, 0.06, 0.12, 0.55)
+            }
+            simkit.mark(mut d, mut out, inp, MESH_DISC, 16.0, inp.height * 0.60 - i.to_f32() * 15.0, 6.0, 0.0)
+        }
+    }
+    simkit.draw_pads(mut d, mut out, inp, pads_for(g.stage, g.phase), g.down, MESH_DISC)
+}
