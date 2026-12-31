@@ -70,13 +70,36 @@
   const inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const cullFace = [null, gl.BACK, gl.FRONT];
 
+  // Depth-only texture with hardware comparison, left bound on unit 0.
+  const depthTarget = (size) => {
+    const tex = gl.createTexture();
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.DEPTH_COMPONENT24, size, size);
+    for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['MAG_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE'], ['COMPARE_MODE', 'COMPARE_REF_TO_TEXTURE']]) {
+      gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+    }
+    const fb = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tex, 0);
+    return fb;
+  };
+  let shadow = null;
+
   const replay = (f) => {
     let i = 0, prog = null;
     while (i < f.length) {
       const op = f[i++];
       if (op === 1) {
-        i++;
-        gl.viewport(0, 0, canvas.width, canvas.height);
+        const target = f[i++], size = f[i++];
+        if (target === 1) {
+          shadow = shadow || depthTarget(size);
+          gl.bindFramebuffer(gl.FRAMEBUFFER, shadow);
+          gl.viewport(0, 0, size, size);
+        } else {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+          gl.viewport(0, 0, canvas.width, canvas.height);
+        }
         gl.depthMask(true);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
       } else if (op === 2) {

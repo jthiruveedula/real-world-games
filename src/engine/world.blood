@@ -104,10 +104,29 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     let vp = perspective(fovy, aspect, 0.5, 1400.0).mul(view)
     let d = Draw { n: 0 }
     let drawn: u64 = 0
-    d.pass(mut out, 0)
+    // Shadow map first: everything that can cast, seen from the sun.
+    let flat = cam.target.sub(cam.eye)
+    let ahead = v3(flat.x, 0.0, flat.z).norm()
+    let light = shadow_matrix(w.car.pos.add(ahead.scale(32.0)))
+    d.pass(mut out, 1, SHADOW_SIZE)
+    d.state(mut out, true, true, 0, 0)
+    d.program(mut out, PROG_DEPTH)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.matrix(mut out, U_MODEL, m4_identity())
+    d.mesh(mut out, MESH_BASE)
+    for i in 0..w.city.chunks.len() {
+        let m = w.city.chunks[i]
+        if m.v.len() > 0 && sphere_visible(light, v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
+            d.mesh(mut out, MESH_CHUNK + i.to_u32())
+        }
+    }
+    draw_car(mut d, mut out, w.car)
+    d.pass(mut out, 0, 0)
     d.state(mut out, true, true, 0, 1)
     d.program(mut out, PROG_LIT)
     d.matrix(mut out, U_VP, vp)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.sampler(mut out, U_SHADOW, 0)
     d.matrix(mut out, U_MODEL, m4_identity())
     d.vec3(mut out, U_CAM, cam.eye)
     d.vec3(mut out, U_SUN, sun_dir())
