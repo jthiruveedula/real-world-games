@@ -293,7 +293,9 @@ fn menu_fits(w: f32, h: f32) -> bool {
     for i in 0..all.len() {
         let a = all[i]
         // At least 44 px across, on screen, clear of the words above and the host's row below.
-        ok = ok && a.r >= 22.0 && a.x - a.r >= 0.0 && a.x + a.r <= w && a.y - a.r >= 76.0 && a.y + a.r <= h - 40.0
+        ok = ok && a.r >= 22.0 && a.x - a.r >= 0.0 && a.x + a.r <= w && a.y - a.r >= 8.0 && a.y + a.r <= h - 40.0
+        // The title and mute button own the top left corner.
+        ok = ok && (a.x - a.r >= 285.0 || a.y - a.r >= 150.0)
         for j in 0..all.len() {
             let b = all[j]
             let dx = a.x - b.x

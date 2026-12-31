@@ -51,7 +51,7 @@ pub fn look() -> simkit.Look {
     l.zenith = simkit.v3(0.08, 0.28, 0.75)
     l.horizon = simkit.v3(0.55, 0.75, 0.95)
     l.haze = 0.0006
-    l.exposure = 0.80
+    l.exposure = 0.72
     l.clouds = 0.7
     l.saturation = 1.18
     l.shadow_half = 48.0
@@ -157,12 +157,12 @@ fn World.movers(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, b
     let spin = t * (8.0 + pose.thr * 30.0)
     if g.view != VIEW_SEAT {
         w.put(mut d, mut out, MESH_PLANE, body)
+        w.put(mut d, mut out, MESH_PROP, body.mul(simkit.m4_rot_z(simkit.v3(0.0, 1.28, 2.58), spin)))
         let flap = std.f32.sin(t * (6.0 + pose.v * 0.2)) * 0.22 * quiet
         let long = 0.35 + simkit.clampf(pose.v / 24.0, 0.0, 1.1)
         let tail = simkit.m4_yaw(simkit.v3(0.0, 2.02, -0.05), flap).mul(simkit.m4_basis(simkit.v3(1.0, 0.0, 0.0), simkit.v3(0.0, 1.0, 0.0), simkit.v3(0.0, -(1.0 - std.f32.min(long, 1.0)), long), simkit.v3(0.0, 0.0, 0.0)))
         w.put(mut d, mut out, MESH_SCARF, body.mul(tail))
     }
-    w.put(mut d, mut out, MESH_PROP, body.mul(simkit.m4_rot_z(simkit.v3(0.0, 1.28, 2.58), spin)))
     let hop: f32 = if g.phase == PHASE_DONE { std.f32.abs(std.f32.sin(t * 5.0)) * 1.3 * quiet } else { 0.0 }
     let hop_b: f32 = if g.phase == PHASE_DONE { std.f32.abs(std.f32.sin(t * 5.0 + 1.6)) * 1.3 * quiet } else { 0.0 }
     w.put(mut d, mut out, MESH_FLOCK_A, simkit.m4_yaw(simkit.v3(0.0, hop, 0.0), 0.0))
@@ -248,7 +248,7 @@ fn World.marks(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, vp
                     let dir = away.norm()
                     let bob: f32 = if g.calm { 0.0 } else { std.f32.sin(t * 6.0) * 0.6 }
                     let spot = simkit.v3(pose.x, pose.y + 4.2, pose.z).add(dir.scale(9.0 + bob))
-                    w.put(mut d, mut out, MESH_CHEVRON, turned(spot, -course(pose.x, pose.z, at.x, at.z), 1.7))
+                    w.put(mut d, mut out, MESH_CHEVRON, turned(spot, -course(pose.x, pose.z, at.x, at.z), 1.8).mul(simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), -1.0)))
                 }
             } else if simkit.sphere_visible(vp, at, size * 1.2) {
                 w.put(mut d, mut out, MESH_HOOP_NEXT, turned(at, yaw, size * 0.8))
@@ -389,7 +389,7 @@ fn World.hud(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input
     if g.phase == PHASE_WAIT {
         // A finger tip that taps.
         let x = inp.width * 0.5
-        let y = inp.height * 0.74
+        let y = inp.height * 0.82
         let beat = std.f32.rem_euclid(t, 1.4) / 1.4
         let wave: f32 = if g.calm { 0.3 } else { beat }
         tint(mut d, mut out, 1.0, 1.0, 1.0, 0.9 * (1.0 - wave))

@@ -119,13 +119,14 @@ pub fn pads_for(stage: u32, phase: u32) -> Vec<simkit.Pad> {
         all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_P))
         return all
     }
-    if stage == STAGE_BIG {
+    // Before the first touch the screen stays clear: anything starts the flight.
+    if phase != PHASE_WAIT && stage == STAGE_BIG {
         all.push(simkit.pad(PAD_SLOWER, "Slow", simkit.PAD_LOW_LEFT, simkit.PAD_MEDIUM, true, KEY_Q))
         all.push(simkit.pad(PAD_FASTER, "Fast", simkit.PAD_LOW_LEFT, simkit.PAD_MEDIUM, true, KEY_E))
         all.push(simkit.pad(PAD_HELP, "Help", simkit.PAD_LOW_MID, simkit.PAD_SMALL, false, KEY_H))
         all.push(simkit.pad(PAD_BRAKE, "Brake", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, true, 0))
         all.push(simkit.pad(PAD_TOOT, "Toot", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, 0))
-    } else if stage == STAGE_MIDDLE {
+    } else if phase != PHASE_WAIT && stage == STAGE_MIDDLE {
         all.push(simkit.pad(PAD_TOOT, "Toot", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, 0))
     }
     all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_P))
@@ -239,7 +240,7 @@ fn Game.fly_frame(mut g: Game, inp: simkit.Input, touch: simkit.Pads, fresh: boo
         }
     }
     if inp.keys.handbrake && !g.plane.ground && g.phase == PHASE_FLY {
-        g.tooted = g.warned || !g.stalling
+        g.tooted = true
     }
     if (touch.held & (1 << PAD_FASTER)) != 0 {
         g.throttle = std.f32.min(g.throttle + 0.6 * inp.dt, 1.0)

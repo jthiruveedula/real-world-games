@@ -51,8 +51,10 @@ pub fn terrain_mesh() -> simkit.Mesh {
 fn cliff_wall(mut m: simkit.Mesh, a: simkit.V3, b: simkit.V3, out: simkit.V3, seed: f32) {
     let chalk = lin(0.80, 0.77, 0.66)
     let shade = lin(0.55, 0.52, 0.45)
-    let a_mid = simkit.v3(a.x, -8.0, a.z).add(out.scale(3.0 + 5.0 * noise(a.x, a.z)))
-    let b_mid = simkit.v3(b.x, -8.0, b.z).add(out.scale(3.0 + 5.0 * noise(b.x, b.z)))
+    // A low islet has a low cliff: the ledge must stay under the grass.
+    let ledge: f32 = if a.y < -10.0 { (a.y - 18.6) * 0.5 } else { -8.0 }
+    let a_mid = simkit.v3(a.x, ledge, a.z).add(out.scale(3.0 + 5.0 * noise(a.x, a.z)))
+    let b_mid = simkit.v3(b.x, ledge, b.z).add(out.scale(3.0 + 5.0 * noise(b.x, b.z)))
     let a_low = simkit.v3(a.x, -18.6, a.z).add(out.scale(7.0))
     let b_low = simkit.v3(b.x, -18.6, b.z).add(out.scale(7.0))
     let mat = chalk.tint(0.9 + 0.2 * noise(seed, 4.0))
