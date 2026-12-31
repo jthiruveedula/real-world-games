@@ -45,7 +45,7 @@ node --test tests/wasm.test.mjs        # the built module, after ./build.sh
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
-| Steer | A / D or left / right | left-hand arrows |
+| Steer (also rolls a parked truck gently) | A / D or left / right | left-hand arrows |
 | Accelerate, brake and reverse | W / S or up / down | right-hand arrows |
 | Drift | Space | drift button |
 | Camera: chase or orbit | C | camera button, top right |

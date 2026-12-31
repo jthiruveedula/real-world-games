@@ -117,3 +117,17 @@ test "cannot be driven through a wall at an angle" {
         assert v.z < 60.0
     }
 }
+
+test "steering alone rolls a parked truck gently and turns it" {
+    let turn = Controls { throttle: false, back: false, left: true, right: false, handbrake: false }
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, turn, 3.0, open_ground())
+    assert v.u > 2.0 && v.u < 5.0
+    let left_yaw = v.yaw
+    turn.left = false
+    turn.right = true
+    let w = vehicle_at(0.0, 0.0, 0.0)
+    run(mut w, turn, 3.0, open_ground())
+    assert std.f32.abs(left_yaw) > 0.3 && std.f32.abs(w.yaw) > 0.3
+    assert left_yaw * w.yaw < 0.0
+}

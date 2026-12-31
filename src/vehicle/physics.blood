@@ -18,6 +18,8 @@ const ENGINE_POWER: f32 = 210000.0
 const REVERSE_FORCE: f32 = 7000.0
 const BRAKE_FORCE: f32 = 19000.0
 const MAX_REVERSE: f32 = 9.0
+const CREEP_FORCE: f32 = 5000.0
+const CREEP_SPEED: f32 = 4.0
 pub const BODY_RADIUS: f32 = 1.12
 
 @derive(Copy)
@@ -93,6 +95,11 @@ pub fn Vehicle.step(mut v: Vehicle, c: Controls, boxes: Vec<Box2>) {
     }
     if !c.throttle && !c.back {
         brake = 1200.0
+        // Steering alone rolls a slow truck forwards, so left and right always do something.
+        if c.left != c.right && !c.handbrake && v.u > -0.5 && v.u < CREEP_SPEED {
+            brake = 0.0
+            drive = CREEP_FORCE
+        }
     }
 
     // Weight moves back under power and forward under braking.
@@ -120,7 +127,9 @@ pub fn Vehicle.step(mut v: Vehicle, c: Controls, boxes: Vec<Box2>) {
     let fy_rear = -room_rear * std.f32.tanh(10.0 * slip_rear)
 
     let drag = 0.85 * v.u * std.f32.abs(v.u) + 12.0 * v.u
-    let force_x = fx_front * std.f32.cos(v.steer) - fy_front * std.f32.sin(v.steer) + fx_rear - drag
+    // Turned front tyres drag at speed; at walking pace they just roll.
+    let scrub = clampf((std.f32.abs(v.u) - 1.0) / 4.0, 0.0, 1.0)
+    let force_x = fx_front * std.f32.cos(v.steer) - fy_front * std.f32.sin(v.steer) * scrub + fx_rear - drag
     let force_y = fy_front * std.f32.cos(v.steer) + fx_front * std.f32.sin(v.steer) + fy_rear
     let ax = force_x / MASS
     let ay = force_y / MASS
@@ -143,7 +152,7 @@ pub fn Vehicle.step(mut v: Vehicle, c: Controls, boxes: Vec<Box2>) {
     v.r = lerpf(r_roll, v.r, blend)
     v.s = lerpf(r_roll * CG_REAR, v.s, blend)
 
-    if !c.throttle && !c.back && std.f32.abs(v.u) < 0.35 && std.f32.abs(v.s) < 0.35 {
+    if drive == 0.0 && !c.throttle && !c.back && std.f32.abs(v.u) < 0.35 && std.f32.abs(v.s) < 0.35 {
         v.u = 0.0
         v.s = 0.0
         v.r = 0.0

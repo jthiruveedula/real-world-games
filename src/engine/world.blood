@@ -188,7 +188,7 @@ pub fn World.hud_text(w: World, touch: bool) -> str {
     s.push("$kmh km/h  $gear")
     s.push("\nNext drop $metres m · $n delivered")
     if !touch && !w.compact && w.time < 14.0 {
-        s.push("\nWASD or arrows drive · Space drift · C camera · T rain · R reset · M mute")
+        s.push("\nUp drives · Left and Right steer · Down brakes · Space drift · C camera · T rain · R reset · M mute")
     }
     s
 }

@@ -132,8 +132,11 @@
   let touch = matchMedia('(pointer: coarse)').matches;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
-  addEventListener('keydown', (e) => { keys.add(e.keyCode); if (block.has(e.code)) e.preventDefault(); });
-  addEventListener('keyup', (e) => keys.delete(e.keyCode));
+  const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+  const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
+  addEventListener('keydown', (e) => { if (e.metaKey) return; keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
+  // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
+  addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else keys.delete(keyOf(e)); });
   addEventListener('blur', () => { keys.clear(); pointers.clear(); });
   const put = (e) => { pointers.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'touch') touch = true; };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); put(e); });
