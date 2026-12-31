@@ -10,7 +10,7 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **139.2 KB** (budget 300 KB). The page measures and
+Module size: **139.4 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Build
@@ -18,6 +18,8 @@ shows the size of the module it actually loaded.
 Needs:
 
 - Blood **0.0.28** (`blood --version`), installed in `~/.blood/bin` or on `PATH`
+  (Blood's own installer: `curl -fsSL https://blood-lang.org/install.sh | sh`; it
+  may fetch a newer version, so check it says 0.0.28)
 - `clang` (the macOS system one is fine; override with `BLOOD_CC`)
 - `wasm-ld` from LLVM or wasi-sdk (tested with LLD 23.1.6). It is not part of
   this repository: put it on `PATH`, set `BLOOD_WASM_LD`, or unpack a wasi-sdk
