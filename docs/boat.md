@@ -68,7 +68,8 @@ Then open http://127.0.0.1:4202/boat/.
 - Sound has not been heard (tests ran muted).
 - No real phone or tablet; touch was tried with synthetic events only.
 - Stage 3 ferry docking and hooking pass headlessly with lever and wheel.
-  Docking the tow by hand has not been completed, by a person or by a script.
+  With a ship in tow, after 30 seconds near the berth the tug brings herself in.
+  A person has not docked the tow by hand in a browser.
   A boat hovering beside a finger pier is outside the area where help applies.
 - The hull can still overlap a finger pier by up to about 0.3 m.
 - Heel, reef buoys, wheel feel and hand docking have not been tuned by play, and

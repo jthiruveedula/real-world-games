@@ -21,6 +21,8 @@ pub const CHEER_TIME: f32 = 4.0
 pub const DEPART_TIME: f32 = 4.5
 pub const WAIT_TIME: f32 = 6.0
 const HELP_AFTER: f32 = 240.0
+/// Seconds spent within 25 m of the berth with a ship in tow before she brings herself in.
+const TOW_HELP_AFTER: f32 = 30.0
 
 /// What the player asks for during one step.
 @derive(Copy)
@@ -60,6 +62,8 @@ pub struct Game {
     /// Times the tug went by the berth without stopping in it.
     passes: u32
     near: bool
+    /// Seconds within 25 m of the berth with a ship in tow.
+    waited: f32
     events: u32
     bump: f32
     out_yaw: f32
@@ -71,7 +75,7 @@ pub fn game_new() -> Game {
     let g = Game {
         boat: boat_at(0.0, -100.0, 0.0), ship: ship_at(ANCHOR_X, ANCHOR_Z, 0.0, 0.4), env: env_new(0.0, 0.0, 0.0, 0.0, 0.3),
         solids: solids(1), stage: 1, level: 1, phase: BOARD, t: 0.0, time: 0.0, from: PIER_HOME, to: PIER_ISLET, towed: false,
-        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0,
+        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, waited: 0.0, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0,
     }
     g.apply_level()
     g
@@ -108,6 +112,7 @@ fn Game.set_phase(mut g: Game, phase: u32) {
     g.final_run = false
     g.passes = 0
     g.near = false
+    g.waited = 0.0
 }
 
 /// Put the tug just outside the pier behind, facing out to sea.
@@ -228,6 +233,10 @@ fn Game.helm(mut g: Game, c: Cmd) -> Helm {
     }
     if g.stage == 1 {
         return g.pilot(c.wheel, round)
+    }
+    // The rope drags her off the line, and the short-range help cannot reach her there.
+    if g.waited > TOW_HELP_AFTER {
+        return g.pilot(0.0, round)
     }
     let h = ahead(c.lever, c.wheel)
     // Age 8 and up gets help after three passes, or after four minutes on one leg for a
@@ -386,6 +395,9 @@ fn Game.try_dock(mut g: Game) {
     let dx = g.boat.x - p.x
     let dz = g.boat.z - p.z
     let d2 = dx * dx + dz * dz
+    if g.phase == TOW && d2 < 625.0 {
+        g.waited += DT
+    }
     if d2 < 144.0 {
         g.near = true
     } else if g.near && d2 > 625.0 {
