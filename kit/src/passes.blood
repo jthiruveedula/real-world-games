@@ -32,12 +32,16 @@ pub fn shadow_pass(mut d: Draw, mut out: [f32], light: M4) {
 
 /// Set up the lit program: shadow, sky light, sun, time and wetness.
 pub fn lit_begin(mut d: Draw, mut out: [f32], light: M4, harmonics: Vec<V3>, time: f32, wet: f32) {
+    lit_begin_with(mut d, mut out, evening(), light, harmonics, time, wet)
+}
+
+pub fn lit_begin_with(mut d: Draw, mut out: [f32], look: Look, light: M4, harmonics: Vec<V3>, time: f32, wet: f32) {
     d.program(mut out, PROG_LIT)
     d.matrix(mut out, U_SHADOW_MAT, light)
     d.sampler(mut out, U_SHADOW, 0)
     d.sampler(mut out, U_ENV, 1)
     d.vec3s(mut out, U_SH, harmonics)
-    d.vec3(mut out, U_SUN, sun_dir())
+    d.vec3(mut out, U_SUN, look.sun.norm())
     d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
     d.float(mut out, U_TIME, time)
     d.float(mut out, U_WET, wet)
@@ -64,6 +68,10 @@ pub fn scene_pass(mut d: Draw, mut out: [f32], inp: Input, wet: f32) {
 
 /// The sky, drawn after everything solid so covered pixels are skipped.
 pub fn draw_sky(mut d: Draw, mut out: [f32], cam: Camera, fovy: f32, aspect: f32, time: f32, wet: f32, screen: u32) {
+    draw_sky_with(mut d, mut out, evening(), cam, fovy, aspect, time, wet, screen)
+}
+
+pub fn draw_sky_with(mut d: Draw, mut out: [f32], look: Look, cam: Camera, fovy: f32, aspect: f32, time: f32, wet: f32, screen: u32) {
     let back = cam.eye.sub(cam.target).norm()
     let right = v3(0.0, 1.0, 0.0).cross(back).norm()
     let up = back.cross(right)
@@ -73,7 +81,7 @@ pub fn draw_sky(mut d: Draw, mut out: [f32], cam: Camera, fovy: f32, aspect: f32
     d.vec3(mut out, U_RIGHT, right.scale(th * aspect))
     d.vec3(mut out, U_UP, up.scale(th))
     d.vec3(mut out, U_FWD, back.scale(-1.0))
-    d.vec3(mut out, U_SUN, sun_dir())
+    d.vec3(mut out, U_SUN, look.sun.norm())
     d.float(mut out, U_TIME, time)
     d.float(mut out, U_WET, wet)
     d.mesh(mut out, screen)

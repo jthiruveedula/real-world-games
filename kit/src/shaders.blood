@@ -45,6 +45,9 @@ pub const U_POST: u32 = 24
 /// Names in the order of the `U_*` slots above.
 pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet uVel uAxle uHead uHeadDir uSrc uGlow uPost"
 
+/// How many names `UNIFORMS` holds: the first slot free for a game's own uniform.
+pub const UNIFORM_COUNT: u32 = 25
+
 /// The first lines of every shader.
 pub const HEAD: str = """
     #version 300 es

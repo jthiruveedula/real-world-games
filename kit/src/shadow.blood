@@ -3,7 +3,7 @@ namespace simkit
 // The one shadow-casting light: an orthographic map that follows the action.
 
 pub const SHADOW_SIZE: u32 = 2048
-const SHADOW_HALF: f32 = 60.0
+pub const SHADOW_HALF: f32 = 60.0
 const SHADOW_BACK: f32 = 130.0
 const SHADOW_DEPTH: f32 = 280.0
 
@@ -17,12 +17,15 @@ fn ortho(half: f32, near: f32, far: f32) -> M4 {
 }
 
 /// Light matrix covering `centre`, snapped to whole texels so edges do not shimmer.
-pub fn shadow_matrix(centre: V3) -> M4 {
-    let sun = sun_dir()
+pub fn shadow_matrix(centre: V3) -> M4 { shadow_matrix_with(evening(), centre) }
+
+/// `shadow_matrix` for another look's sun and map width.
+pub fn shadow_matrix_with(look: Look, centre: V3) -> M4 {
+    let sun = look.sun.norm()
     let right = v3(0.0, 1.0, 0.0).cross(sun).norm()
     let up = sun.cross(right)
-    let texel = 2.0 * SHADOW_HALF / SHADOW_SIZE.to_f32()
+    let texel = 2.0 * look.shadow_half / SHADOW_SIZE.to_f32()
     let snapped = centre.sub(right.scale(std.f32.rem_euclid(centre.dot(right), texel))).sub(up.scale(std.f32.rem_euclid(centre.dot(up), texel)))
     let view = look_at(snapped.add(sun.scale(SHADOW_BACK)), snapped)
-    ortho(SHADOW_HALF, 1.0, SHADOW_DEPTH).mul(view)
+    ortho(look.shadow_half, 1.0, SHADOW_DEPTH).mul(view)
 }

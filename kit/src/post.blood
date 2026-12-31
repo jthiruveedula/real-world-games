@@ -29,10 +29,17 @@ pub fn smear(speed: f32, turn: f32, calm: bool) -> Smear {
     Smear { out: 0.028 * fast, side: clampf(turn * 0.008, -0.012, 0.012) * fast }
 }
 
+/// For a game whose picture never smears.
+pub fn no_smear() -> Smear { Smear { out: 0.0, side: 0.0 } }
+
 fn quarter(n: f32) -> u32 { std.num.max((n * 0.25).to_u32_sat(), 1) }
 
 /// Bloom the scene picture and put the finished frame on the screen.
 pub fn draw_post(mut d: Draw, mut out: [f32], wide: f32, high: f32, blur: Smear, screen: u32) {
+    draw_post_with(mut d, mut out, evening(), wide, high, blur, screen)
+}
+
+pub fn draw_post_with(mut d: Draw, mut out: [f32], look: Look, wide: f32, high: f32, blur: Smear, screen: u32) {
     let w = quarter(wide)
     let h = quarter(high)
     let tx = 1.0 / w.to_f32()
@@ -41,7 +48,7 @@ pub fn draw_post(mut d: Draw, mut out: [f32], wide: f32, high: f32, blur: Smear,
     d.pass(mut out, BRIGHT_UNIT, w, h, 0)
     d.program(mut out, PROG_BLOOM)
     d.sampler(mut out, U_SRC, SCENE_UNIT)
-    d.vec4(mut out, U_POST, tx, ty, 0.6, BLOOM_FROM)
+    d.vec4(mut out, U_POST, tx, ty, 0.6, look.bloom_from)
     d.mesh(mut out, screen)
     d.pass(mut out, SOFT_UNIT, w, h, 0)
     d.sampler(mut out, U_SRC, BRIGHT_UNIT)
