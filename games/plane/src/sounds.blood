@@ -1,0 +1,81 @@
+namespace plane
+
+// Voices are made once when the page loads. `sound_loop_list` names them in id order.
+
+pub const SOUND_ENGINE: u32 = 0
+pub const SOUND_WIND: u32 = 1
+pub const SOUND_CHIME: u32 = 2
+pub const SOUND_HOO: u32 = 3
+pub const SOUND_SQUEAK: u32 = 4
+pub const SOUND_TOOT: u32 = 5
+pub const SOUND_TUNE: u32 = 6
+
+/// True for a voice that loops; a false one plays from the top each time it is started.
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, true, false, false, false, false, false]
+    loops
+}
+
+fn swell(t: f32, from: f32, to: f32) -> f32 {
+    simkit.clampf((t - from) * 30.0, 0.0, 1.0) * simkit.clampf((to - t) * 12.0, 0.0, 1.0)
+}
+
+/// Two soft low notes: a friendly word that the nose is too high.
+fn hoo_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(0.8) {
+        let t = simkit.time_of(i)
+        v.push(simkit.wave(330.0, t) * swell(t, 0.0, 0.3) + simkit.wave(262.0, t) * swell(t, 0.4, 0.8))
+    }
+    v
+}
+
+/// Rubber meeting grass.
+fn squeak_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(0.22) {
+        let t = simkit.time_of(i)
+        v.push((simkit.wave(900.0 - 1400.0 * t, t) + 0.4 * simkit.wave(1500.0 - 2000.0 * t, t)) * swell(t, 0.0, 0.22))
+    }
+    v
+}
+
+/// A cheerful two-tone horn.
+fn toot_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(0.6) {
+        let t = simkit.time_of(i)
+        let note = simkit.wave(392.0, t) + 0.8 * simkit.wave(494.0, t) + 0.25 * simkit.wave(784.0, t)
+        v.push(note * (swell(t, 0.0, 0.22) + swell(t, 0.27, 0.6)))
+    }
+    v
+}
+
+fn tune_note(k: u32) -> f32 {
+    if k == 0 { 523.25 } else if k == 1 { 659.25 } else if k == 2 { 783.99 } else if k == 3 { 659.25 } else { 1046.5 }
+}
+
+/// Five notes for a landing.
+fn tune_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(1.6) {
+        let t = simkit.time_of(i)
+        let s: f32 = 0.0
+        for k in 0u32..5u32 {
+            let at = k.to_f32() * 0.2
+            if t >= at {
+                let u = t - at
+                let ring = simkit.clampf(u * 60.0, 0.0, 1.0) * std.f32.exp(-u * 4.5)
+                s += (simkit.wave(tune_note(k), u) + 0.3 * simkit.wave(tune_note(k) * 2.0, u)) * ring
+            }
+        }
+        v.push(s * simkit.clampf((1.6 - t) * 6.0, 0.0, 1.0))
+    }
+    v
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    let v = if id == SOUND_ENGINE { simkit.engine_voice() } else if id == SOUND_WIND { simkit.hiss(3.0, 0.20, 0.02, 9) } else if id == SOUND_CHIME { simkit.chime_voice() } else if id == SOUND_HOO { hoo_voice() } else if id == SOUND_SQUEAK { squeak_voice() } else if id == SOUND_TOOT { toot_voice() } else { tune_voice() }
+    simkit.normalise(mut v)
+    v
+}

@@ -1,0 +1,29 @@
+namespace plane
+
+// The sea: this game's own program. `SEA_BODY` follows `simkit.OWN_LIGHT_GLSL`.
+
+pub const SEA_BODY: str = """
+    uniform float uSwell;
+    void main() {
+      vec3 toEye = uCam - vWorld;
+      float dist = length(toEye);
+      vec3 v = toEye / dist;
+      vec2 p = vWorld.xz;
+      float t = uTime * uSwell;
+      float fade = 1.0 / (1.0 + dist * 0.006);
+      vec2 slope = vec2(0.0);
+      slope += vec2(0.11, 0.03) * cos(dot(p, vec2(0.11, 0.03)) + t * 1.1) * 0.55;
+      slope += vec2(0.06, 0.21) * cos(dot(p, vec2(0.06, 0.21)) + t * 1.7) * 0.35;
+      slope += vec2(-0.31, 0.17) * cos(dot(p, vec2(-0.31, 0.17)) + t * 2.3) * 0.22;
+      slope += vec2(0.53, 0.44) * cos(dot(p, vec2(0.53, 0.44)) + t * 3.1) * 0.08;
+      vec3 n = normalize(vec3(-slope.x * fade, 1.0, -slope.y * fade));
+      vec3 r = reflect(-v, n);
+      r.y = abs(r.y);
+      float f = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
+      vec3 body = shade(vColour, n) * (1.0 + (n.x - n.z) * 1.2);
+      vec3 c = mix(body, skyColour(r, uSun), f * 0.75);
+      float glint = pow(max(dot(r, uSun), 0.0), 180.0);
+      c += vec3(3.0, 2.6, 1.9) * glint * sunlight(vWorld, n);
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), 1.0);
+    }
+    """

@@ -1,0 +1,315 @@
+namespace plane
+
+// The design brief's numbers, flown headless, and the play loop of every level.
+
+const HZ: f32 = 120.0
+
+fn run(mut p: Plane, c: Cmd, seconds: f32) {
+    let a = still_air(-1000.0)
+    for _ in 0..(seconds * HZ).to_u32_sat() {
+        p.step(c, a, FLY_TICK)
+    }
+}
+
+fn cruise_cmd(vt: f32) -> Cmd {
+    let c = no_cmd()
+    c.auto_thr = true
+    c.vt = vt
+    c
+}
+
+fn alpha_of(p: Plane) -> f32 { p.th - p.gm }
+
+fn near(x: f32, want: f32, by: f32) -> bool { std.f32.abs(x - want) <= by }
+
+test "a full throttle takeoff is short" {
+    let p = parked(0.0, 0.0, -300.0, 0.0)
+    let c = no_cmd()
+    c.thr = 1.0
+    let a = still_air(0.0)
+    let t: f32 = 0.0
+    let x0 = p.z
+    while p.ground && t < 20.0 {
+        p.step(c, a, FLY_TICK)
+        t += FLY_TICK
+    }
+    assert(near(p.z - x0, 77.0, 8.0))
+    assert(near(t, 7.0, 0.5))
+}
+
+test "with help on the plane holds speed and height" {
+    let p = flying(0.0, 60.0, 0.0, 0.0, 28.0)
+    run(mut p, cruise_cmd(28.0), 20.0)
+    assert(near(p.v, 28.0, 0.3))
+    assert(near(p.y, 60.0, 1.0))
+    assert(near(alpha_of(p), 0.032, 0.003))
+}
+
+fn radius_at(bank: f32) -> f32 {
+    let p = flying(0.0, 60.0, 0.0, 0.0, 28.0)
+    let c = cruise_cmd(28.0)
+    c.bank = bank
+    run(mut p, c, 3.0)
+    let psi = p.psi
+    let length: f32 = 0.0
+    let a = still_air(-1000.0)
+    for _ in 0..600 {
+        p.step(c, a, FLY_TICK)
+        length += p.v * std.f32.cos(p.gm) * FLY_TICK
+    }
+    length / std.f32.abs(simkit.wrap_angle(p.psi - psi))
+}
+
+test "a banked wing turns on the brief's radius" {
+    assert(near(radius_at(0.5235988), 136.0, 6.0))
+    assert(near(radius_at(0.2617994), 298.0, 14.0))
+    assert(near(radius_at(0.7853982), 75.0, 5.0))
+}
+
+test "help never lets a slow climb stall" {
+    let p = flying(0.0, 100.0, 0.0, 0.0, 28.0)
+    let c = no_cmd()
+    c.gt = 0.15
+    let a = still_air(-1000.0)
+    let worst: f32 = 0.0
+    let slowest: f32 = 100.0
+    for _ in 0..3600 {
+        p.step(c, a, FLY_TICK)
+        worst = std.f32.max(worst, alpha_of(p))
+        slowest = std.f32.min(slowest, p.v)
+    }
+    assert(worst <= 0.22)
+    assert(slowest >= 16.0)
+}
+
+test "help off, the stick held back stalls at about three seconds" {
+    let p = flying(0.0, 100.0, 0.0, 0.0, 28.0)
+    let c = no_cmd()
+    c.help = false
+    c.stick = 1.0
+    c.auto_thr = false
+    c.thr = 0.0
+    let a = still_air(-1000.0)
+    let t: f32 = 0.0
+    while alpha_of(p) <= ALPHA_STALL && t < 10.0 {
+        p.step(c, a, FLY_TICK)
+        t += FLY_TICK
+    }
+    assert(near(t, 3.1, 0.3))
+    // Let go and open up: flying again quickly, without much height lost.
+    let top = p.y
+    let low = p.y
+    c.stick = 0.0
+    c.thr = 1.0
+    run(mut p, c, 1.0)
+    let back: f32 = -1.0
+    let u: f32 = 0.0
+    for _ in 0..600 {
+        p.step(c, a, FLY_TICK)
+        u += FLY_TICK
+        low = std.f32.min(low, p.y)
+        if back < 0.0 && alpha_of(p) < ALPHA_STALL {
+            back = u
+        }
+    }
+    assert(back >= 0.0 && back <= 2.5)
+    assert(top - low <= 40.0)
+}
+
+test "the floor cannot be flown into" {
+    let p = flying(0.0, 80.0, 0.0, 0.0, 35.0)
+    p.th = -0.8
+    p.gm = -0.8
+    let c = no_cmd()
+    c.help = false
+    c.stick = -1.0
+    c.thr = 1.0
+    let a = still_air(0.0)
+    a.landing = false
+    let low: f32 = 80.0
+    for _ in 0..3600 {
+        p.step(c, a, FLY_TICK)
+        low = std.f32.min(low, p.y)
+    }
+    assert(low >= 8.0)
+}
+
+test "a flared approach touches softly and stops" {
+    let p = flying(0.0, 35.0, -500.0, 0.0, 24.0)
+    p.th = 0.08
+    let a = still_air(0.0)
+    let t: f32 = 0.0
+    let sink: f32 = 100.0
+    while !p.ground && t < 60.0 {
+        let c = final_cmd(p, strip_of(1), 0.0)
+        let s = p.v * std.f32.sin(p.gm)
+        if p.step(c, a, FLY_TICK) == HAPPENED_TOUCH {
+            sink = -s
+        }
+        t += FLY_TICK
+    }
+    assert(p.ground)
+    assert(sink <= 1.0)
+    let from = p.z
+    let c = no_cmd()
+    c.brake = true
+    c.rotate = false
+    let u: f32 = 0.0
+    while p.v > 0.1 && u < 40.0 {
+        p.step(c, a, FLY_TICK)
+        u += FLY_TICK
+    }
+    assert(near(p.z - from, 68.0, 6.0))
+}
+
+test "ground effect lifts the glide ratio near the grass" {
+    assert(near(lift_coef(0.12, 0.5) / drag_coef(0.12, 0.5), 10.0, 0.15))
+    assert(near(lift_coef(0.12, 30.0) / drag_coef(0.12, 30.0), 9.1, 0.15))
+}
+
+test "the flight is the same at 30 and 240 ticks a second" {
+    let c = no_cmd()
+    c.thr = 0.5
+    c.gt = 0.1
+    let a = still_air(0.0)
+    let p = flying(0.0, 200.0, 0.0, 0.0, 45.0)
+    let q = p
+    for _ in 0..300 {
+        p.step(c, a, 1.0 / 30.0)
+    }
+    for _ in 0..2400 {
+        q.step(c, a, 1.0 / 240.0)
+    }
+    assert(near(p.y, q.y, 0.5))
+}
+
+fn route_flight(level: u32, stage: u32, seconds: f32) -> Game {
+    let g = game_new(level, stage)
+    g.phase = PHASE_FLY
+    for _ in 0..(seconds * HZ).to_u32_sat() {
+        if g.phase == PHASE_FLY {
+            g.tick(false)
+        }
+    }
+    g
+}
+
+test "the autopilot flies every level and lands at every speed" {
+    for level in 1u32..11u32 {
+        // Youngest and middle speeds with no hand on the screen.
+        let g = game_new(level, STAGE_LITTLE)
+        let rings = ring_count(level_route(level))
+        g = route_flight(level, STAGE_LITTLE, 400.0)
+        assert(g.phase == PHASE_DONE)
+        assert(g.rings_got == rings)
+        let m = game_new(level, STAGE_MIDDLE)
+        m.phase = PHASE_FLY
+        m.idle = 100.0
+        for _ in 0..48000 {
+            if m.phase == PHASE_FLY {
+                m.tick(false)
+            }
+        }
+        assert(m.phase == PHASE_DONE)
+        if m.rings_got != rings {
+            assert(level * 10000 + rings * 100 + m.rings_got == 0)
+        }
+    }
+}
+
+test "the oldest stage's help lands the circuit at its own speed" {
+    let p = flying(0.0, 1.0, -73.0, 0.0, 21.0)
+    p.th = 0.12
+    let route: Vec<Wp> = level_route(4)
+    let from = wp(0.0, 0.0, -100.0, false)
+    let a = still_air(0.0)
+    let i: u64 = 0
+    let missed: u32 = 0
+    let closest: f32 = 1000.0
+    let t: f32 = 0.0
+    while i < route.len() && t < 300.0 {
+        let to = route[i]
+        p.step(auto_cmd(p, from, to, 0.0, 0.0, stage_speed(STAGE_BIG)), a, FLY_TICK)
+        closest = std.f32.min(closest, distance(p, to))
+        if passed(p, from, to) {
+            if to.ring && closest > 7.0 {
+                missed += 1
+            }
+            closest = 1000.0
+            from = to
+            i += 1
+        }
+        t += FLY_TICK
+    }
+    assert(i == route.len())
+    assert(missed == 0)
+}
+
+test "a calm camera never rolls" {
+    let g = game_new(4, STAGE_MIDDLE)
+    g.calm = true
+    g.plane = flying(0.0, 60.0, 0.0, 0.0, 25.0)
+    g.plane.ph = 0.6
+    g.phase = PHASE_FLY
+    for _ in 0..120 {
+        g.follow(0.016)
+        assert(g.roll == 0.0)
+    }
+}
+
+test "ten minutes of any hands leave the plane in the world" {
+    let g = game_new(4, STAGE_BIG)
+    g.phase = PHASE_FLY
+    g.help = false
+    for i in 0..72000 {
+        if i % 90 == 0 {
+            g.sx = noise(i.to_f32(), 1.0) * 2.0 - 1.0
+            g.sy = noise(i.to_f32(), 2.0) * 2.0 - 1.0
+            g.throttle = noise(i.to_f32(), 3.0)
+        }
+        g.tick(noise((i / 90).to_f32(), 4.0) > 0.9)
+        let p = g.plane
+        assert(p.x == p.x && p.y == p.y && p.v == p.v)
+        assert(std.f32.abs(p.x) < 2500.0 && std.f32.abs(p.z) < 2500.0)
+        assert(p.y > SEA_Y - 0.1 && p.y < 320.0)
+    }
+}
+
+test "the buttons fit phones, a tablet and a desktop" {
+    for stage in 0u32..3u32 {
+        for phase in 0u32..3u32 {
+            let all = pads_for(stage, phase)
+            assert(simkit.pads_fit(all, 375.0, 667.0))
+            assert(simkit.pads_fit(all, 667.0, 375.0))
+            assert(simkit.pads_fit(all, 768.0, 1024.0))
+            assert(simkit.pads_fit(all, 1280.0, 720.0))
+        }
+    }
+}
+
+fn menu_fits(w: f32, h: f32) -> bool {
+    let all = menu_layout(w, h)
+    let ok = true
+    for i in 0..all.len() {
+        let a = all[i]
+        // At least 44 px across, on screen, clear of the words above and the host's row below.
+        ok = ok && a.r >= 22.0 && a.x - a.r >= 0.0 && a.x + a.r <= w && a.y - a.r >= 76.0 && a.y + a.r <= h - 40.0
+        for j in 0..all.len() {
+            let b = all[j]
+            let dx = a.x - b.x
+            let dy = a.y - b.y
+            if i != j {
+                ok = ok && dx * dx + dy * dy >= (a.r + b.r) * (a.r + b.r)
+            }
+        }
+    }
+    ok
+}
+
+test "the menu fits phones, a tablet and a desktop" {
+    assert(menu_fits(375.0, 667.0))
+    assert(menu_fits(667.0, 375.0))
+    assert(menu_fits(768.0, 1024.0))
+    assert(menu_fits(1280.0, 720.0))
+    assert(menu_fits(320.0, 568.0))
+}

@@ -1,0 +1,58 @@
+namespace plane
+
+// The words in the corner.
+
+fn count_text(n: u32) -> str {
+    let s = ""
+    s.push(simkit.glsl_num(n.to_f32()))
+    s
+}
+
+fn hint(g: Game, touch: bool) -> str {
+    if g.stage == STAGE_LITTLE {
+        if touch { "Drag to lean" } else { "Arrows lean the plane" }
+    } else if g.level == 5 {
+        "Hold up to lift off"
+    } else if g.level == 6 {
+        "Let go to glide down"
+    } else if g.level == 7 {
+        "A windy day"
+    } else if g.level == 8 {
+        "Circle in the warm air"
+    } else if touch {
+        "Drag to fly"
+    } else {
+        "Arrows or WASD to fly"
+    }
+}
+
+pub fn hud_text(g: Game, touch: bool) -> str {
+    let s = ""
+    if g.menu {
+        s.push("Little Airfield\nWho is flying, and where?")
+        return s
+    }
+    if g.phase == PHASE_DONE {
+        s.push("You landed!\nRings ")
+        s.push(count_text(g.rings_got))
+        return s
+    }
+    if g.phase == PHASE_WAIT {
+        s.push("Little Airfield\n")
+        s.push(if touch { "Touch to fly" } else { "Press a key to fly" })
+        return s
+    }
+    s.push("Rings ")
+    s.push(count_text(g.rings_got))
+    s.push("\n")
+    if g.stalling {
+        s.push("Nose down a little")
+    } else if rings_left(g.route, g.idx) == 0 {
+        s.push("Time to land")
+    } else if g.plane.ground && g.stage == STAGE_BIG {
+        s.push("Fast, then hold up")
+    } else {
+        s.push(hint(g, touch))
+    }
+    s
+}

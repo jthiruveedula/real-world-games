@@ -1,0 +1,228 @@
+namespace plane
+
+// The flight model: simplified lift, drag and stall, with help that can be turned off.
+// Metres, y up. Heading psi grows when the plane turns right, which at psi 0 is toward -x:
+// the velocity is (-sin psi, sin gm, cos psi) * V.
+
+pub const FLY_TICK: f32 = 0.0083333333
+pub const MASS: f32 = 400.0
+pub const WING: f32 = 16.0
+pub const SPAN: f32 = 10.0
+pub const AIR: f32 = 1.225
+pub const GRAV: f32 = 9.81
+pub const CL0: f32 = 0.35
+pub const CLA: f32 = 5.0
+pub const ALPHA_STALL: f32 = 0.26
+pub const CD0: f32 = 0.05
+pub const CDK: f32 = 0.06
+pub const TMAX: f32 = 1600.0
+pub const VPROP: f32 = 80.0
+pub const ROLL_MU: f32 = 0.04
+pub const BRAKE: f32 = 3.0
+pub const TRIM: f32 = 0.032
+/// Takeoff speed at which the nose starts to rise.
+pub const V_ROTATE: f32 = 19.0
+
+@derive(Copy)
+pub struct Plane {
+    x: f32
+    y: f32
+    z: f32
+    v: f32
+    gm: f32
+    psi: f32
+    th: f32
+    ph: f32
+    /// Throttle 0..1 as last used.
+    thr: f32
+    ground: bool
+}
+
+pub fn parked(x: f32, y: f32, z: f32, psi: f32) -> Plane {
+    Plane { x: x, y: y, z: z, v: 0.0, gm: 0.0, psi: psi, th: 0.0, ph: 0.0, thr: 0.0, ground: true }
+}
+
+pub fn flying(x: f32, y: f32, z: f32, psi: f32, v: f32) -> Plane {
+    Plane { x: x, y: y, z: z, v: v, gm: 0.0, psi: psi, th: TRIM, ph: 0.0, thr: 0.5, ground: false }
+}
+
+/// What the pilot (child or autopilot) asks for this tick.
+@derive(Copy)
+pub struct Cmd {
+    help: bool
+    /// Help on: the path angle wanted.
+    gt: f32
+    /// Help off: the stick, +1 pulls the nose up.
+    stick: f32
+    /// The bank wanted, positive to the right.
+    bank: f32
+    /// Ground steering, positive to the right.
+    steer: f32
+    /// Whether the throttle is set by the aircraft, aiming at `vt`, or taken from `thr`.
+    auto_thr: bool
+    vt: f32
+    thr: f32
+    brake: bool
+    /// The nose may lift once fast enough.
+    rotate: bool
+}
+
+pub fn no_cmd() -> Cmd {
+    Cmd { help: true, gt: 0.0, stick: 0.0, bank: 0.0, steer: 0.0, auto_thr: false, vt: 25.0, thr: 0.0, brake: false, rotate: true }
+}
+
+/// What the world does to the plane.
+@derive(Copy)
+pub struct Air {
+    /// Height of the ground or sea under the plane.
+    floor: f32
+    /// Wind along x, m/s.
+    wind: f32
+    /// Rising air, m/s.
+    lift: f32
+    /// Whether the plane is over somewhere it may come down.
+    landing: bool
+}
+
+pub fn still_air(floor: f32) -> Air { Air { floor: floor, wind: 0.0, lift: 0.0, landing: true } }
+
+fn ge_factor(agl: f32) -> f32 {
+    let k = 16.0 * (std.f32.max(agl, 0.0) + 1.0) / SPAN
+    let k2 = k * k
+    k2 / (1.0 + k2)
+}
+
+pub fn lift_coef(alpha: f32, agl: f32) -> f32 {
+    let s = simkit.clampf((alpha - ALPHA_STALL) / 0.10, 0.0, 1.0)
+    let peak = CL0 + CLA * ALPHA_STALL
+    let cl: f32 = if alpha <= ALPHA_STALL { CL0 + CLA * alpha } else { peak - (peak - 0.9) * s }
+    cl * (1.0 + 0.10 * (1.0 - ge_factor(agl)))
+}
+
+pub fn drag_coef(alpha: f32, agl: f32) -> f32 {
+    let s = simkit.clampf((alpha - ALPHA_STALL) / 0.10, 0.0, 1.0)
+    let cl = lift_coef(alpha, agl)
+    CD0 + CDK * cl * cl * ge_factor(agl) + 0.25 * s
+}
+
+pub fn thrust(thr: f32, v: f32) -> f32 { thr * TMAX * std.f32.max(0.0, 1.0 - v / VPROP) }
+
+/// The throttle that holds speed `vt` along path angle `gt`.
+pub fn auto_throttle(v: f32, gt: f32, vt: f32) -> f32 {
+    let speed = std.f32.max(v, 6.0)
+    let qs = 0.5 * AIR * speed * speed * WING
+    let cl = MASS * GRAV / qs
+    let drag = qs * (CD0 + CDK * cl * cl)
+    let need = (drag + MASS * GRAV * std.f32.sin(gt)) / std.f32.max(thrust(1.0, speed), 1.0)
+    simkit.clampf(need + 0.08 * (vt - speed), 0.0, 1.0)
+}
+
+/// One tick in the air.
+fn fly(mut p: Plane, c: Cmd, a: Air, dt: f32) {
+    let alpha = p.th - p.gm
+    let v = std.f32.max(p.v, 6.0)
+    let qs = 0.5 * AIR * v * v * WING
+    let agl = p.y - a.floor
+    let lift = qs * lift_coef(alpha, agl)
+    let drag = qs * drag_coef(alpha, agl)
+    // Too slow: the help puts the nose down before the wing gives up.
+    let gt: f32 = if p.v < 19.0 { std.f32.min(c.gt, -0.08) } else { c.gt }
+    let thr: f32 = if c.auto_thr { auto_throttle(p.v, gt, c.vt) } else { c.thr }
+    p.thr = thr
+    let push = thrust(thr, v)
+    if c.help {
+        let need = (MASS * GRAV * std.f32.cos(p.gm) / std.f32.cos(p.ph) / qs - CL0) / CLA
+        let cmd = p.gm + simkit.clampf(need + 0.6 * (gt - p.gm), -0.10, 0.20)
+        p.th += (cmd - p.th) * dt / 0.25
+    } else {
+        let settle: f32 = if c.stick == 0.0 { 0.3 * p.gm } else { 0.0 }
+        p.th += ((p.gm + TRIM - settle - p.th) / 0.8 + 0.40 * c.stick) * dt
+    }
+    p.ph += simkit.clampf(c.bank - p.ph, -dt, dt)
+    p.v = std.f32.max(6.0, p.v + ((push * std.f32.cos(alpha) - drag) / MASS - GRAV * std.f32.sin(p.gm)) * dt)
+    p.gm += ((lift * std.f32.cos(p.ph) + push * std.f32.sin(alpha)) / (MASS * v) - GRAV * std.f32.cos(p.gm) / v) * dt
+    p.gm = simkit.clampf(p.gm, -0.8, 0.8)
+    p.psi = simkit.wrap_angle(p.psi + lift * std.f32.sin(p.ph) / (MASS * v * std.f32.cos(p.gm)) * dt)
+    p.x += (a.wind - p.v * std.f32.cos(p.gm) * std.f32.sin(p.psi)) * dt
+    p.z += p.v * std.f32.cos(p.gm) * std.f32.cos(p.psi) * dt
+    p.y += (p.v * std.f32.sin(p.gm) + a.lift) * dt
+}
+
+/// One tick on the wheels. Answers the lift, to know when to fly.
+fn roll(mut p: Plane, c: Cmd, a: Air, dt: f32) -> f32 {
+    if c.rotate && p.v >= V_ROTATE {
+        p.th = std.f32.min(p.th + 0.20 * dt, 0.17)
+    } else {
+        p.th = std.f32.max(p.th - 0.2 * dt, 0.0)
+    }
+    let qs = 0.5 * AIR * p.v * p.v * WING
+    let lift = qs * lift_coef(p.th, 0.0)
+    let drag = qs * drag_coef(p.th, 0.0)
+    let thr: f32 = if c.brake { 0.0 } else { c.thr }
+    p.thr = thr
+    let grip = ROLL_MU * std.f32.max(MASS * GRAV - lift, 0.0) + (if c.brake { BRAKE * MASS } else { 0.0 })
+    p.v = std.f32.max(0.0, p.v + (thrust(thr, p.v) - drag - grip) / MASS * dt)
+    p.psi = simkit.wrap_angle(p.psi + 0.5 * c.steer * std.f32.min(p.v / 10.0, 1.0) * dt)
+    p.x -= p.v * std.f32.sin(p.psi) * dt
+    p.z += p.v * std.f32.cos(p.psi) * dt
+    lift
+}
+
+/// Never into the ground or the sea: the path is bent level above it.
+fn soft_floor(mut p: Plane, a: Air, dt: f32) {
+    let hmin = a.floor + 8.0
+    let room = simkit.clampf((p.y - hmin) / (std.f32.max(p.v, 6.0) * 1.5), 0.0, 1.0)
+    let lim: f32 = if p.y >= hmin { -std.f32.atan2(room, std.f32.sqrt(std.f32.max(1.0 - room * room, 0.0))) } else { 0.10 }
+    if p.gm < lim {
+        p.gm += (lim - p.gm) * 6.0 * dt
+        p.th = std.f32.max(p.th, p.gm + TRIM)
+    }
+}
+
+/// What a tick did that the game may want to show or play.
+pub const HAPPENED_NOTHING: u32 = 0
+pub const HAPPENED_LIFTOFF: u32 = 1
+pub const HAPPENED_TOUCH: u32 = 2
+pub const HAPPENED_BOING: u32 = 3
+
+pub fn Plane.step(mut p: Plane, c: Cmd, a: Air, dt: f32) -> u32 {
+    if p.ground {
+        let lift = roll(mut p, c, a, dt)
+        p.y = a.floor
+        p.gm = 0.0
+        p.ph = 0.0
+        if lift > MASS * GRAV {
+            p.ground = false
+            return HAPPENED_LIFTOFF
+        }
+        return HAPPENED_NOTHING
+    }
+    fly(mut p, c, a, dt)
+    if p.y < a.floor - 1.0 {
+        p.y = a.floor
+    }
+    if !a.landing {
+        soft_floor(mut p, a, dt)
+    }
+    if p.y <= a.floor && p.gm < 0.0 {
+        p.y = a.floor
+        let sink = -p.v * std.f32.sin(p.gm)
+        if sink > 2.5 {
+            // One soft hop: nothing breaks.
+            p.gm = -p.gm * 0.25
+            return HAPPENED_BOING
+        }
+        p.ground = true
+        p.gm = 0.0
+        p.ph = 0.0
+        p.th = simkit.clampf(p.th, 0.0, 0.17)
+        return HAPPENED_TOUCH
+    }
+    HAPPENED_NOTHING
+}
+
+/// The nose.
+pub fn Plane.forward(p: Plane) -> simkit.V3 {
+    let ct = std.f32.cos(p.th)
+    simkit.v3(-std.f32.sin(p.psi) * ct, std.f32.sin(p.th), std.f32.cos(p.psi) * ct)
+}
