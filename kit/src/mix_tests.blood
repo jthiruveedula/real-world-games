@@ -1,0 +1,14 @@
+namespace simkit
+
+test "each one-shot voice starts on its own flag" {
+    let loops: Vec<bool> = [true, false, false]
+    let m = mixer_new(move loops)
+    m.shot(2, true)
+    let out: [f32; 16] = [0.0; 16]
+    assert(m.write(mut out) == 9)
+    assert(out[0] == MASTER && out[7] == 0.0 && out[8] == 1.0)
+    m.shot(2, false)
+    m.shot(1, true)
+    m.write(mut out)
+    assert(out[7] == 1.0 && out[8] == 0.0)
+}

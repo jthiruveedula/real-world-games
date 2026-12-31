@@ -97,11 +97,7 @@ pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
 /// Voices, samples a second, and which voices loop, as a bit per voice.
 @export("sim_sound_info")
 pub fn export_sound_info(mut out: [f32]) -> u32 {
-    let loops: Vec<bool> = []
-    for id in 0..SOUND_COUNT {
-        loops.push(sound_loops(id))
-    }
-    simkit.sound_info(loops, mut out)
+    simkit.sound_info(sound_loop_list(), mut out)
 }
 
 /// Copy a voice's samples into `out` when they fit; always returns the sample count.

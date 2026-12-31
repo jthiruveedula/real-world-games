@@ -111,10 +111,12 @@
     if (!audio || !n) return;
     const mix = new Float32Array(x.memory.buffer, mixAt, n), now = audio.ctx.currentTime;
     audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
+    // After the voices come the start flags, one for each one-shot voice in id order.
+    let flag = 1 + audio.voices.length * 2;
     audio.voices.forEach((v, i) => {
       v.gain.gain.setTargetAtTime(mix[1 + i * 2], now, 0.05);
       if (v.source) v.source.playbackRate.setTargetAtTime(mix[2 + i * 2], now, 0.05);
-      else if (mix[n - 1]) {
+      else if (mix[flag++]) {
         const once = audio.ctx.createBufferSource();
         once.buffer = v.buffer;
         once.connect(v.gain);

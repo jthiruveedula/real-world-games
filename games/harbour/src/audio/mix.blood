@@ -19,7 +19,7 @@ pub struct Sound {
 }
 
 pub fn sound_new() -> Sound {
-    Sound { mix: simkit.mixer_new(SOUND_COUNT), revs: 0.0, delivered: 0 }
+    Sound { mix: simkit.mixer_new(move sound_loop_list()), revs: 0.0, delivered: 0 }
 }
 
 /// Engine speed from 0 to 1. It climbs through each of four gears and drops at the change.
@@ -39,7 +39,7 @@ pub fn revs_for(speed: f32, throttle: bool) -> f32 {
 
 pub fn Sound.update(mut s: Sound, key: bool, h: Heard, dt: f32) {
     s.mix.key(key)
-    s.mix.ring = h.delivered > s.delivered
+    s.mix.shot(SOUND_CHIME, h.delivered > s.delivered)
     s.delivered = h.delivered
     s.revs = simkit.lerpf(s.revs, revs_for(h.speed, h.throttle), simkit.clampf(dt * 8.0, 0.0, 1.0))
     let pace = std.f32.abs(h.speed)

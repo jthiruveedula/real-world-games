@@ -74,7 +74,7 @@ pub fn world_new() -> World {
     meshes.push(simkit.disc_mesh())
     meshes.push(simkit.arrow_mesh())
     let start = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics(), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), was_camera: false, held: 0, time: 0.0, mix: simkit.mixer_new(1) }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics(), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), was_camera: false, held: 0, time: 0.0, mix: simkit.mixer_new(move sound_loop_list()) }
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
@@ -137,4 +137,9 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     simkit.hud_begin(mut d, mut out)
     simkit.draw_buttons(mut d, mut out, inp, w.held, shown(), MESH_DISC, MESH_ARROW)
     d.end(mut out)
+}
+
+fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true]
+    loops
 }
