@@ -1,0 +1,277 @@
+namespace tractor
+
+// No helper may ever be trapped: whatever is pressed, the tractor gets out again.
+
+fn drive(go: f32, steer: f32) -> Intent {
+    let i = intent_none()
+    i.held = true
+    i.go = go
+    i.steer = steer
+    i
+}
+
+fn hold(mut g: Game, i: Intent, secs: f32) {
+    let n = (secs / TICK).to_u32()
+    for _ in 0..n {
+        g.tick(i)
+    }
+}
+
+/// Hold one input for fifteen seconds and say how far the tractor ever got.
+fn reach(mut g: Game, i: Intent) -> f32 {
+    let from = g.truck.rear()
+    let far: f32 = 0.0
+    for _ in 0..1800 {
+        g.tick(i)
+        far = std.f32.max(far, g.truck.rear().sub(from).len())
+    }
+    far
+}
+
+/// The play-test's traps: nose on the barn, or the hedge, with the trailer folded.
+fn trapped(stage: u32, level: u32, go: f32, steer: f32, then_go: f32, then_steer: f32) -> bool {
+    let g = game_new(stage, level, 1)
+    hold(mut g, drive(go, steer), 9.0)
+    if then_go != 0.0 {
+        hold(mut g, intent_none(), 1.0)
+        hold(mut g, drive(then_go, then_steer), 9.0)
+    }
+    reach(mut g, drive(-1.0, 0.0)) < 1.5 || reach(mut g, drive(1.0, 0.0)) < 1.5
+}
+
+test "a dog that drives into the barn on the big field gets out" {
+    assert(!trapped(DOG, 4, 1.0, 1.0, 0.0, 0.0))
+}
+
+test "a dog that backs round and drives into the hedge gets out" {
+    assert(!trapped(DOG, 1, -1.0, -1.0, 1.0, 1.0))
+}
+
+test "a horse that drives into the barn gets out" {
+    assert(!trapped(HORSE, 4, 1.0, 1.0, 0.0, 0.0))
+}
+
+/// Can the driver still move? Hold Go, then Back, long enough for the tow to have run.
+fn can_move(mut g: Game) -> bool {
+    for way in [1.0f32, -1.0] {
+        if g.phase == PH_DONE || g.phase == PH_GROW || g.silo > 0.0 {
+            return true
+        }
+        if reach(mut g, drive(way, 0.0)) < 1.5 && g.phase != PH_DONE && g.phase != PH_GROW && g.silo <= 0.0 {
+            return false
+        }
+    }
+    true
+}
+
+/// Mash keys and the ground, and every so often make sure the way out is still there.
+fn mash_and_escape(stage: u32, seed: u32) -> i64 {
+    let stuck: u32 = 0
+    // Zero is clean; anything else says where it went wrong, since a failed assert shows only the value.
+    let code: i64 = 0
+    for level in 1..11 {
+        let g = game_new(stage, level.to_u32(), seed)
+        let rng = simkit.rng_seed(seed * 101 + level.to_u32() * 31 + stage)
+        for _ in 0..4 {
+            for _ in 0..24 {
+                let i = intent_none()
+                let pick = rng.range(0.0, 1.0)
+                if stage == CHICK {
+                    i.wake = pick < 0.6
+                    i.nudge = rng.range(-1.0, 1.0)
+                } else if pick < 0.7 {
+                    i.held = true
+                    i.go = if pick < 0.45 { 1.0 } else { -1.0 }
+                    i.steer = rng.range(-1.0, 1.0)
+                } else {
+                    i.aim = true
+                    i.at = p2(rng.range(-40.0, 40.0), rng.range(-38.0, 38.0))
+                }
+                hold(mut g, i, rng.range(0.4, 4.0))
+            }
+            if stage == CHICK {
+                // A chick only has to touch the screen.
+                let i = intent_none()
+                i.wake = true
+                if g.phase != PH_DONE && g.phase != PH_GROW && g.silo <= 0.0 && reach(mut g, i) < 1.5 && reach(mut g, i) < 1.5 && g.phase != PH_DONE && g.silo <= 0.0 {
+                    if code == 0 {
+                        code = level.to_i64() * 10000000 + g.phase.to_i64() * 1000000 + (if g.truck.x < 0.0 { 1 } else { 0 }) * 100000 + std.f32.abs(g.truck.x).to_i64() * 1000 + std.f32.abs(g.truck.z).to_i64() * 10
+                    }
+                    stuck += 1
+                }
+            } else if !can_move(mut g) {
+                if code == 0 {
+                    code = level.to_i64() * 10000000 + g.phase.to_i64() * 1000000 + (if g.truck.x < 0.0 { 1 } else { 0 }) * 100000 + std.f32.abs(g.truck.x).to_i64() * 1000 + std.f32.abs(g.truck.z).to_i64() * 10 + (if room_for(g.truck, 1.0, g.level) > 0.4 { 2 } else { 0 }) + (if room_for(g.truck, -1.0, g.level) > 0.4 { 1 } else { 0 })
+                }
+                stuck += 1
+            }
+        }
+    }
+    if code == 0 && stuck > 0 {
+        code = -1
+    }
+    code
+}
+
+test "no dog is ever trapped, whatever was pressed" {
+    assert(mash_and_escape(DOG, 1) == 0)
+    assert(mash_and_escape(DOG, 2) == 0)
+}
+
+test "no horse is ever trapped, whatever was pressed" {
+    assert(mash_and_escape(HORSE, 1) == 0)
+    assert(mash_and_escape(HORSE, 2) == 0)
+}
+
+test "no chick is ever trapped, whatever was touched" {
+    assert(mash_and_escape(CHICK, 1) == 0)
+}
+
+test "a stuck helper is shown the way, then towed out" {
+    let g = game_new(HORSE, 4, 1)
+    let i = drive(1.0, 1.0)
+    let cued = false
+    let towed = false
+    for _ in 0..1800 {
+        g.tick(i)
+        let s = g.stuck()
+        if s != STUCK_NO && s != STUCK_TOW {
+            cued = true
+            assert(words(SCREEN_PLAY, g, true).len() > 0)
+        }
+        if s == STUCK_TOW {
+            towed = true
+        }
+    }
+    assert(cued)
+    assert(towed)
+}
+
+test "nothing is towed while the driver is not pushing" {
+    let g = game_new(DOG, 4, 1)
+    hold(mut g, drive(1.0, 1.0), 6.0)
+    let at = g.truck.rear()
+    hold(mut g, intent_none(), 30.0)
+    assert(g.truck.rear().sub(at).len() < 1.0 || !g.help.towing)
+}
+
+test "a chick is not asked to read when the job is done" {
+    let g = game_new(CHICK, 1, 1)
+    g.phase = PH_DONE
+    assert(words(SCREEN_PLAY, g, true).len() == 0)
+    let d = game_new(DOG, 1, 1)
+    d.phase = PH_DONE
+    assert(words(SCREEN_PLAY, d, true).len() > 0)
+}
+
+/// A grown-up enough driver on the keys: follows the job's line, lowers the tool, parks.
+fn finish(stage: u32, level: u32) -> f32 {
+    let g = game_new(stage, level, 1)
+    let t: f32 = 0.0
+    let tool_wait: f32 = 0.0
+    let backing: f32 = 0.0
+    let turn: f32 = 1.0
+    let swing: f32 = 0.0
+    let rng = simkit.rng_seed(level * 7 + stage)
+    while g.phase != PH_DONE && t < 900.0 {
+        let i = drive(1.0, 0.0)
+        if g.phase == PH_BARN_IN {
+            i.go = -1.0
+            if stage == HORSE {
+                i.steer = assist_steer(g.truck, dock_angle(g.truck, BARN_X)) / STEER_MAX
+            }
+        } else if g.phase == PH_BARN_GO && g.ready_to_back() {
+            i.go = -1.0
+        } else {
+            // Steer the job's own line, as a child following the furrow would.
+            let line = g.follow()
+            i.go = line.go
+            i.steer = line.steer / STEER_MAX
+        }
+        // Against something: back off with the wheel over, as the arrow on screen asks.
+        if backing <= 0.0 && swing <= 0.0 && g.phase != PH_BARN_IN && room_for(g.truck, 1.0, g.level) < 0.4 && std.f32.abs(g.truck.v) < 0.5 {
+            backing = rng.range(1.5, 3.5)
+            turn = if rng.range(-1.0, 1.0) >= 0.0 { 1.0 } else { -1.0 }
+        }
+        if backing > 0.0 {
+            backing -= TICK
+            i.go = -1.0
+            i.steer = turn
+            if backing <= 0.0 {
+                swing = 1.5
+            }
+        } else if swing > 0.0 {
+            swing -= TICK
+            i.go = 1.0
+            i.steer = -turn
+        }
+        if stage == HORSE && field_phase(g.phase) && !g.lowered && tool_wait <= 0.0 {
+            i.tool = true
+            tool_wait = 1.0
+        }
+        tool_wait -= TICK
+        g.tick(i)
+        t += TICK
+    }
+    if g.phase == PH_DONE { t } else { 900.0 }
+}
+
+test "a dog can finish all ten jobs" {
+    for level in 1..11 {
+        assert(finish(DOG, level.to_u32()) < 900.0)
+    }
+}
+
+test "a horse can finish all ten jobs" {
+    for level in 1..11 {
+        assert(finish(HORSE, level.to_u32()) < 900.0)
+    }
+}
+
+/// Top speed after ten seconds on a given patch of ground.
+fn speed_on(soft: f32, plough: bool) -> (f32, f32) {
+    let t = truck_at(0.0, 0.0, 0.0)
+    let g = ground_flat()
+    g.soft = soft
+    g.plough = plough
+    for _ in 0..1200 {
+        t.step(drive_of(1.0), g)
+    }
+    (t.v, t.sink)
+}
+
+fn drive_of(go: f32) -> Drive { Drive { go: go, steer: 0.0, brake: false } }
+
+test "soft ground slows the tractor" {
+    let firm = speed_on(0.0, false)
+    let mud = speed_on(1.0, false)
+    assert(mud.0 < firm.0 * 0.7)
+    assert(mud.0 > firm.0 * 0.6)
+}
+
+test "wheels sink into soft ground" {
+    assert(speed_on(1.0, false).1 > 0.07)
+    assert(speed_on(0.0, false).1 < 0.005)
+}
+
+test "a plough in the ground drags" {
+    let free = speed_on(0.2, false)
+    let drag = speed_on(0.2, true)
+    assert(drag.0 < free.0 * 0.75)
+}
+
+test "ploughed soil is softer than the lane and a lowered plough drags in play" {
+    let g = game_new(HORSE, 1, 1)
+    hold(mut g, drive(1.0, 0.0), 3.0)
+    let up = g.truck.v
+    let h = game_new(HORSE, 1, 1)
+    let i = drive(1.0, 0.0)
+    i.tool = true
+    h.tick(i)
+    hold(mut h, drive(1.0, 0.0), 3.0)
+    assert(h.lowered)
+    assert(h.truck.v < up * 0.8)
+    let f = field_new()
+    f.plot(0, 3, -10.0, 10.0, PLOUGHED)
+    assert(ground_under(p2(cell_x(1), 0.0), f, 1, false).soft > ground_under(p2(BARN_X, 0.0), f, 1, false).soft)
+}

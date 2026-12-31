@@ -81,6 +81,7 @@ pub struct Game {
     strayed_n: f32
     star: bool
     worked: f32
+    help: Rescue
 }
 
 pub fn job_step(level: u32, k: u32) -> u32 {
@@ -164,6 +165,7 @@ pub fn game_new(stage: u32, level: u32, seed: u32) -> Game {
         strayed_n: 0.0
         star: false
         worked: 0.0
+        help: rescue_new()
     }
     g.open(level)
     g
@@ -213,6 +215,7 @@ pub fn Game.open(mut g: Game, level: u32) {
     let order = job_order(g.lane0, g.lane1)
     g.truck = truck_at(lane_x(order[0]), g.z0 - 3.0, 0.0)
     g.before = g.truck
+    g.help.reset(g.truck)
     g.awake = 0.0
     g.started = false
     g.blocked = 0.0
@@ -356,6 +359,10 @@ fn Game.row_help(g: Game, d: Drive) -> Drive {
     if !field_phase(g.phase) || d.go <= 0.0 {
         return d
     }
+    // Never pull a dog back onto a straight line while it is going round the oak.
+    if g.level == 8 && std.f32.abs(g.truck.z - OAK_Z) < 10.0 && std.f32.abs(g.truck.x - OAK_X) < 5.0 {
+        return d
+    }
     let t = g.truck
     let up = std.f32.abs(t.yaw) < 0.44
     let downward = std.f32.abs(t.yaw) > simkit.PI - 0.44
@@ -456,7 +463,12 @@ pub fn Game.tick(mut g: Game, i: Intent) {
         g.lowered = !g.lowered
         g.events = g.events | EV_CLUNK
     }
-    let d = g.ease_off(g.wants(i))
+    if g.help.towing {
+        g.pull()
+        return
+    }
+    let asked = g.wants(i)
+    let d = g.ease_off(asked)
     let rain = g.level == 9
     let ground = ground_under(g.truck.rear(), g.field, g.level, rain)
     ground.vmax = g.top_speed()
@@ -473,8 +485,37 @@ pub fn Game.tick(mut g: Game, i: Intent) {
     }
     g.folded = folded || (g.folded && d.go < 0.0)
     g.tracks.roll(g.truck, ground.soft)
+    g.help.record(g.truck, g.level)
+    if g.phase != PH_DONE && g.phase != PH_GROW && g.silo <= 0.0 {
+        g.help.watch(g.truck, asked, g.level, g.stage)
+        if g.help.towing {
+            g.events = g.events | EV_HORN
+        }
+    }
     g.work()
     g.advance(d)
+}
+
+/// The tow out of a tight corner: the driver rests until it is over.
+fn Game.pull(mut g: Game) {
+    let done = g.help.tow(mut g.truck)
+    g.tracks.roll(g.truck, 0.3)
+    if done {
+        g.blocked = 0.0
+        g.unstick = 0.0
+        g.folded = false
+        // Pick the autopilot's line up again from a little way back.
+        g.path.at = if g.path.at > 8 { g.path.at - 8 } else { 0 }
+    }
+    g.advance(drive_none())
+}
+
+/// What the arrow and the words should say about being stuck.
+pub fn Game.stuck(g: Game) -> u32 {
+    if g.phase == PH_DONE || g.phase == PH_GROW {
+        return STUCK_NO
+    }
+    g.help.cue(g.truck, g.level)
 }
 
 fn Game.work(mut g: Game) {

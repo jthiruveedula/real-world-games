@@ -15,6 +15,21 @@ Run: `./build.sh tractor`, serve `build/`, open `/tractor/`.
 Ten jobs: plough, sow with rain, harvest to the silo, big field, mud, harvest then back into
 the barn, heavy harvest in two trips, round the oak, rain, and the whole year.
 
+## Getting unstuck (Dog and Horse)
+
+A nose against the barn with the trailer folded could once leave no way out. Now:
+
+- The tractor keeps a short trail of places it has been (`games/tractor/src/rescue.blood`).
+- After about 2 seconds of pushing without getting anywhere, an arrow and a few words show
+  which way to press (`Press Back`, `Press Go`, or `Keep holding: help is coming`).
+- After about 3.5 seconds (Horse: 4.5) the tractor is eased back along its own trail to a
+  clear place, with the words `Backing you out`. No progress on the job is lost.
+- Nothing is towed unless the driver is pushing into something.
+
+Near the oak (job 8) the Dog's row help is switched off, because it steered into the tree.
+
+A Chick's finished job shows no words: a big drawn arrow and a tapping hand mark the button.
+
 ## Controls
 
 | Action | Keyboard | Touch |
@@ -30,23 +45,31 @@ the barn, heavy harvest in two trips, round the oak, rain, and the whole year.
 
 ## Size
 
-- Module 216.3 KB, page 307.6 KB (limit for the module: 300 KB). No model, texture or audio files.
-- Triangles drawn per frame, counted by wrapping `drawArrays` and `drawElements` in the
-  browser (shadow, sky and post passes included), at 1280x720: between about 40,000 and
-  53,000 on jobs 1, 5, 7, 8, 9 and 10. A headless test holds the upper bound under 60,000.
-  The `tris` figure in `sim_stats` is the size of all meshes held, not what a frame draws.
+- Module 220.5 KB, page 313.2 KB (limit for the module: 300 KB). No model, texture or audio files.
+- Triangles drawn per frame are reported by `sim_stats` (`window.sim.stats.drawn` in the
+  browser), counted from the draw list. `tests/tractor.test.mjs` runs 600 frames of the built
+  module and holds the figure between 10,000 and 60,000. Earlier browser counts across the
+  ten jobs were about 40,000 to 53,000.
+- `window.sim.stats.tris` is the size of all meshes held, not what a frame draws.
+
+## Tests
+
+`blood test` from the workspace root, and `node --test tests/tractor.test.mjs` after
+`./build.sh tractor`. The Blood tests finish all ten jobs as Chick, Dog and Horse with scripted
+drivers, mash the controls in every job and check there is a way out, and check soft-ground
+slowing, sinkage and plough drag.
 
 ## Not proven
 
 - Nothing has been tried on a real phone or tablet, or by a child.
 - Sound has never been heard: every browser run was muted.
 - Touch was exercised with a mouse pointer in a desktop browser, not with fingers.
+- Dog and Horse jobs have been finished only by scripted drivers, not by a person.
 - Long runs were played with the browser clock stepped forward, so the feel of the motion
   at real speed was only seen in short stretches.
+- The way out was checked by random driving with fixed seeds, which cannot cover every pose.
 - Barn assist: the test backs in from 12 to 14 metres out. From 10 metres out, 4 metres off
   line and pointing the wrong way, it can miss the door (about 3.2 metres off).
-- Mud, soft ground, the edge slow-down and the oak are covered only by whole-job and
-  mashing tests, not by numbers of their own.
 - Reduced motion was emulated once (steady camera behind the tractor); no other check.
 
 ## Cut for the triangle budget

@@ -26,7 +26,8 @@ pub fn pads_for(screen: u32, stage: u32, done: bool) -> Vec<simkit.Pad> {
     }
     all.push(simkit.pad(B_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_ESC))
     if done {
-        all.push(simkit.pad(B_NEXT, "Next", simkit.PAD_LOW_MID, simkit.PAD_BIG, false, KEY_ENTER))
+        // A chick cannot read yet, so its button has no words: the arrow is drawn over it.
+        all.push(simkit.pad(B_NEXT, if stage == CHICK { " " } else { "Next" }, simkit.PAD_LOW_MID, simkit.PAD_BIG, false, KEY_ENTER))
         return all
     }
     if stage == CHICK {
@@ -139,10 +140,18 @@ pub fn words(screen: u32, g: Game, touch: bool) -> str {
         return out
     }
     if g.phase == PH_DONE {
+        if g.stage == CHICK {
+            return out
+        }
         out.push(if g.star { "Well done!\nStraight rows: a gold star" } else { "Well done!\nPress Next" })
         return out
     }
     if g.stage == CHICK {
+        return out
+    }
+    let stuck = g.stuck()
+    if stuck != STUCK_NO {
+        out.push(if stuck == STUCK_BACK { "Stuck?\nPress Back" } else if stuck == STUCK_GO { "Stuck?\nPress Go" } else if stuck == STUCK_TOW { "Backing you out\nHold on" } else { "Stuck?\nKeep holding: help is coming" })
         return out
     }
     if g.phase == PH_PLOUGH || g.phase == PH_SOW || g.phase == PH_HARVEST {
