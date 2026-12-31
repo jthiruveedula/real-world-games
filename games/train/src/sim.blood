@@ -39,10 +39,12 @@ pub struct Car {
     /// Delivered, or part of the waiting train: it cannot be coupled.
     fixed: bool
     gone: bool
+    /// Which shunt this wagon waits for; only that one may be coupled.
+    turn: u32
 }
 
 pub fn car_new(s: f32, path: u32, loco: bool, dest: u32, cargo: u32) -> Car {
-    Car { s: wrap_s(s), was: wrap_s(s), v: 0.0, b: 1.0, path: path, loco: loco, dest: dest, cargo: cargo, fixed: false, gone: false }
+    Car { s: wrap_s(s), was: wrap_s(s), v: 0.0, b: 1.0, path: path, loco: loco, dest: dest, cargo: cargo, fixed: false, gone: false, turn: 0 }
 }
 
 pub fn Car.half(c: Car) -> f32 { if c.loco { LOCO_HALF } else { WAGON_HALF } }

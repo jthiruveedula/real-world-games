@@ -1,0 +1,311 @@
+namespace train
+
+// The play loop for all three ages, with no drawing in it, so tests can play every level.
+// Snail (2 to 4): one tap and the engine does the rest of that leg.
+// Goat (5 to 8): hold Go and Stop; near a station the engine helps.
+// Eagle (9 to 15): own lever and brake, set the points, drop the wagons.
+
+pub const SNAIL: u32 = 0
+pub const GOAT: u32 = 1
+pub const EAGLE: u32 = 2
+
+// What happened on a tick, one bit each.
+pub const EV_COUPLE: u32 = 1
+pub const EV_DROP: u32 = 2
+pub const EV_WIN: u32 = 4
+pub const EV_ARRIVE: u32 = 8
+pub const EV_REVERSE: u32 = 16
+
+/// Metres either side of a mark that still count.
+pub fn tolerance(stage: u32) -> f32 { if stage == EAGLE { 3.0 } else { 2.0 } }
+
+/// What the player is doing this tick. `go` and `stop` are held; the rest are presses.
+@derive(Copy)
+pub struct Cmd {
+    go: bool
+    stop: bool
+    tap: bool
+    back: bool
+    drop: bool
+    p1: bool
+    p2: bool
+    p3: bool
+}
+
+pub fn no_cmd() -> Cmd { Cmd { go: false, stop: false, tap: false, back: false, drop: false, p1: false, p2: false, p3: false } }
+
+pub struct Play {
+    sim: Sim
+    stage: u32
+    level: u32
+    moves: Vec<Move>
+    at: u64
+    /// Snail: a tap has been given and the leg is under way.
+    running: bool
+    /// Seconds the train has stood.
+    still: f32
+    won: bool
+    events: u32
+    /// Station and cargo of the last drop, for the people and boxes that move.
+    dropped_at: u32
+    dropped: u64
+    delivered: u64
+    total: u64
+    lever: f32
+    brake: f32
+}
+
+pub fn play_new(stage: u32, id: u32, seed: u32) -> Play {
+    let built = level(id, seed)
+    let total: u64 = 0
+    for c in built.cars {
+        if !c.loco && c.dest != ST_NONE {
+            total += 1
+        }
+    }
+    let cars: Vec<Car> = []
+    for c in built.cars {
+        cars.push(c)
+    }
+    let moves: Vec<Move> = []
+    for m in built.moves {
+        moves.push(m)
+    }
+    let sim = sim_new(move cars, built.n)
+    sim.frost = built.frost
+    sim.vmax = if stage == SNAIL { 6.0 } else if stage == GOAT { 8.0 } else { 10.0 }
+    // The waiting train's points start set for the eldest only if they set them.
+    let p = Play { sim: move sim, stage: stage, level: id, moves: move moves, at: 0, running: false, still: 0.0, won: false, events: 0, dropped_at: ST_NONE, dropped: 0, delivered: 0, total: total, lever: 0.0, brake: 1.0 }
+    p.lock()
+    p
+}
+
+/// Only the wagons of the shunt in hand may be coupled.
+fn Play.lock(mut p: Play) {
+    if p.at >= p.moves.len() {
+        return
+    }
+    let m = p.moves[p.at]
+    for i in p.sim.n..p.sim.cars.len() {
+        if p.sim.cars[i].turn != 99 {
+            p.sim.cars[i].fixed = m.kind != MOVE_COUPLE || p.sim.cars[i].turn != m.turn
+        }
+    }
+}
+
+pub fn Play.now(p: Play) -> Move { p.moves[std.num.min(p.at, p.moves.len() - 1)] }
+
+/// Signed metres still to run to the mark of this move; negative is just past it.
+pub fn Play.distance(p: Play) -> f32 {
+    let m = p.now()
+    let d = std.f32.rem_euclid(m.s - p.sim.cars[0].s, LINE)
+    if d > LINE - 40.0 {
+        return d - LINE
+    }
+    d
+}
+
+/// Wagons at the tail that want this station.
+pub fn Play.ready(p: Play, station: u32) -> u64 {
+    let count: u64 = 0
+    while count + 1 < p.sim.n && p.sim.cars[p.sim.n - 1 - count].dest == station {
+        count += 1
+    }
+    count
+}
+
+/// True when the points the move needs are not yet set.
+pub fn Play.points_wrong(p: Play) -> bool {
+    if p.won {
+        return false
+    }
+    let m = p.now()
+    if m.kind == MOVE_COUPLE {
+        return p.sim.pts.p1 != m.p1 || (m.p1 && p.sim.pts.p2 != m.p2)
+    }
+    m.p3 && !p.sim.pts.p3 && p.sim.cars[0].s < S_P3
+}
+
+fn Play.set_for_move(mut p: Play) {
+    let m = p.now()
+    if m.kind == MOVE_COUPLE {
+        let a = p.sim.set_points(1, m.p1)
+        let b = p.sim.set_points(2, m.p2)
+    } else if m.p3 {
+        let c = p.sim.set_points(3, true)
+    }
+}
+
+/// Lever and brake the engine would choose for the move in hand.
+fn Play.drive(mut p: Play) -> (f32, f32) {
+    let m = p.now()
+    let want: f32 = if m.kind == MOVE_COUPLE { -1.0 } else { 1.0 }
+    if p.sim.dir != want {
+        if p.sim.reverse() {
+            p.events = p.events | EV_REVERSE
+        }
+        return (0.0, 1.0)
+    }
+    if m.kind == MOVE_COUPLE {
+        if p.points_wrong() {
+            return (0.0, 1.0)
+        }
+        return (1.0, 0.0)
+    }
+    let d = p.distance()
+    // A clearing run need not stop on a pin, only draw up just beyond its mark.
+    assist(if m.kind == MOVE_CLEAR { d + 0.6 } else { d }, p.sim.speed(), p.sim.slope())
+}
+
+/// What Goat's buttons become once the engine has helped.
+fn Play.helped(mut p: Play, cmd: Cmd) -> (f32, f32) {
+    let u: f32 = if cmd.go { 1.0 } else { 0.0 }
+    let bd: f32 = if cmd.stop { 1.0 } else { 0.0 }
+    let m = p.now()
+    if m.kind != MOVE_ARRIVE || p.ready(m.station) == 0 && p.total > 0 {
+        return (u, bd)
+    }
+    let d = p.distance()
+    // Gone a little past and waiting: ease back by itself.
+    if d < -tolerance(p.stage) && d > -25.0 && !cmd.go && !cmd.stop && (p.still > 1.0 || p.sim.dir < 0.0) {
+        if p.sim.dir > 0.0 {
+            let done = p.sim.reverse()
+        }
+        if p.sim.dir < 0.0 {
+            return assist(-d, -p.sim.speed(), -p.sim.slope())
+        }
+    }
+    if p.sim.dir < 0.0 {
+        if !p.sim.stopped() {
+            return (0.0, 1.0)
+        }
+        let done = p.sim.reverse()
+    }
+    if d < 30.0 {
+        let help = assist(d, p.sim.speed(), p.sim.slope())
+        return (std.f32.min(u, help.0), std.f32.max(bd, help.1))
+    }
+    (u, bd)
+}
+
+fn Play.advance(mut p: Play) {
+    p.at += 1
+    // Skip stations that have nothing left to take.
+    while p.at < p.moves.len() && p.moves[p.at].kind == MOVE_ARRIVE && p.total > 0 {
+        let wanted = false
+        for i in 1..p.sim.n {
+            if p.sim.cars[i].dest == p.moves[p.at].station {
+                wanted = true
+            }
+        }
+        if wanted {
+            break
+        }
+        p.at += 1
+    }
+    let finished = if p.total > 0 { p.delivered == p.total } else { p.at >= p.moves.len() }
+    if finished {
+        p.won = true
+        p.running = false
+        p.events = p.events | EV_WIN
+    }
+    p.lock()
+}
+
+fn Play.deliver(mut p: Play, station: u32) {
+    let count = p.ready(station)
+    if count == 0 || !p.sim.drop(count) {
+        return
+    }
+    for i in p.sim.n..(p.sim.n + count) {
+        p.sim.cars[i].fixed = true
+        p.sim.cars[i].turn = 99
+    }
+    p.delivered += count
+    p.dropped = count
+    p.dropped_at = station
+    p.events = p.events | EV_DROP
+}
+
+/// Has the move in hand been done?
+fn Play.check(mut p: Play, cmd: Cmd) {
+    let m = p.now()
+    if m.kind == MOVE_COUPLE {
+        if p.sim.n >= m.want {
+            p.advance()
+        }
+    } else if m.kind == MOVE_CLEAR {
+        if p.sim.dir > 0.0 && p.distance() <= 0.5 && p.distance() > -40.0 {
+            p.advance()
+        }
+    } else if std.f32.abs(p.distance()) <= tolerance(p.stage) && p.still > 0.5 {
+        if p.total > 0 {
+            if p.ready(m.station) == 0 || p.stage == EAGLE && !cmd.drop {
+                return
+            }
+            p.deliver(m.station)
+        }
+        p.running = false
+        p.events = p.events | EV_ARRIVE
+        p.advance()
+    }
+}
+
+/// One tick of `DT` seconds.
+pub fn Play.tick(mut p: Play, cmd: Cmd) {
+    if cmd.tap && !p.won {
+        p.running = true
+    }
+    if cmd.back && p.stage != SNAIL && p.sim.reverse() {
+        p.events = p.events | EV_REVERSE
+    }
+    if cmd.p1 {
+        let a = p.sim.set_points(1, !p.sim.pts.p1)
+    }
+    if cmd.p2 {
+        let b = p.sim.set_points(2, !p.sim.pts.p2)
+    }
+    if cmd.p3 {
+        let c = p.sim.set_points(3, !p.sim.pts.p3)
+    }
+    let u: f32 = 0.0
+    let bd: f32 = 1.0
+    if !p.won {
+        if p.stage == SNAIL {
+            if p.running {
+                p.set_for_move()
+                let auto = p.drive()
+                u = auto.0
+                bd = auto.1
+            }
+        } else if p.stage == GOAT {
+            let done = p.helped(cmd)
+            u = done.0
+            bd = done.1
+        } else {
+            u = if cmd.go { 1.0 } else { 0.0 }
+            bd = if cmd.stop { 1.0 } else { 0.0 }
+        }
+    }
+    p.lever = u
+    p.brake = bd
+    let n = p.sim.n
+    p.sim.step(u, bd)
+    if p.sim.n > n {
+        p.events = p.events | EV_COUPLE
+    }
+    if p.sim.stopped() {
+        p.still += DT
+    } else {
+        p.still = 0.0
+    }
+    // Delivered wagons are taken away once the engine is well off.
+    for i in p.sim.n..p.sim.cars.len() {
+        if p.sim.cars[i].turn == 99 && p.sim.cars[i].dest != ST_NONE && std.f32.abs(gap_s(p.sim.cars[i].s, p.sim.cars[0].s)) > 60.0 {
+            p.sim.cars[i].gone = true
+        }
+    }
+    if !p.won {
+        p.check(cmd)
+    }
+}

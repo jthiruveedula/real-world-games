@@ -1,0 +1,182 @@
+namespace train
+
+// The ten levels. Each is a train, the wagons waiting for it, and the moves that finish it.
+
+pub const MOVE_ARRIVE: u32 = 0
+pub const MOVE_COUPLE: u32 = 1
+pub const MOVE_CLEAR: u32 = 2
+pub const LEVELS: u32 = 10
+
+pub const CARGO_LOGS: u32 = 0
+pub const CARGO_CHURNS: u32 = 1
+pub const CARGO_HAY: u32 = 2
+pub const CARGO_CHEESE: u32 = 3
+pub const CARGO_SHEEP: u32 = 4
+
+@derive(Copy)
+pub struct Move {
+    kind: u32
+    /// Where to stand (`MOVE_ARRIVE`, `MOVE_CLEAR`).
+    s: f32
+    station: u32
+    p1: bool
+    p2: bool
+    p3: bool
+    /// Vehicles in the train once a coupling is done.
+    want: u64
+    turn: u32
+}
+
+pub struct Level {
+    cars: Vec<Car>
+    /// How many of `cars` are the train.
+    n: u64
+    moves: Vec<Move>
+    frost: bool
+}
+
+fn arrive(station: u32, loop_line: bool) -> Move { Move { kind: MOVE_ARRIVE, s: station_s(station), station: station, p1: false, p2: false, p3: loop_line, want: 0, turn: 0 } }
+
+fn couple(want: u64, p1: bool, p2: bool, turn: u32) -> Move { Move { kind: MOVE_COUPLE, s: 0.0, station: ST_NONE, p1: p1, p2: p2, p3: false, want: want, turn: turn } }
+
+fn clear_to(s: f32) -> Move { Move { kind: MOVE_CLEAR, s: s, station: ST_NONE, p1: false, p2: false, p3: false, want: 0, turn: 0 } }
+
+fn engine(mut cars: Vec<Car>, s: f32) { cars.push(car_new(s, PATH_MAIN, true, ST_NONE, 0)) }
+
+/// A wagon coupled behind the last vehicle pushed.
+fn follow(mut cars: Vec<Car>, dest: u32, cargo: u32) {
+    let last = cars[cars.len() - 1]
+    cars.push(car_new(last.s - last.half() - WAGON_HALF - LINK, last.path, false, dest, cargo))
+}
+
+fn waiting(mut cars: Vec<Car>, s: f32, path: u32, dest: u32, cargo: u32) { cars.push(car_new(s, path, false, dest, cargo)) }
+
+/// Level `id` from 1 to 10. `seed` only shuffles the last.
+pub fn level(id: u32, seed: u32) -> Level {
+    let cars: Vec<Car> = []
+    let moves: Vec<Move> = []
+    let n: u64 = 1
+    let frost = false
+    if id == 1 {
+        engine(mut cars, 45.0)
+        moves.push(arrive(ST_WATER, false))
+    } else if id == 2 {
+        engine(mut cars, 45.0)
+        waiting(mut cars, 15.0, PATH_MAIN, ST_WATER, CARGO_LOGS)
+        moves.push(couple(2, false, false, 0))
+        moves.push(arrive(ST_WATER, false))
+    } else if id == 3 {
+        engine(mut cars, 120.0)
+        follow(mut cars, ST_SUMMIT, CARGO_CHURNS)
+        n = 2
+        moves.push(arrive(ST_SUMMIT, false))
+    } else if id == 4 {
+        engine(mut cars, 135.0)
+        waiting(mut cars, 15.0, PATH_A, ST_WATER, CARGO_HAY)
+        moves.push(couple(2, true, false, 0))
+        moves.push(arrive(ST_WATER, false))
+    } else if id == 5 {
+        engine(mut cars, 480.0)
+        follow(mut cars, ST_HALT, CARGO_CHEESE)
+        n = 2
+        moves.push(arrive(ST_HALT, false))
+    } else if id == 6 {
+        engine(mut cars, 200.0)
+        follow(mut cars, ST_SUMMIT, CARGO_LOGS)
+        follow(mut cars, ST_SUMMIT, CARGO_HAY)
+        follow(mut cars, ST_SUMMIT, CARGO_SHEEP)
+        n = 4
+        moves.push(arrive(ST_SUMMIT, false))
+    } else if id == 7 {
+        engine(mut cars, 200.0)
+        follow(mut cars, ST_HALT, CARGO_CHEESE)
+        follow(mut cars, ST_SUMMIT, CARGO_SHEEP)
+        n = 3
+        moves.push(arrive(ST_SUMMIT, false))
+        moves.push(arrive(ST_HALT, false))
+    } else if id == 8 {
+        engine(mut cars, 135.0)
+        waiting(mut cars, 15.0, PATH_A, ST_HALT, CARGO_LOGS)
+        waiting(mut cars, 25.0, PATH_B, ST_SUMMIT, CARGO_CHURNS)
+        moves.push(couple(2, true, false, 0))
+        moves.push(clear_to(124.0))
+        moves.push(couple(3, true, true, 0))
+        moves.push(arrive(ST_SUMMIT, false))
+        moves.push(arrive(ST_HALT, false))
+    } else if id == 9 {
+        engine(mut cars, 300.0)
+        for i in 0..5 {
+            follow(mut cars, ST_HALT, (i % 5).to_u32())
+        }
+        n = 6
+        // The train that is waiting at the summit, so this one takes the loop.
+        cars.push(car_new(488.0, PATH_MAIN, true, ST_NONE, 0))
+        follow(mut cars, ST_NONE, CARGO_HAY)
+        follow(mut cars, ST_NONE, CARGO_LOGS)
+        for i in 6..cars.len() {
+            cars[i].fixed = true
+            cars[i].turn = 99
+        }
+        moves.push(arrive(ST_HALT, true))
+    } else {
+        frost = true
+        puzzle(mut cars, mut moves, seed)
+    }
+    Level { cars: move cars, n: n, moves: move moves, frost: frost }
+}
+
+/// The last level is made backwards: start from the finished train and put its tail
+/// away on a siding, one or two wagons at a time, so coupling them back in the other
+/// order always solves it.
+fn puzzle(mut cars: Vec<Car>, mut moves: Vec<Move>, seed: u32) {
+    let rng = simkit.rng_seed(seed)
+    // Front to back: the last stop is nearest the engine.
+    let first: u32 = if rng.unit() < 0.5 { ST_WATER } else { ST_HALT }
+    let dests: Vec<u32> = [ST_WATER, first, ST_HALT, ST_SUMMIT]
+    let sizes: Vec<u64> = []
+    let left: u64 = 4
+    while left > 0 {
+        let take: u64 = if left > 1 && rng.unit() < 0.45 { 2 } else { 1 }
+        sizes.push(take)
+        left -= take
+    }
+    let sides: Vec<bool> = []
+    let east_a: f32 = -55.0
+    let east_b: f32 = -55.0
+    engine(mut cars, 150.0)
+    // `sizes` is tail first here; wagons put away first stand furthest in.
+    let end: u64 = 4
+    let groups = sizes.len()
+    for g in 0..groups {
+        let size = sizes[g]
+        let on_b = rng.unit() < 0.5
+        sides.push(on_b)
+        let turn = (groups - g).to_u32()
+        let x = if on_b { east_b } else { east_a }
+        let path = if on_b { PATH_B } else { PATH_A }
+        for k in 0..size {
+            let who = end - 1 - k
+            waiting(mut cars, 45.0 + x, path, dests[who], who.to_u32())
+            cars[cars.len() - 1].turn = turn
+            x += 6.5
+        }
+        if on_b {
+            east_b = x + 4.0
+        } else {
+            east_a = x + 4.0
+        }
+        end -= size
+    }
+    let have: u64 = 1
+    for t in 0..groups {
+        let g = groups - 1 - t
+        if t > 0 {
+            moves.push(clear_to(105.0 + 6.5 * have.to_u32().to_f32() + 6.0))
+        }
+        have += sizes[g]
+        moves.push(couple(have, true, sides[g], (t + 1).to_u32()))
+    }
+    moves.push(arrive(ST_SUMMIT, false))
+    moves.push(arrive(ST_HALT, false))
+    moves.push(arrive(ST_WATER, false))
+}

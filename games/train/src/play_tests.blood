@@ -1,0 +1,100 @@
+namespace train
+
+/// What a child at this stage would press.
+fn bot(mut p: Play) -> Cmd {
+    let c = no_cmd()
+    if p.stage == SNAIL {
+        c.tap = !p.running
+        return c
+    }
+    let m = p.now()
+    let want: f32 = if m.kind == MOVE_COUPLE { -1.0 } else { 1.0 }
+    if p.points_wrong() {
+        if !p.sim.stopped() {
+            c.stop = true
+            return c
+        }
+        if m.kind == MOVE_COUPLE {
+            c.p1 = p.sim.pts.p1 != m.p1
+            c.p2 = !c.p1 && p.sim.pts.p2 != m.p2
+        } else {
+            c.p3 = true
+        }
+        return c
+    }
+    let d = p.distance()
+    if m.kind == MOVE_ARRIVE && std.f32.abs(d) <= 1.5 {
+        c.stop = true
+        c.drop = p.stage == EAGLE && p.still > 0.6
+        return c
+    }
+    let back = m.kind == MOVE_ARRIVE && d < -1.5
+    let dir: f32 = if back { -1.0 } else { want }
+    if p.sim.dir != dir {
+        if p.sim.stopped() {
+            c.back = true
+        } else {
+            c.stop = true
+        }
+        return c
+    }
+    if m.kind == MOVE_COUPLE {
+        c.go = true
+        return c
+    }
+    let v = p.sim.speed() * p.sim.dir
+    let vt = std.f32.max(std.f32.min(9.0, std.f32.sqrt(std.f32.max(std.f32.abs(d) - 1.0, 0.0))), 0.7)
+    c.go = v < vt
+    c.stop = v > vt + 0.4
+    c
+}
+
+/// Plays a level to the end; returns the seconds it took, or -1.
+fn run(stage: u32, id: u32, seed: u32) -> f32 {
+    let p = play_new(stage, id, seed)
+    for i in 0..96000 {
+        let c = bot(mut p)
+        p.tick(c)
+        if p.won {
+            return i.to_u32().to_f32() * DT
+        }
+    }
+    -1.0
+}
+
+fn report(stage: u32) needs { std.test.Asserts } {
+    let out = ""
+    for id in 1..11 {
+        let t = run(stage, id.to_u32(), 7)
+        if t < 0.0 {
+            let p = play_new(stage, id.to_u32(), 7)
+            for _ in 0..96000 {
+                let c = bot(mut p)
+                p.tick(c)
+            }
+            out.push("level ${id}: move ${p.at} s ${p.sim.cars[0].s} v ${p.sim.speed()} n ${p.sim.n} d ${p.distance()}; ")
+        }
+    }
+    if out.len() > 0 {
+        // assert_eq prints the list; comparing two empty strings fails in 0.0.28.
+        std.test.assert_eq(out, "none", "levels not finished")
+    }
+}
+
+test "snail finishes all ten levels with taps alone" {
+    report(SNAIL)
+}
+
+test "goat finishes all ten levels with go, stop, back and points" {
+    report(GOAT)
+}
+
+test "eagle finishes all ten levels" {
+    report(EAGLE)
+}
+
+test "puzzle levels finish for other seeds" {
+    for seed in 1..13 {
+        assert(run(GOAT, 10, seed.to_u32()) > 0.0)
+    }
+}
