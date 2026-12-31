@@ -79,7 +79,7 @@ pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
 @export("sim_labels")
 pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
-    let text = simkit.label_lines(w.pads(), width, height)
+    let text = simkit.label_lines(w.pads(width, height), width, height)
     std.hot.box_put(h, move w)
     simkit.copy_text(text, mut out)
 }

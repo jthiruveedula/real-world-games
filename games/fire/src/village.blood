@@ -368,9 +368,10 @@ pub fn village_mesh() -> simkit.Mesh {
     station(mut m)
     clock_tower(mut m)
     pond(mut m, mut rng)
-    stall(mut m, -13.0, 4.0, col(0.8, 0.04, 0.03))
-    stall(mut m, -10.0, -10.0, col(0.03, 0.3, 0.75))
-    stall(mut m, 10.0, 2.0, col(0.9, 0.55, 0.02))
+    let pitches = stalls()
+    stall(mut m, pitches[0], pitches[1], col(0.8, 0.04, 0.03))
+    stall(mut m, pitches[2], pitches[3], col(0.03, 0.3, 0.75))
+    stall(mut m, pitches[4], pitches[5], col(0.9, 0.55, 0.02))
     bunting(mut m, v(-6.0, 9.6, -20.0), v(6.0, 9.6, -20.0))
     bunting(mut m, v(-6.0, 9.6, 4.0), v(6.0, 9.6, 4.0))
     bunting(mut m, v(-6.0, 9.6, 22.0), v(6.0, 9.6, 22.0))
@@ -379,16 +380,9 @@ pub fn village_mesh() -> simkit.Mesh {
         let z: f32 = if s < 2 { -20.0 } else if s < 4 { 4.0 } else { 22.0 }
         m.cylinder(v(x, 0.0, z), 0.12, 0.08, 9.7, 6, white())
     }
-    // Trees wherever there is room.
-    let solid = solids(0)
-    let planted: u32 = 0
-    for _ in 0..900 {
-        let x = rng.range(-72.0, 72.0)
-        let z = rng.range(-60.0, 60.0)
-        if planted < 150 && !on_road(x, z, 2.5) && clear_of(solid, x, z, 2.2) && (x - POND_X) * (x - POND_X) + z * z > 140.0 {
-            tree(mut m, x, z, rng.range(0.75, 1.25), mut rng)
-            planted += 1
-        }
+    let wood = trees()
+    for i in 0..wood.len() {
+        tree(mut m, wood[i].x, wood[i].z, wood[i].y, mut rng)
     }
     // Hedges outside the loop.
     for k in 0..60 {

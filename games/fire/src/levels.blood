@@ -196,3 +196,72 @@ pub fn solids(n: u32) -> Vec<Block> {
 pub const POND_X: f32 = 25.0
 pub const POND_Z: f32 = 0.0
 pub const POND_R: f32 = 8.0
+
+/// The market stalls, as x, z pairs.
+pub fn stalls() -> Vec<f32> {
+    let v: Vec<f32> = [-13.0, 4.0, -10.0, -10.0, 10.0, 2.0]
+    v
+}
+
+/// Where the neighbours who stay put stand, as x, z pairs.
+pub fn neighbours() -> Vec<f32> {
+    let v: Vec<f32> = [-8.5, -22.0, 8.5, -38.0]
+    v
+}
+
+/// Where the neighbour by the box of call `n` stands.
+pub fn by_bay(n: u32) -> simkit.V3 {
+    let l = level(n)
+    simkit.v3(l.bx - std.f32.cos(l.byaw) * 4.6, 0.0, l.bz + std.f32.sin(l.byaw) * 4.6)
+}
+
+/// Every tree, as x, size, z: wherever there is room.
+pub fn trees() -> Vec<simkit.V3> {
+    let v: Vec<simkit.V3> = []
+    let solid = solids(0)
+    let rng = simkit.rng_seed(97)
+    for _ in 0..900 {
+        let x = rng.range(-72.0, 72.0)
+        let z = rng.range(-60.0, 60.0)
+        if v.len() < 150 && !on_road(x, z, 2.5) && clear_of(solid, x, z, 2.2) && (x - POND_X) * (x - POND_X) + z * z > 140.0 {
+            v.push(simkit.v3(x, rng.range(0.75, 1.25), z))
+        }
+    }
+    v
+}
+
+/// What the engine and the camera cannot pass through: the buildings, then
+/// trees, stalls, poles, hedges and people. Water flies past the second lot.
+pub fn around(n: u32) -> Vec<Block> {
+    let v = solids(n)
+    let t = trees()
+    for i in 0..t.len() {
+        let half = 0.7 * t[i].y
+        v.push(block_at(t[i].x, t[i].z, half, half, 4.0 * t[i].y))
+    }
+    let s = stalls()
+    for i in 0..s.len() / 2 {
+        v.push(block_at(s[i * 2], s[i * 2 + 1], 1.45, 0.95, 2.75))
+    }
+    for s in 0..6 {
+        let x: f32 = if s % 2 == 0 { -6.0 } else { 6.0 }
+        let z: f32 = if s < 2 { -20.0 } else if s < 4 { 4.0 } else { 22.0 }
+        v.push(block_at(x, z, 0.15, 0.15, 9.7))
+    }
+    for s in 0..2 {
+        let x: f32 = if s == 0 { -35.0 } else { 35.0 }
+        v.push(block_at(x, -37.0, 25.5, 0.55, 1.2))
+        v.push(block_at(x, 36.6, 25.5, 0.55, 1.2))
+    }
+    let p = neighbours()
+    for i in 0..p.len() / 2 {
+        v.push(block_at(p[i * 2], p[i * 2 + 1], 0.35, 0.35, 1.8))
+    }
+    let b = by_bay(n)
+    v.push(block_at(b.x, b.z, 0.35, 0.35, 1.8))
+    // The flock, when it is in its field and not in the lane.
+    if n != 7 {
+        v.push(block_at(-61.0, 18.0, 2.6, 3.2, 1.2))
+    }
+    v
+}

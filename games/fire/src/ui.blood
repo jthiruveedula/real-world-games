@@ -28,6 +28,52 @@ fn add(mut all: Vec<simkit.Pad>, id: u32, label: str, place: u32, size: f32, hol
     all.push(simkit.pad(id, label, place, size, hold, code))
 }
 
+/// The menu's buttons, with the ages and calls given to the places in this order.
+fn menu_of(ages: Vec<u32>, calls: Vec<u32>) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    for i in 0..ages.len() {
+        let s = ages[i]
+        let name = if s == 0 { "2-4" } else if s == 1 { "5-8" } else { "9+" }
+        let key: u32 = if s == 0 { 90 } else if s == 1 { 88 } else { 67 }
+        // A little smaller than other small buttons, so three share a phone's row more often.
+        add(mut all, PAD_STAGE + s, name, simkit.PAD_TOP_RIGHT, 26.0, false, key)
+    }
+    for i in 0..calls.len() {
+        let n = calls[i]
+        let key: u32 = if n == 9 { 48 } else { 49 + n }
+        add(mut all, PAD_LEVEL + n, "${n + 1}", simkit.PAD_LOW_MID, simkit.PAD_SMALL, false, key)
+    }
+    add(mut all, PAD_GO, "Go", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, false, 13)
+    all
+}
+
+/// Where place `i` of a group comes when read top to bottom, left to right.
+fn rank(at: Vec<simkit.Button>, from: u64, count: u64, i: u64) -> u32 {
+    let n: u32 = 0
+    for j in from..from + count {
+        let higher = at[j].y < at[i].y - 1.0
+        let same = std.f32.abs(at[j].y - at[i].y) <= 1.0
+        if higher || (same && at[j].x < at[i].x) {
+            n += 1
+        }
+    }
+    n
+}
+
+/// The menu for this screen: whatever way the rows fall, ages and calls read in order.
+pub fn menu_pads(width: f32, height: f32) -> Vec<simkit.Pad> {
+    let at = simkit.pad_layout(pads_for(MENU, 0, false), width, height)
+    let ages: Vec<u32> = []
+    for i in 0..3 {
+        ages.push(rank(at, 0, 3, i))
+    }
+    let calls: Vec<u32> = []
+    for i in 0..10 {
+        calls.push(rank(at, 3, 10, i + 3))
+    }
+    menu_of(ages, calls)
+}
+
 /// The buttons of one screen. `stage` is 0 to 2; `ready` shows the park button while driving.
 pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
     let all: Vec<simkit.Pad> = []
@@ -39,20 +85,9 @@ pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
     let medium = simkit.PAD_MEDIUM
     let small = simkit.PAD_SMALL
     if screen == MENU {
-        add(mut all, PAD_STAGE + 2, "9+", top, small, false, 67)
-        add(mut all, PAD_STAGE + 1, "5-8", top, small, false, 88)
-        add(mut all, PAD_STAGE, "2-4", top, small, false, 90)
-        add(mut all, PAD_LEVEL, "1", mid, small, false, 49)
-        add(mut all, PAD_LEVEL + 1, "2", mid, small, false, 50)
-        add(mut all, PAD_LEVEL + 2, "3", mid, small, false, 51)
-        add(mut all, PAD_LEVEL + 3, "4", mid, small, false, 52)
-        add(mut all, PAD_LEVEL + 4, "5", mid, small, false, 53)
-        add(mut all, PAD_LEVEL + 5, "6", mid, small, false, 54)
-        add(mut all, PAD_LEVEL + 6, "7", mid, small, false, 55)
-        add(mut all, PAD_LEVEL + 7, "8", mid, small, false, 56)
-        add(mut all, PAD_LEVEL + 8, "9", mid, small, false, 57)
-        add(mut all, PAD_LEVEL + 9, "10", mid, small, false, 48)
-        add(mut all, PAD_GO, "Go", high, big, false, 13)
+        let ages: Vec<u32> = [0, 1, 2]
+        let calls: Vec<u32> = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        return menu_of(ages, calls)
     } else if screen == DRIVE {
         add(mut all, PAD_MENU, "Menu", top, small, false, 0)
         if stage > 0 {
@@ -60,7 +95,7 @@ pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
             add(mut all, PAD_RIGHT, "Right", low, big, true, 0)
             add(mut all, PAD_GO, "Go", high, big, true, 0)
             add(mut all, PAD_BACK, "Back", high, medium, true, 0)
-            add(mut all, PAD_HORN, "Horn", mid, medium, false, 32)
+            add(mut all, PAD_HORN, "Horn", top, small, false, 32)
         } else {
             add(mut all, PAD_HORN, "Horn", high, big, false, 32)
         }

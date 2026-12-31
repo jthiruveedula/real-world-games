@@ -144,6 +144,23 @@ pub fn Engine.collide(mut e: Engine, solid: Vec<Block>) -> bool {
 @derive(Copy)
 pub struct Pursuit { i: u64 }
 
+/// As `track`, but the engine may have gone back the way it came.
+pub fn Pursuit.follow(mut p: Pursuit, path: Path, e: Engine) {
+    p.i = if p.i > 16 { p.i - 16 } else { 0 }
+    let from = p.i
+    let last = path.p.len() - 1
+    let far: f32 = 1000000.0
+    for i in from..std.num.min(from + 32, last) + 1 {
+        let dx = path.p[i].x - e.x
+        let dz = path.p[i].z - e.z
+        let d = dx * dx + dz * dz
+        if d < far {
+            far = d
+            p.i = i
+        }
+    }
+}
+
 /// Move `p` on to the nearest path point ahead of the rear axle.
 pub fn Pursuit.track(mut p: Pursuit, path: Path, e: Engine) {
     let last = path.p.len() - 1
@@ -179,6 +196,10 @@ pub fn Pursuit.steer(p: Pursuit, path: Path, e: Engine) -> f32 {
     let dz = t.z - e.z
     let far = std.f32.max(std.f32.sqrt(dx * dx + dz * dz), 1.0)
     let alpha = simkit.wrap_angle(std.f32.atan2(dx, dz) - e.yaw)
+    // Facing the wrong way: full lock until the road is ahead again.
+    if std.f32.abs(alpha) > 1.75 {
+        return if alpha < 0.0 { -1.0 } else { 1.0 }
+    }
     simkit.clampf(std.f32.atan(2.0 * WHEELBASE * std.f32.sin(alpha) / far) / MAX_STEER, -1.0, 1.0)
 }
 

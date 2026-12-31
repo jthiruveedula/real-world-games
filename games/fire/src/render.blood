@@ -150,12 +150,12 @@ fn World.life_items(w: World, mut all: Vec<Item>, calm: bool) {
         item(mut all, M_SHEEP, placed(simkit.v3(x, std.f32.max(nod, 0.0), z), i.to_f32() * 2.4 + nod, 1.15))
     }
     // Three neighbours: one by the bay, two in the village.
-    let right = simkit.v3(std.f32.cos(g.lvl.byaw), 0.0, -std.f32.sin(g.lvl.byaw))
-    let by = simkit.v3(g.lvl.bx, 0.0, g.lvl.bz).add(right.scale(-4.6))
+    let by = by_bay(g.call)
+    let stay = neighbours()
     let spots: Vec<simkit.V3> = []
     spots.push(by)
-    spots.push(simkit.v3(-8.0, 0.0, -28.0))
-    spots.push(simkit.v3(8.5, 0.0, -38.0))
+    spots.push(simkit.v3(stay[0], 0.0, stay[1]))
+    spots.push(simkit.v3(stay[2], 0.0, stay[3]))
     for i in 0..spots.len() {
         let p = spots[i]
         let face = std.f32.atan2(g.engine.x - p.x, g.engine.z - p.z)
@@ -297,7 +297,7 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
 
 /// Screen-space extras over the buttons.
 fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
-    let pads = w.pads()
+    let pads = w.pads(inp.width, inp.height)
     let layout = simkit.pad_layout(pads, inp.width, inp.height)
     let beat: f32 = if inp.calm { 0.5 } else { 0.5 + 0.5 * std.f32.sin(w.game.time * 4.0) }
     let lit = w.down
