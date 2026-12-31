@@ -72,6 +72,7 @@
   const keys = new Set();
   const pointers = new Map();
   let touch = matchMedia('(pointer: coarse)').matches;
+  const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   addEventListener('keydown', (e) => { keys.add(e.keyCode); if (block.has(e.code)) e.preventDefault(); });
   addEventListener('keyup', (e) => keys.delete(e.keyCode));
@@ -103,26 +104,47 @@
   let shadow = null;
 
   // Offscreen colour picture with depth, sampled on the texture unit of the same number.
+  // A multisampled one is drawn into its own buffer and copied to the texture afterwards.
   const pictures = [];
-  const picture = (unit, w, h) => {
+  let pending = null;
+  const settle = () => {
+    if (!pending) return;
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER, pending.draw);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, pending.fb);
+    gl.blitFramebuffer(0, 0, pending.w, pending.h, 0, 0, pending.w, pending.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    pending = null;
+  };
+  const picture = (unit, w, h, wanted) => {
     let t = pictures[unit];
-    if (t && t.w === w && t.h === h) return t.fb;
     if (!t) t = pictures[unit] = { fb: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer() };
-    t.w = w;
-    t.h = h;
-    gl.activeTexture(gl.TEXTURE0 + unit);
-    gl.bindTexture(gl.TEXTURE_2D, t.tex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-    for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) {
-      gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+    if (t.w !== w || t.h !== h) {
+      t.w = w;
+      t.h = h;
+      const samples = Math.min(wanted, gl.getParameter(gl.MAX_SAMPLES));
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) {
+        gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
+      gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
+      if (samples) {
+        t.colour = t.colour || gl.createRenderbuffer();
+        t.draw = t.draw || gl.createFramebuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, t.colour);
+        gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.RGBA8, w, h);
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.draw);
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, t.colour);
+      }
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
     }
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
-    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
-    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
-    return t.fb;
+    if (!t.draw) return t.fb;
+    pending = t;
+    return t.draw;
   };
 
   const replay = (f) => {
@@ -130,13 +152,14 @@
     while (i < f.length) {
       const op = f[i++];
       if (op === 1) {
-        const target = f[i++], w = f[i++], h = f[i++];
+        const target = f[i++], w = f[i++], h = f[i++], samples = f[i++];
+        settle();
         if (target === 1) {
           shadow = shadow || depthTarget(w);
           gl.bindFramebuffer(gl.FRAMEBUFFER, shadow);
           gl.viewport(0, 0, w, h);
         } else if (target > 1) {
-          gl.bindFramebuffer(gl.FRAMEBUFFER, picture(target, w, h));
+          gl.bindFramebuffer(gl.FRAMEBUFFER, picture(target, w, h, samples));
           gl.viewport(0, 0, w, h);
         } else {
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -190,7 +213,8 @@
     input.fill(0);
     input.set([dt, w, h, touch ? 1 : 0, Math.min(keys.size, 8)]);
     input.set([...keys].slice(0, 8), 5);
-    input[13] = 0;
+    input[13] = calm.matches ? 1 : 0;
+    input.set([canvas.width, canvas.height], 30);
     input[14] = Math.min(pointers.size, 5);
     let p = 15;
     for (const [id, at] of [...pointers].slice(0, 5)) { input.set([id, at[0], at[1]], p); p += 3; }

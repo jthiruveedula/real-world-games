@@ -245,7 +245,7 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     let flat = cam.target.sub(cam.eye)
     let ahead = v3(flat.x, 0.0, flat.z).norm()
     let light = shadow_matrix(w.car.pos.add(ahead.scale(32.0)))
-    d.pass(mut out, 1, SHADOW_SIZE, SHADOW_SIZE)
+    d.pass(mut out, 1, SHADOW_SIZE, SHADOW_SIZE, 0)
     d.state(mut out, true, true, 0, 0)
     d.program(mut out, PROG_DEPTH)
     d.matrix(mut out, U_SHADOW_MAT, light)
@@ -280,7 +280,7 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
         // The picture must not be read while it is being drawn: point the sampler elsewhere.
         d.sampler(mut out, U_REFL, 1)
         d.float(mut out, U_CLIP, MIRROR_CLIP)
-        d.pass(mut out, 2, (inp.width * shrink).to_u32_sat(), (inp.height * shrink).to_u32_sat())
+        d.pass(mut out, 2, (inp.width * shrink).to_u32_sat(), (inp.height * shrink).to_u32_sat(), 0)
         d.state(mut out, true, true, 0, 2)
         w.draw_solid(mut d, mut out, flipped, mirrored(cam.eye), blend)
         w.draw_glow(mut d, mut out, flipped, mirrored(cam.eye), nose, MIRROR_CLIP)
@@ -288,7 +288,7 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.program(mut out, PROG_LIT)
     d.sampler(mut out, U_REFL, if w.wet > 0.001 { 2 } else { 1 })
     d.float(mut out, U_CLIP, -1000.0)
-    d.pass(mut out, 0, 0, 0)
+    d.pass(mut out, SCENE_UNIT, inp.pixels_wide.to_u32_sat(), inp.pixels_high.to_u32_sat(), SCENE_SAMPLES)
     d.state(mut out, true, true, 0, 1)
     drawn += w.draw_solid(mut d, mut out, vp, cam.eye, blend)
     d.program(mut out, PROG_WATER)
@@ -361,6 +361,8 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
         d.mesh(mut out, w.rain_id)
         drawn += 1400
     }
+    let turn = wrap_angle(w.now.yaw - w.before.yaw) / TICK
+    draw_post(mut d, mut out, inp.pixels_wide, inp.pixels_high, smear(w.now.speed(), turn, inp.calm))
     draw_hud(mut d, mut out, inp, w.held, w.bearing())
     w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()
     d.end(mut out)

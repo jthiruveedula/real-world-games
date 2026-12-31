@@ -1,0 +1,117 @@
+namespace harbour
+
+// The finish. The scene is drawn into a multisampled picture, its brightest parts are
+// shrunk and softened, and one last pass puts them back with a light vignette, a gentle
+// grade and, at speed, a mild smear towards the edges. Tone mapping (ACES) happens as
+// each surface is shaded, because the pictures hold only eight bits a channel.
+
+pub const SCENE_UNIT: u32 = 3
+pub const BRIGHT_UNIT: u32 = 4
+pub const SOFT_UNIT: u32 = 5
+pub const SCENE_SAMPLES: u32 = 4
+
+/// Below this brightness nothing blooms.
+pub const BLOOM_FROM: f32 = 0.84
+
+/// How far the picture smears: `out` from the centre, `side` across it, in screen widths.
+pub struct Smear {
+    out: f32
+    side: f32
+}
+
+/// Nothing below a town pace, never more than a couple of percent, and nothing at all
+/// for someone who has asked for less motion.
+pub fn smear(speed: f32, turn: f32, calm: bool) -> Smear {
+    if calm {
+        return Smear { out: 0.0, side: 0.0 }
+    }
+    let fast = clampf((std.f32.abs(speed) - 9.0) / 18.0, 0.0, 1.0)
+    Smear { out: 0.028 * fast, side: clampf(turn * 0.008, -0.012, 0.012) * fast }
+}
+
+fn quarter(n: f32) -> u32 { std.num.max((n * 0.25).to_u32_sat(), 1) }
+
+/// Bloom the scene picture and put the finished frame on the screen.
+pub fn draw_post(mut d: Draw, mut out: [f32], wide: f32, high: f32, blur: Smear) {
+    let w = quarter(wide)
+    let h = quarter(high)
+    let tx = 1.0 / w.to_f32()
+    let ty = 1.0 / h.to_f32()
+    d.state(mut out, false, false, 0, 0)
+    d.pass(mut out, BRIGHT_UNIT, w, h, 0)
+    d.program(mut out, PROG_BLOOM)
+    d.sampler(mut out, U_SRC, SCENE_UNIT)
+    d.vec4(mut out, U_POST, tx, ty, 0.6, BLOOM_FROM)
+    d.mesh(mut out, MESH_SKY)
+    d.pass(mut out, SOFT_UNIT, w, h, 0)
+    d.sampler(mut out, U_SRC, BRIGHT_UNIT)
+    d.vec4(mut out, U_POST, tx, ty, 1.7, 0.0)
+    d.mesh(mut out, MESH_SKY)
+    d.pass(mut out, 0, 0, 0, 0)
+    d.program(mut out, PROG_POST)
+    d.sampler(mut out, U_SRC, SCENE_UNIT)
+    d.sampler(mut out, U_GLOW, SOFT_UNIT)
+    d.vec4(mut out, U_POST, 1.0 / std.f32.max(wide, 1.0), 1.0 / std.f32.max(high, 1.0), blur.out, blur.side)
+    d.mesh(mut out, MESH_SKY)
+}
+
+pub const POST_VS: str = """
+    layout(location=0) in vec3 aPos;
+    void main() { gl_Position = vec4(aPos.xy, 0.0, 1.0); }
+    """
+
+/// One tap of a tent filter, used twice: to shrink the bright parts, then to soften them.
+/// uPost: the target's texel size, the spread in texels, the threshold.
+pub const BLOOM_FS: str = """
+    uniform sampler2D uSrc;
+    uniform vec4 uPost;
+    out vec4 outColour;
+    void main() {
+      vec2 uv = gl_FragCoord.xy * uPost.xy;
+      vec2 s = uPost.xy * uPost.z;
+      vec3 sum = texture(uSrc, uv).rgb * 4.0;
+      sum += texture(uSrc, uv + vec2(s.x, 0.0)).rgb * 2.0;
+      sum += texture(uSrc, uv - vec2(s.x, 0.0)).rgb * 2.0;
+      sum += texture(uSrc, uv + vec2(0.0, s.y)).rgb * 2.0;
+      sum += texture(uSrc, uv - vec2(0.0, s.y)).rgb * 2.0;
+      sum += texture(uSrc, uv + s).rgb;
+      sum += texture(uSrc, uv - s).rgb;
+      sum += texture(uSrc, uv + vec2(s.x, -s.y)).rgb;
+      sum += texture(uSrc, uv - vec2(s.x, -s.y)).rgb;
+      sum /= 16.0;
+      if (uPost.w > 0.0) {
+        float bright = max(sum.r, max(sum.g, sum.b));
+        sum *= smoothstep(uPost.w, 1.0, bright);
+      }
+      outColour = vec4(sum, 1.0);
+    }
+    """
+
+/// uPost: the screen's texel size, smear outwards, smear sideways.
+pub const POST_FS: str = """
+    uniform sampler2D uSrc;
+    uniform sampler2D uGlow;
+    uniform vec4 uPost;
+    out vec4 outColour;
+    void main() {
+      vec2 uv = gl_FragCoord.xy * uPost.xy;
+      vec3 c = texture(uSrc, uv).rgb;
+      // The truck and the road just ahead stay sharp.
+      vec2 from = uv - vec2(0.5, 0.48);
+      float edge = smoothstep(0.17, 0.62, length(from));
+      vec2 smear = (from * uPost.z + vec2(uPost.w, 0.0)) * edge;
+      if (dot(smear, smear) > 1e-8) {
+        for (int i = 1; i <= 3; i++) {
+          c += texture(uSrc, uv + smear * (float(i) / 6.0)).rgb;
+          c += texture(uSrc, uv - smear * (float(i) / 6.0)).rgb;
+        }
+        c /= 7.0;
+      }
+      // Screened on, so bright areas soften without clipping.
+      c += texture(uGlow, uv).rgb * 0.55 * (1.0 - c);
+      c = mix(c, c * c * (3.0 - 2.0 * c), 0.16);
+      c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))), c, 1.06);
+      c *= 1.0 - 0.26 * smoothstep(0.35, 0.78, length(uv - 0.5));
+      outColour = vec4(clamp(c, 0.0, 1.0), 1.0);
+    }
+    """

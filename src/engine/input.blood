@@ -1,7 +1,8 @@
 namespace harbour
 
 // Input block from the host:
-// [dt, width, height, touch, keyCount, key*8, unused, pointerCount, (id, x, y)*5]
+// [dt, width, height, touch, keyCount, key*8, calm, pointerCount, (id, x, y)*5, pixelsWide, pixelsHigh]
+// `calm` is the reduced-motion preference; the pixel size is the canvas's own.
 // Keys are DOM key codes; pointers are in CSS pixels.
 
 pub const INPUT_FLOATS: u64 = 32
@@ -11,6 +12,9 @@ pub struct Input {
     dt: f32
     width: f32
     height: f32
+    pixels_wide: f32
+    pixels_high: f32
+    calm: bool
     touch: bool
     keys: Controls
     camera_key: bool
@@ -53,5 +57,7 @@ pub fn read_input(raw: [f32]) -> Input {
         px.push(raw[16 + i * 3])
         py.push(raw[17 + i * 3])
     }
-    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, px: move px, py: move py }
+    let wide = if raw[30] > 0.0 { raw[30] } else { raw[1] }
+    let high = if raw[31] > 0.0 { raw[31] } else { raw[2] }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5 }
 }

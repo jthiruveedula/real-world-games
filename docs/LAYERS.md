@@ -97,6 +97,23 @@ front of the cone's far side hides that stretch of beam entirely.
 Files: `src/weather/beam.blood`, `src/weather/beam_tests.blood`,
 `src/engine/shaders.blood`, `src/engine/world.blood`.
 
+## Layer 12: motion blur and finish
+
+Added: the scene is drawn into a 4x multisampled picture, then finished in one
+pass: soft bloom from its brightest parts (worked at quarter size), a gentle
+contrast and colour grade, a light vignette, and at speed a mild smear that grows
+towards the edges and leaves the truck sharp. The buttons and arrow are drawn
+afterwards, so they never blur. The smear is a screen-space approximation from
+speed and turn rate, not a per-object velocity blur. It is off when the system
+asks for reduced motion: the host passes that preference in and Blood decides.
+Tone mapping (ACES) stays in each surface shader, since the pictures hold eight
+bits a channel.
+
+Files: `src/engine/post.blood`, `src/engine/post_tests.blood`,
+`src/engine/gfx.blood`, `src/engine/input.blood`, `src/engine/shaders.blood`,
+`src/engine/world.blood`, `host-shim/shim.js` (multisampled pictures, the
+preference and the canvas pixel size), `tests/wasm.test.mjs`.
+
 ## Frame rate after layer 9
 
 Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over

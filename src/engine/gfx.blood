@@ -11,12 +11,15 @@ fn Draw.word(mut d: Draw, mut out: [f32], v: f32) {
         d.n += 1
     }
 }
+
 /// Target 0 is the screen, 1 a depth map, 2 and above an offscreen colour picture sampled on that unit.
-pub fn Draw.pass(mut d: Draw, mut out: [f32], target: u32, width: u32, height: u32) {
+/// `samples` above zero multisamples a picture.
+pub fn Draw.pass(mut d: Draw, mut out: [f32], target: u32, width: u32, height: u32, samples: u32) {
     d.word(mut out, 1.0)
     d.word(mut out, target.to_f32())
     d.word(mut out, width.to_f32())
     d.word(mut out, height.to_f32())
+    d.word(mut out, samples.to_f32())
 }
 pub fn Draw.program(mut d: Draw, mut out: [f32], id: u32) {
     d.word(mut out, 2.0)
