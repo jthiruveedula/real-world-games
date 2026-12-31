@@ -1,0 +1,74 @@
+namespace simkit
+
+// Levels for looping and one-shot voices. Written to the host as
+// [master, (gain, rate) for each voice, one start flag for each one-shot voice, in id order].
+
+pub const MASTER: f32 = 0.8
+
+pub struct Mixer {
+    muted: bool
+    was_key: bool
+    loops: Vec<bool>
+    levels: Vec<f32>
+    starts: Vec<bool>
+}
+
+/// `loops` is the list the game also gives `sound_info`: true for a voice that loops.
+pub fn mixer_new(move loops: Vec<bool>) -> Mixer {
+    let levels: Vec<f32> = []
+    let starts: Vec<bool> = []
+    for _ in 0..loops.len() {
+        levels.push(0.0)
+        levels.push(1.0)
+        starts.push(false)
+    }
+    Mixer { muted: false, was_key: false, loops: move loops, levels: move levels, starts: move starts }
+}
+
+/// Toggle mute on the press of the mute key.
+pub fn Mixer.key(mut m: Mixer, pressed: bool) {
+    if pressed && !m.was_key {
+        m.muted = !m.muted
+    }
+    m.was_key = pressed
+}
+
+/// Set how loud and how fast voice `id` plays.
+pub fn Mixer.voice(mut m: Mixer, id: u32, gain: f32, rate: f32) {
+    let at = id.to_u64() * 2
+    m.levels[at] = gain
+    m.levels[at + 1] = rate
+}
+
+/// Start one-shot voice `id` from the top this frame, or not. Call it every frame with the
+/// condition, which should hold on one frame only (a press or a change, not a state).
+pub fn Mixer.shot(mut m: Mixer, id: u32, start: bool) {
+    m.starts[id.to_u64()] = start
+}
+
+pub fn Mixer.write(m: Mixer, mut out: [f32]) -> u32 {
+    let n = m.levels.len() + 1
+    for id in 0..m.loops.len() {
+        if !m.loops[id] {
+            n += 1
+        }
+    }
+    if out.len() < n {
+        return 0
+    }
+    out[0] = if m.muted { 0.0 } else { MASTER }
+    for i in 0..m.levels.len() {
+        out[1 + i] = m.levels[i]
+    }
+    let at = m.levels.len() + 1
+    for id in 0..m.loops.len() {
+        if !m.loops[id] {
+            out[at] = if m.starts[id] { 1.0 } else { 0.0 }
+            at += 1
+        }
+    }
+    n.to_u32()
+}
+
+/// What the sound button says.
+pub fn Mixer.label(m: Mixer) -> str { if m.muted { "Sound off · unmute (M)" } else { "Sound on · mute (M)" } }

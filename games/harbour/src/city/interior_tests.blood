@@ -1,0 +1,11 @@
+namespace harbour
+
+test "a window carries its room, and its seed stays in range" {
+    let r = simkit.rng_seed(7)
+    for i in 0..200 {
+        let m = window_mat(mut r, 4.0, 1.5, 1.3)
+        assert(m.r == 4.0 && m.g == 1.5 && m.b == 1.3)
+        let seed = -m.glow - 1.0
+        assert(seed >= 0.0 && seed <= 1.0)
+    }
+}

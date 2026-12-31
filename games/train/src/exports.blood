@@ -1,0 +1,125 @@
+namespace train
+
+// The boundary with the host.
+
+@export("sim_init")
+pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new(seed)) }
+
+@export("sim_title")
+pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Mountain Train", mut out) }
+
+@export("sim_help")
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Mountain Train: Up or W goes, Down or S stops, X goes back, Space toots, U drops wagons, 1 2 3 set the points, C changes the view, Esc opens the menu", mut out) }
+
+@export("sim_program_count")
+pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
+
+@export("sim_shader")
+pub fn export_shader(prog: u32, stage: u32, mut out: [u8]) -> u32 {
+    let text = if prog == simkit.PROG_OWN { simkit.own_shader(stage, STEAM_BODY, look()) } else { simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look()) }
+    simkit.copy_text(text, mut out)
+}
+
+/// The kit's names, then this game's own.
+@export("sim_uniforms")
+pub fn export_uniforms(mut out: [u8]) -> u32 {
+    let names = ""
+    names.push(simkit.UNIFORMS)
+    names.push(" uAlpha")
+    simkit.copy_text(names, mut out)
+}
+
+@export("sim_mesh_count")
+pub fn export_mesh_count(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.meshes.len().to_u32()
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_mesh")
+pub fn export_mesh(h: u64, id: u32, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = simkit.copy_floats(w.meshes[id.to_u64()].v, mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_frame")
+pub fn export_frame(h: u64, raw: [f32], mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let inp = simkit.read_input(raw)
+    w.update(inp)
+    let n = w.render(inp, mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// [triangles in all meshes, triangles drawn in the main pass last frame]
+@export("sim_stats")
+pub fn export_stats(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n: u64 = 0
+    for m in w.meshes {
+        n += m.triangles()
+    }
+    out[0] = n.to_u32().to_f32()
+    out[1] = w.drawn.to_u32().to_f32()
+    std.hot.box_put(h, move w)
+    2
+}
+
+@export("sim_hud")
+pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.hint(touch > 0)
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+/// Button names, and the words on the picker's tiles.
+@export("sim_labels")
+pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = simkit.label_lines(w.pads(), width, height)
+    if w.menu {
+        for b in picker(width, height) {
+            let words = ""
+            if b.id < 3 {
+                words.push(stage_name(b.id))
+            } else {
+                words.push("${b.id - 9}")
+            }
+            text.push("${b.x.to_u32_sat()}\t${b.y.to_u32_sat()}\t${b.r.to_u32_sat()}\t")
+            text.push(words)
+            text.push("\n")
+        }
+    }
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+@export("sim_env")
+pub fn export_env(level: u32, mut out: [f32]) -> u32 { simkit.env_level_with(look(), level, mut out) }
+
+@export("sim_sound_label")
+pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.mix.label()
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+@export("sim_mix")
+pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.mix.write(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+@export("sim_sound_info")
+pub fn export_sound_info(mut out: [f32]) -> u32 { simkit.sound_info(sound_loop_list(), mut out) }
+
+@export("sim_sound")
+pub fn export_sound(id: u32, mut out: [f32]) -> u32 { simkit.copy_floats(sound(id), mut out) }

@@ -1,0 +1,34 @@
+namespace simkit
+
+// Fixed-step simulation under a free-running display:
+//   steps.add(inp.dt)
+//   while steps.next() { before = now; now.step() }
+//   draw lerp(before, now, steps.blend())
+
+/// The longest frame the simulation will try to catch up on.
+pub const MAX_STEP: f32 = 0.05
+
+pub struct Steps {
+    backlog: f32
+    tick: f32
+}
+
+pub fn steps_new(tick: f32) -> Steps { Steps { backlog: 0.0, tick: tick } }
+
+/// Take in one displayed frame's time, clamped so a stall cannot snowball.
+pub fn Steps.add(mut s: Steps, dt: f32) { s.backlog += clampf(dt, 0.0, MAX_STEP) }
+
+/// True while another tick is due; uses it up.
+pub fn Steps.next(mut s: Steps) -> bool {
+    if s.backlog >= s.tick {
+        s.backlog -= s.tick
+        return true
+    }
+    false
+}
+
+/// Share of a tick left over, for blending the two newest states.
+pub fn Steps.blend(s: Steps) -> f32 { s.backlog / s.tick }
+
+/// Blend two angles the short way round.
+pub fn lerp_angle(a: f32, b: f32, t: f32) -> f32 { a + wrap_angle(b - a) * t }

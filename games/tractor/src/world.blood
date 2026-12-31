@@ -1,0 +1,411 @@
+namespace tractor
+
+// One frame: read what the player wants, run the fixed ticks, then move the camera,
+// the animals and the voices.
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    harmonics: Vec<simkit.V3>
+    game: Game
+    steps: simkit.Steps
+    mix: simkit.Mixer
+    screen: u32
+    time: f32
+    down: u32
+    codes: Vec<u32>
+    touching: bool
+    cam_at: P2
+    cam_yaw: f32
+    view: u32
+    spin: f32
+    spin_front: f32
+    pitch: f32
+    roll: f32
+    pitch_vel: f32
+    roll_vel: f32
+    last_v: f32
+    drawn: u64
+    /// Seconds since a touch or key.
+    idle: f32
+    party: f32
+    puff_in: f32
+    baa_in: f32
+    nudge: f32
+    /// Where a finger last pressed the ground.
+    spot: P2
+    spot_t: f32
+}
+
+pub fn world_new(seed: u32) -> World {
+    let g = game_new(CHICK, 1, seed)
+    let codes: Vec<u32> = []
+    let at = g.truck.rear()
+    World {
+        meshes: meshes()
+        harmonics: simkit.sky_harmonics_with(look())
+        game: move g
+        steps: simkit.steps_new(TICK)
+        mix: simkit.mixer_new(move sound_loop_list())
+        screen: SCREEN_PLAY
+        time: 0.0
+        down: 0
+        codes: move codes
+        touching: false
+        cam_at: at
+        cam_yaw: 0.0
+        view: 0
+        spin: 0.0
+        spin_front: 0.0
+        pitch: 0.0
+        roll: 0.0
+        pitch_vel: 0.0
+        roll_vel: 0.0
+        last_v: 0.0
+        drawn: 0
+        idle: 0.0
+        party: 0.0
+        puff_in: 0.0
+        baa_in: 4.0
+        nudge: 0.0
+        spot: at
+        spot_t: 0.0
+    }
+}
+
+/// The tractor as drawn: between the two newest ticks.
+pub fn World.pose(w: World) -> Truck {
+    let t = w.steps.blend()
+    let a = w.game.before
+    let b = w.game.truck
+    let p = b
+    p.x = simkit.lerpf(a.x, b.x, t)
+    p.z = simkit.lerpf(a.z, b.z, t)
+    p.yaw = simkit.lerp_angle(a.yaw, b.yaw, t)
+    p.trail = simkit.lerp_angle(a.trail, b.trail, t)
+    p.sink = simkit.lerpf(a.sink, b.sink, t)
+    p
+}
+
+fn has_code(codes: Vec<u32>, code: u32) -> bool {
+    for c in codes {
+        if c == code {
+            return true
+        }
+    }
+    false
+}
+
+pub fn World.camera(w: World, inp: simkit.Input) -> simkit.Camera {
+    let tall = inp.width < inp.height
+    let yaw = w.cam_yaw
+    let pitch: f32 = if tall { 0.66 } else { 0.56 }
+    let dist: f32 = if tall { 19.0 } else { 16.0 }
+    let ahead: f32 = 1.0
+    if inp.calm {
+        yaw = 0.0
+        pitch = 0.87
+        dist = if tall { 30.0 } else { 22.0 }
+        ahead = 0.0
+    } else if w.view == 1 {
+        yaw = 0.0
+        pitch = 1.12
+        dist = if tall { 56.0 } else { 40.0 }
+        ahead = 0.0
+    } else if w.view == 2 {
+        pitch = 0.26
+        dist = if tall { 13.0 } else { 9.5 }
+    }
+    let side_on = !inp.calm && w.view == 0
+    let at = w.cam_at.add(fwd(w.cam_yaw).scale(if ahead > 0.0 { 1.0 } else { 0.0 }))
+    if w.game.phase == PH_BARN_IN {
+        // High and behind, over the roof, with left still left.
+        yaw = 0.0
+        pitch = 1.08
+        dist = if tall { 34.0 } else { 24.0 }
+        at = w.cam_at.add(p2(0.0, 2.0))
+    } else if w.game.phase == PH_DONE && (w.game.level == 6 || w.game.level == 10) {
+        // Home: look in through the open doors.
+        yaw = simkit.PI + 0.45
+        pitch = 0.36
+        dist = if tall { 30.0 } else { 20.0 }
+        at = p2(BARN_X, BARN_DOOR_Z + 1.0)
+    } else if w.game.phase == PH_DONE && w.game.truck.rear().x < -12.0 && w.game.truck.rear().z < 0.0 {
+        // Finished in the yard: seen from the field side, so no roof is in the way.
+        yaw = simkit.PI + 0.3
+        pitch = 0.62
+        dist = if tall { 28.0 } else { 19.0 }
+        at = w.game.truck.rear()
+    } else if side_on {
+        // Seen from a little to one side, so the trailer never hides the work.
+        yaw += 0.55
+    }
+    let target = v(at.x, 1.0, at.z)
+    let back = fwd(yaw).scale(dist * std.f32.cos(pitch))
+    simkit.Camera { eye: v(at.x - back.x, 1.0 + dist * std.f32.sin(pitch), at.z - back.z), target: target, fov: 0.92 }
+}
+
+/// Where a spot in the world falls on the screen, in the host's pixels.
+pub fn to_screen(cam: simkit.Camera, inp: simkit.Input, p: simkit.V3) -> (f32, f32) {
+    let aspect = simkit.aspect_of(inp)
+    let th = std.f32.tan(simkit.view_fovy(cam.fov, aspect) * 0.5)
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let rel = p.sub(cam.eye)
+    let depth = std.f32.max(-rel.dot(back), 0.1)
+    let nx = rel.dot(right) / (depth * th * aspect)
+    let ny = rel.dot(up) / (depth * th)
+    ((nx + 1.0) * 0.5 * inp.width, (1.0 - ny) * 0.5 * inp.height)
+}
+
+pub fn World.start(mut w: World, level: u32) {
+    w.game.open(level)
+    w.screen = SCREEN_PLAY
+    w.cam_at = w.game.truck.rear()
+    w.cam_yaw = 0.0
+    w.idle = 0.0
+    w.party = 0.0
+    w.spot_t = 0.0
+}
+
+fn World.choose(mut w: World, tile: u32) {
+    if tile < T_LEVEL {
+        w.game.stage = tile
+        w.game.lowered = field_phase(w.game.phase) && tile != HORSE
+    } else if tile == T_BACK {
+        w.screen = SCREEN_PLAY
+    } else if tile < T_BACK {
+        w.start(tile - T_LEVEL + 1)
+    }
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    let dt = std.f32.min(inp.dt, 0.05)
+    w.time += dt
+    let done = w.game.phase == PH_DONE
+    let pads = pads_for(w.screen, w.game.stage, done)
+    let touch = simkit.read_pads(pads, inp, w.down)
+    w.down = touch.down
+    let finger = touch.free != simkit.NO_POINTER
+    let tapped = finger && !w.touching
+    w.touching = finger
+    let fresh: Vec<u32> = []
+    for c in inp.codes {
+        if !has_code(w.codes, c) {
+            fresh.push(c)
+        }
+    }
+    let codes: Vec<u32> = []
+    for c in inp.codes {
+        codes.push(c)
+    }
+    w.codes = move codes
+    w.mix.key(inp.mute_key)
+
+    let wanted = intent_none()
+    if w.screen == SCREEN_MENU {
+        if tapped {
+            w.choose(tile_at(inp.width, inp.height, inp.px[touch.free], inp.py[touch.free]))
+        }
+        for c in fresh {
+            if c >= 49 && c <= 57 {
+                w.start(c - 48)
+            } else if c == 48 {
+                w.start(10)
+            } else if c == 81 {
+                w.choose((w.game.stage + 1) % 3)
+            } else if c == KEY_ESC || c == KEY_ENTER {
+                w.screen = SCREEN_PLAY
+            }
+        }
+        w.voices(0.0)
+        return
+    }
+    if (touch.pressed & (1 << B_MENU)) != 0 {
+        w.screen = SCREEN_MENU
+        return
+    }
+    if (touch.pressed & (1 << B_VIEW)) != 0 {
+        w.view = (w.view + 1) % (if w.game.stage == HORSE { 3 } else { 2 })
+    }
+    if (touch.pressed & (1 << B_NEXT)) != 0 {
+        w.game.next_level()
+        w.start(w.game.level)
+        return
+    }
+    for c in fresh {
+        if c == 72 {
+            w.game.events = w.game.events | EV_HORN
+        } else if c == 82 {
+            w.start(w.game.level)
+            return
+        }
+    }
+    w.control(mut wanted, inp, touch, finger, tapped, fresh)
+
+    w.steps.add(dt)
+    let first = true
+    while w.steps.next() {
+        w.game.tick(wanted)
+        // A press acts on one tick only.
+        wanted.tool = false
+        w.spin += w.game.truck.v * TICK / 0.75
+        w.spin_front += w.game.truck.v * TICK / 0.45
+    }
+    w.settle(dt, inp.calm)
+}
+
+fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, touch: simkit.Pads, finger: bool, tapped: bool, fresh: Vec<u32>) {
+    let k = inp.keys
+    let left = k.left || (touch.held & (1 << B_LEFT)) != 0
+    let right = k.right || (touch.held & (1 << B_RIGHT)) != 0
+    let go = k.throttle || (touch.held & (1 << B_GO)) != 0
+    let back = k.back || (touch.held & (1 << B_BACK)) != 0
+    let any = finger || left || right || go || back || fresh.len() > 0
+    if any {
+        w.idle = 0.0
+    } else {
+        w.idle += inp.dt
+    }
+    let ground = w.ground_under_finger(inp, touch.free, finger)
+    if tapped {
+        if ground is .Some(p) {
+            if p.sub(w.game.truck.rear().add(fwd(w.game.truck.yaw))).len() < 2.2 {
+                w.game.events = w.game.events | EV_HORN
+            }
+            for b in w.game.life.birds {
+                if b.p.y < 1.5 && p.sub(p2(b.p.x, b.p.z)).len() < 1.5 {
+                    w.game.events = w.game.events | EV_CHIRP
+                }
+            }
+        }
+    }
+    if w.game.stage == CHICK {
+        if any && w.game.phase != PH_DONE {
+            wanted.wake = true
+        }
+        if ground is .Some(p) {
+            let across = p.sub(w.game.truck.rear()).dot(side(w.game.truck.yaw))
+            if std.f32.abs(across) > 2.0 {
+                w.nudge = simkit.clampf(across / 5.0, -1.0, 1.0)
+            }
+        }
+        if left {
+            w.nudge = -1.0
+        } else if right {
+            w.nudge = 1.0
+        }
+        wanted.nudge = w.nudge
+        w.nudge = 0.0
+    } else {
+        wanted.held = left || right || go || back
+        wanted.go = if go { 1.0 } else if back { -1.0 } else { 0.0 }
+        // Steering on its own keeps the wheels turned without moving.
+        wanted.steer = if right { 1.0 } else if left { -1.0 } else { 0.0 }
+        if ground is .Some(p) {
+            wanted.aim = true
+            wanted.at = p
+            w.spot = p
+            w.spot_t = 0.6
+        }
+        wanted.tool = (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE)
+    }
+    w.spot_t -= inp.dt
+}
+
+fn World.ground_under_finger(w: World, inp: simkit.Input, free: u64, finger: bool) -> Option<P2> {
+    if !finger {
+        return .None
+    }
+    let cam = w.camera(inp)
+    let fovy = simkit.view_fovy(cam.fov, simkit.aspect_of(inp))
+    let hit = simkit.pick_ground(cam, fovy, inp, inp.px[free], inp.py[free], 0.0, 90.0)
+    if hit is .Some(p) {
+        return .Some(p2(p.x, p.z))
+    }
+    .None
+}
+
+/// Everything that follows the tractor about: weight, camera, smoke, animals, voices.
+fn World.settle(mut w: World, dt: f32, calm: bool) {
+    let t = w.game.truck
+    let accel = simkit.clampf((t.v - w.last_v) / std.f32.max(dt, 0.001), -5.0, 5.0)
+    w.last_v = t.v
+    let turn = -t.v * std.f32.tan(t.steer) / WHEELBASE
+    // The body rides on springs: it noses down when braking and leans out of a turn.
+    let soft = t.sink * 12.0
+    let bump = std.f32.sin(t.x * 4.3 + t.z * 3.1) * simkit.clampf(std.f32.abs(t.v) / 3.0, 0.0, 1.0) * soft
+    let want_pitch: f32 = -accel * 0.018 + bump * 0.02
+    let want_roll: f32 = turn * t.v * 0.016 + std.f32.sin(t.x * 2.7 - t.z * 5.0) * bump * 0.02
+    w.pitch_vel += ((want_pitch - w.pitch) * 90.0 - w.pitch_vel * 7.0) * dt
+    w.roll_vel += ((want_roll - w.roll) * 70.0 - w.roll_vel * 6.0) * dt
+    w.pitch += w.pitch_vel * dt
+    w.roll += w.roll_vel * dt
+    if calm {
+        w.pitch = 0.0
+        w.roll = 0.0
+    }
+    let rear = t.rear()
+    let gap = rear.sub(w.cam_at)
+    w.cam_at = w.cam_at.add(gap.scale(std.f32.min(1.0, dt * 4.0)))
+    // The camera swings round behind the tractor slowly, and holds still while it backs.
+    if t.v > 0.15 {
+        w.cam_yaw = simkit.lerp_angle(w.cam_yaw, t.yaw, std.f32.min(1.0, dt * 1.1))
+    }
+    w.puff_in -= dt
+    if w.puff_in < 0.0 {
+        w.puff_in = if std.f32.abs(t.v) > 0.5 { 0.14 } else { 0.45 }
+        let pipe = t.rear().add(fwd(t.yaw).scale(1.75)).add(side(t.yaw).scale(0.3))
+        w.game.life.puff(SPECK_SMOKE, v(pipe.x, 2.75, pipe.z), 0.2, 1.1, 0.09, 0.9)
+        if w.game.level == 9 && std.f32.abs(t.v) > 0.6 {
+            for s in 0..4 {
+                let off: f32 = if s % 2 == 0 { 0.95 } else { -0.95 }
+                let at = t.rear().add(side(t.yaw).scale(off))
+                w.game.life.puff(SPECK_SPRAY, v(at.x, 0.2, at.z), 0.8, 2.0, 0.12, 0.5)
+            }
+        }
+    }
+    if w.game.phase == PH_DONE {
+        let before = w.party
+        w.party += dt
+        if w.party < 2.5 && !calm {
+            let kind = SPECK_RED + (w.party * 40.0).to_u32() % 3
+            let at = t.rear().add(p2(std.f32.sin(w.party * 17.0) * 2.5, std.f32.cos(w.party * 11.0) * 2.5))
+            w.game.life.puff(kind, v(at.x, 3.5, at.z), 1.5, 3.5, 0.18, 2.2)
+        }
+    } else {
+        w.party = 0.0
+    }
+    let follow = field_phase(w.game.phase) && w.game.lowered && t.v > 0.3
+    let party: f32 = if w.game.phase == PH_DONE && w.party < 8.0 { w.party } else { 0.0 }
+    w.game.life.step(dt, t, follow, party, w.time)
+    w.voices(dt)
+}
+
+fn World.voices(mut w: World, dt: f32) {
+    let t = w.game.truck
+    let pace = simkit.clampf(std.f32.abs(t.v) / 4.0, 0.0, 1.0)
+    let playing = w.screen == SCREEN_PLAY
+    let digging = playing && w.game.worked > 0.0
+    w.mix.voice(S_ENGINE, if playing { 0.16 + 0.14 * pace } else { 0.05 }, 0.9 + 1.2 * pace)
+    w.mix.voice(S_SOIL, if digging && w.game.phase == PH_PLOUGH { 0.22 } else { 0.0 }, 1.0)
+    w.mix.voice(S_SEED, if digging && w.game.phase == PH_SOW { 0.2 } else { 0.0 }, 1.0)
+    let raining = playing && (w.game.level == 9 || w.game.phase == PH_GROW)
+    w.mix.voice(S_RAIN, if raining { 0.14 } else { 0.0 }, 1.0)
+    let pouring = w.game.silo > 0.0 || (digging && w.game.phase == PH_HARVEST)
+    w.mix.voice(S_GRAIN, if pouring { 0.14 } else { 0.0 }, 1.0)
+    w.baa_in -= dt
+    if w.baa_in < 0.0 {
+        w.baa_in = 11.0 + 6.0 * std.f32.sin(w.time)
+        w.game.events = w.game.events | EV_BAA
+    }
+    let e = w.game.events
+    w.game.events = 0
+    let ids: [u32; 6] = [S_HORN, S_CLUNK, S_CHIME, S_CHIRP, S_BAA, S_QUACK]
+    let bits: [u32; 6] = [EV_HORN, EV_CLUNK, EV_CHIME, EV_CHIRP, EV_BAA, EV_QUACK]
+    let gains: [f32; 6] = [0.45, 0.35, 0.4, 0.3, 0.14, 0.18]
+    for i in 0..6 {
+        w.mix.voice(ids[i], gains[i], 1.0)
+        w.mix.shot(ids[i], (e & bits[i]) != 0)
+    }
+}

@@ -1,0 +1,13 @@
+namespace sample
+
+// The fragment shader of this game's own program: the kit's light, shadow and fog,
+// with a glow that beats. `RING_BODY` follows `simkit.OWN_LIGHT_GLSL`.
+
+pub const RING_BODY: str = """
+    uniform float uPulse;
+    void main() {
+      vec3 n = normalize(vNormal);
+      vec3 c = shade(vColour, n) + vColour * uPulse;
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), 1.0);
+    }
+    """

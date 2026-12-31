@@ -1,0 +1,97 @@
+namespace train
+
+// Which way the job in hand can be done from where the train stands now. The hint, the
+// helpers and the headless player all read this one answer, so no state can ask for a
+// move that does not work.
+
+/// Carry on in `dir`.
+pub const WAY_GO: u32 = 0
+/// Set points `point` before reaching them, `gap` metres ahead in `dir`.
+pub const WAY_POINTS: u32 = 1
+/// The goal cannot be reached from here: move in `dir` until it can.
+pub const WAY_CLEAR: u32 = 2
+
+/// Metres between looks along the road.
+const LOOK: f32 = 2.0
+
+@derive(Copy)
+pub struct Way { what: u32, dir: f32, point: u32, gap: f32 }
+
+fn points_s(which: u32) -> f32 { if which == 1 { S_P1 } else if which == 2 { S_P2 } else { S_P3 } }
+
+fn points_at(pts: Points, which: u32) -> bool { if which == 1 { pts.p1 } else if which == 2 { pts.p2 } else { pts.p3 } }
+
+/// Looks `limit` metres along the road in `dir`, as it would be with the points the move
+/// needs. A buffer, a wagon that may not be touched, or points that cannot be moved mean
+/// the train must first go the other way. `couple` says there must be a wagon to meet.
+fn Play.look(p: Play, dir: f32, limit: f32, need: Points, couple: bool) -> Way {
+    let end = if dir > 0.0 { p.sim.cars[0] } else { p.sim.cars[p.sim.n - 1] }
+    let stuck = Way { what: WAY_CLEAR, dir: -dir, point: 0, gap: 0.0 }
+    let out = Way { what: WAY_GO, dir: dir, point: 0, gap: 0.0 }
+    let standing = false
+    for i in p.sim.n..p.sim.cars.len() {
+        if !p.sim.cars[i].gone {
+            standing = true
+        }
+    }
+    let now = p.sim.pts
+    if !couple && !standing && now.p1 == need.p1 && now.p2 == need.p2 && now.p3 == need.p3 {
+        return out
+    }
+    let s = end.s
+    let road = end.path
+    let walked: f32 = 0.0
+    while walked < limit {
+        let to = wrap_s(s + dir * LOOK)
+        for k in 1..4 {
+            let which = k.to_u32()
+            if crossed(s, to, points_s(which)) && points_at(now, which) != points_at(need, which) && path_after(road, s, to, need) != path_after(road, s, to, now) {
+                if p.sim.occupied(which) {
+                    return stuck
+                }
+                if out.what == WAY_GO {
+                    out.what = WAY_POINTS
+                    out.point = which
+                    out.gap = walked
+                }
+            }
+        }
+        road = path_after(road, s, to, need)
+        s = to
+        walked += LOOK
+        if dir < 0.0 && (road == PATH_A || road == PATH_B) && yard_x(s) - end.half() <= BUFFER_X {
+            return stuck
+        }
+        for i in p.sim.n..p.sim.cars.len() {
+            let c = p.sim.cars[i]
+            if !c.gone {
+                let ahead = gap_s(c.s, s) * dir
+                if ahead > -LOOK && ahead <= end.half() + c.half() + LINK && std.f32.abs(offset_at(road, c.s) - offset_at(c.path, c.s)) < 3.0 {
+                    return if couple && !c.fixed { out } else { stuck }
+                }
+            }
+        }
+    }
+    if couple { stuck } else { out }
+}
+
+/// The way to do the move in hand.
+pub fn Play.way(p: Play) -> Way {
+    let m = p.now()
+    let need = p.sim.pts
+    if p.won {
+        return Way { what: WAY_GO, dir: 1.0, point: 0, gap: 0.0 }
+    }
+    if m.kind == MOVE_COUPLE {
+        need.p1 = m.p1
+        if m.p1 {
+            need.p2 = m.p2
+        }
+        return p.look(-1.0, LINE, need, true)
+    }
+    if m.p3 {
+        need.p3 = true
+    }
+    // Just past the mark there is nothing to look for.
+    p.look(1.0, std.f32.max(p.distance(), 0.0), need, false)
+}

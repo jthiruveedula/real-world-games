@@ -1,0 +1,315 @@
+namespace fire
+
+// Driving, parking and ladder controls, all worked the way a child works them.
+
+fn helped_at(n: u32) -> Game {
+    let g = game_new(n + 1)
+    g.stage = 1
+    g.load(n)
+    g.picked = true
+    g.go_to(DRIVE)
+    g
+}
+
+/// Hold Go, with nothing else, and see the engine reach the box.
+fn go_gets_there(mut g: Game) {
+    let h = no_hands()
+    h.go = true
+    let t: f32 = 0.0
+    while g.screen == DRIVE && t < 120.0 {
+        g.tick(h)
+        t += TICK
+    }
+    assert(g.screen == PARK)
+}
+
+fn astray(n: u32, left: bool) {
+    let g = helped_at(n)
+    let h = no_hands()
+    h.go = true
+    h.left = left
+    h.right = !left
+    for _ in 0..4800 {
+        g.tick(h)
+    }
+    go_gets_there(mut g)
+}
+
+test "helped driving gets there after an arrow is held all the way" {
+    for n in 0..LEVELS {
+        astray(n, true)
+        astray(n, false)
+    }
+}
+
+fn mashed(seed: u32) {
+    let g = helped_at(seed % LEVELS)
+    let rng = simkit.rng_seed(seed)
+    let h = no_hands()
+    for k in 0..6000 {
+        if k % 90 == 0 {
+            h.go = rng.range(0.0, 1.0) < 0.6
+            h.back = rng.range(0.0, 1.0) < 0.3
+            h.left = rng.range(0.0, 1.0) < 0.4
+            h.right = rng.range(0.0, 1.0) < 0.4
+        }
+        g.tick(h)
+    }
+    if g.screen == DRIVE {
+        go_gets_there(mut g)
+    }
+}
+
+test "helped driving gets there after any muddle of buttons" {
+    for seed in 1..61 {
+        mashed(seed.to_u32())
+    }
+}
+
+/// The engine never jumps or spins in one step while it comes to rest.
+fn eased(n: u32) {
+    let g = helped_at(n)
+    let h = no_hands()
+    h.go = true
+    let was = simkit.v3(g.engine.x, g.engine.yaw, g.engine.z)
+    for _ in 0..14400 {
+        g.tick(h)
+        let dx = g.engine.x - was.x
+        let dz = g.engine.z - was.z
+        assert(std.f32.sqrt(dx * dx + dz * dz) < 0.13)
+        assert(std.f32.abs(simkit.wrap_angle(g.engine.yaw - was.y)) < 0.03)
+        was = simkit.v3(g.engine.x, g.engine.yaw, g.engine.z)
+    }
+    assert(g.screen == PARK)
+    assert(!g.settling && g.off_bay() < 0.05)
+}
+
+test "arrival eases into the box without a jump" {
+    for n in 0..LEVELS {
+        eased(n)
+    }
+}
+
+test "a nine year old may park facing either way" {
+    for n in 0..LEVELS {
+        let g = game_new(3)
+        g.stage = 2
+        g.load(n)
+        g.picked = true
+        g.go_to(DRIVE)
+        let yaw = g.lvl.byaw + simkit.PI
+        g.engine = engine_at(g.lvl.bx - std.f32.sin(yaw) * REAR_BACK, g.lvl.bz - std.f32.cos(yaw) * REAR_BACK, yaw)
+        let x = g.engine.x
+        let z = g.engine.z
+        g.tick(no_hands())
+        assert(g.screen == PARK)
+        assert(std.f32.abs(g.engine.x - x) < 0.05 && std.f32.abs(g.engine.z - z) < 0.05)
+    }
+}
+
+/// Parking with the two pedals only, from 30 m short of the box.
+fn hand_park(n: u32) {
+    let g = game_new(3)
+    g.stage = 2
+    g.load(n)
+    g.picked = true
+    g.go_to(DRIVE)
+    let s = std.f32.sin(g.lvl.byaw)
+    let c = std.f32.cos(g.lvl.byaw)
+    let at = g.stop_at()
+    g.engine = engine_at(at.x - s * 14.0, at.z - c * 14.0, g.lvl.byaw)
+    let t: f32 = 0.0
+    while g.screen == DRIVE && t < 40.0 {
+        let short = (at.x - g.engine.x) * s + (at.z - g.engine.z) * c
+        let h = no_hands()
+        if short > 0.6 + g.engine.v * g.engine.v * 0.17 && g.engine.v < 4.0 {
+            h.go = true
+        } else if g.engine.v > 0.0 {
+            h.back = true
+        }
+        g.tick(h)
+        t += TICK
+    }
+    assert(g.screen == PARK)
+}
+
+test "a nine year old can park every call with the pedals" {
+    for n in 0..LEVELS {
+        hand_park(n)
+    }
+}
+
+test "the arrows steer the way they point, and the other way round backwards" {
+    let g = game_new(3)
+    g.stage = 2
+    g.picked = true
+    g.go_to(DRIVE)
+    g.engine = engine_at(0.0, -20.0, 0.0)
+    let h = no_hands()
+    h.go = true
+    h.left = true
+    for _ in 0..180 {
+        g.tick(h)
+    }
+    // Facing +z, +x is on the left, so a left turn raises the heading.
+    assert(g.engine.yaw > 0.1 && g.engine.x > 0.0)
+    g.engine = engine_at(0.0, -20.0, 0.0)
+    h = no_hands()
+    h.back = true
+    h.left = true
+    for _ in 0..360 {
+        g.tick(h)
+        assert(g.engine.v < 3.2)
+    }
+    assert(g.engine.dir < 0.0)
+    assert(g.engine.yaw < -0.1)
+}
+
+test "braking hard dips the nose" {
+    let e = engine_at(0.0, 0.0, 0.0)
+    e.v = 9.0
+    let most: f32 = 0.0
+    for _ in 0..120 {
+        e.step(gas(0.0, 1.0, 0.0))
+        most = std.f32.max(most, e.pitch)
+    }
+    assert(most > 0.01)
+}
+
+test "bumping a wall says so" {
+    let g = game_new(9)
+    g.stage = 2
+    g.picked = true
+    g.go_to(DRIVE)
+    g.engine = engine_at(-4.0, -20.0, -simkit.PI * 0.5)
+    let h = no_hands()
+    h.go = true
+    let heard = false
+    for _ in 0..2400 {
+        g.tick(h)
+        if g.boop {
+            heard = true
+        }
+    }
+    assert(heard)
+}
+
+test "the wind carries the water sideways" {
+    let g = game_new(3)
+    g.load(5)
+    g.solid = []
+    let most: f32 = 0.0
+    for _ in 0..120 {
+        g.water.pour(simkit.v3(0.0, 9.0, 0.0), Spray { yaw: 0.0, pitch: 0.2 })
+        g.drops()
+        for i in 0..DROPS {
+            if g.water.drops[i].live {
+                most = std.f32.max(most, g.water.drops[i].p.x)
+            }
+        }
+    }
+    assert(most > 1.0)
+}
+
+test "the ladder buttons move the ladder" {
+    let g = game_new(3)
+    g.stage = 2
+    g.load(0)
+    g.picked = true
+    g.go_to(PARK)
+    g.raise()
+    for _ in 0..960 {
+        g.tick(no_hands())
+    }
+    let elev = g.ladder.elev
+    let slew = g.ladder.slew
+    let ext = g.ladder.ext
+    let h = no_hands()
+    h.up = true
+    h.left = true
+    h.out = true
+    for _ in 0..240 {
+        g.tick(h)
+    }
+    assert(g.ladder.elev > elev + 0.2)
+    assert(g.ladder.slew > slew + 0.3)
+    assert(g.ladder.ext > ext + 1.0)
+}
+
+fn pressing(code: u32) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.016
+    raw[1] = 667.0
+    raw[2] = 375.0
+    if code != 0 {
+        raw[4] = 1.0
+        raw[5] = code.to_f32()
+    }
+    simkit.read_input(raw)
+}
+
+fn arrow_raises(code: u32) {
+    let w = world_new(3)
+    w.game.stage = 1
+    w.game.load(0)
+    w.game.picked = true
+    w.game.go_to(PARK)
+    w.update(pressing(0))
+    w.update(pressing(0))
+    assert(w.game.screen == PARK)
+    w.update(pressing(code))
+    assert(w.game.screen == SPRAY)
+}
+
+test "the Up arrow and W raise the ladder" {
+    arrow_raises(38)
+    arrow_raises(87)
+}
+
+test "solid scenery stops the engine" {
+    let solid = around(0)
+    let s = stalls()
+    for i in 0..s.len() / 2 {
+        let e = engine_at(s[i * 2], s[i * 2 + 1], 0.0)
+        assert(e.collide(solid))
+    }
+    let t = trees()
+    for i in 0..t.len() {
+        let e = engine_at(t[i].x, t[i].z, 0.0)
+        assert(e.collide(solid))
+    }
+}
+
+fn inside(p: simkit.V3, b: Block) -> bool { p.x > b.x0 && p.x < b.x1 && p.z > b.z0 && p.z < b.z1 && p.y < b.h }
+
+test "the chase camera is never inside a wall or a tree" {
+    let solid = around(0)
+    let rng = simkit.rng_seed(5)
+    for _ in 0..400 {
+        let at = simkit.v3(rng.range(-55.0, 55.0), 2.0, rng.range(-45.0, 40.0))
+        let a = rng.range(0.0, simkit.TAU)
+        let probe = engine_at(at.x, at.z, 0.0)
+        if probe.collide(solid) {
+            continue
+        }
+        let eye = clear_eye(simkit.v3(at.x + std.f32.sin(a) * 12.0, 5.0, at.z + std.f32.cos(a) * 12.0), at, solid)
+        for i in 0..solid.len() {
+            if inside(eye, solid[i]) {
+                std.test.assert_eq("at ${at.x} ${at.z} eye ${eye.x} ${eye.y} ${eye.z} block ${i} ${solid[i].x0} ${solid[i].x1} ${solid[i].z0} ${solid[i].z1} ${solid[i].h}", "", "in")
+            }
+        }
+    }
+}
+
+test "a pedal pressed while the picking key is still down is not ignored" {
+    let w = world_new(3)
+    w.game.stage = 1
+    w.game.load(0)
+    w.game.picked = true
+    w.game.go_to(DRIVE)
+    w.locked = true
+    for i in 0..60 {
+        w.update(pressing(38))
+    }
+    assert(w.game.engine.v > 0.5)
+}

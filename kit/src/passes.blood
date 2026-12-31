@@ -1,0 +1,136 @@
+namespace simkit
+
+// The parts of a frame that every game draws the same way, in the order a frame uses them:
+// shadow_pass, lit_begin, mirror_pass (when wet), scene_pass, draw_sky, glow_begin,
+// draw_beam, draw_spray, draw_rain, draw_post, hud_begin.
+
+pub fn aspect_of(inp: Input) -> f32 { inp.width / std.f32.max(inp.height, 1.0) }
+
+/// Widen the view on tall phones so the sides stay in frame.
+pub fn view_fovy(fov: f32, aspect: f32) -> f32 {
+    if aspect < 1.0 { 2.0 * std.f32.atan(std.f32.tan(fov * 0.5) / std.f32.max(aspect, 0.6)) } else { fov }
+}
+
+pub fn view_proj(cam: Camera, fovy: f32, aspect: f32) -> M4 {
+    perspective(fovy, aspect, 0.5, 1400.0).mul(look_at(cam.eye, cam.target))
+}
+
+/// The camera's forward direction, flattened onto the ground.
+pub fn flat_ahead(cam: Camera) -> V3 {
+    let flat = cam.target.sub(cam.eye)
+    v3(flat.x, 0.0, flat.z).norm()
+}
+
+/// Begin the shadow map. Draw every caster after this, setting `U_MODEL` as needed.
+pub fn shadow_pass(mut d: Draw, mut out: [f32], light: M4) {
+    d.pass(mut out, 1, SHADOW_SIZE, SHADOW_SIZE, 0)
+    d.state(mut out, true, true, 0, 0)
+    d.program(mut out, PROG_DEPTH)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.matrix(mut out, U_MODEL, m4_identity())
+}
+
+/// Set up the lit program: shadow, sky light, sun, time and wetness.
+pub fn lit_begin(mut d: Draw, mut out: [f32], light: M4, harmonics: Vec<V3>, time: f32, wet: f32) {
+    lit_begin_with(mut d, mut out, evening(), light, harmonics, time, wet)
+}
+
+pub fn lit_begin_with(mut d: Draw, mut out: [f32], look: Look, light: M4, harmonics: Vec<V3>, time: f32, wet: f32) {
+    d.program(mut out, PROG_LIT)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.sampler(mut out, U_SHADOW, 0)
+    d.sampler(mut out, U_ENV, 1)
+    d.vec3s(mut out, U_SH, harmonics)
+    d.vec3(mut out, U_SUN, look.sun.norm())
+    d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
+    d.float(mut out, U_TIME, time)
+    d.float(mut out, U_WET, wet)
+}
+
+/// Begin the upside-down picture for the wet-road mirror.
+pub fn mirror_pass(mut d: Draw, mut out: [f32], inp: Input) {
+    let shrink = std.f32.min(1.0, MIRROR_MAX / std.f32.max(inp.width, inp.height))
+    // The picture must not be read while it is being drawn: point the sampler elsewhere.
+    d.sampler(mut out, U_REFL, 1)
+    d.float(mut out, U_CLIP, MIRROR_CLIP)
+    d.pass(mut out, 2, (inp.width * shrink).to_u32_sat(), (inp.height * shrink).to_u32_sat(), 0)
+    d.state(mut out, true, true, 0, 2)
+}
+
+/// Begin the picture that is shown. Call even when dry: it points the mirror sampler somewhere safe.
+pub fn scene_pass(mut d: Draw, mut out: [f32], inp: Input, wet: f32) {
+    d.program(mut out, PROG_LIT)
+    d.sampler(mut out, U_REFL, if wet > 0.001 { 2 } else { 1 })
+    d.float(mut out, U_CLIP, -1000.0)
+    d.pass(mut out, SCENE_UNIT, inp.pixels_wide.to_u32_sat(), inp.pixels_high.to_u32_sat(), SCENE_SAMPLES)
+    d.state(mut out, true, true, 0, 1)
+}
+
+/// The sky, drawn after everything solid so covered pixels are skipped.
+pub fn draw_sky(mut d: Draw, mut out: [f32], cam: Camera, fovy: f32, aspect: f32, time: f32, wet: f32, screen: u32) {
+    draw_sky_with(mut d, mut out, evening(), cam, fovy, aspect, time, wet, screen)
+}
+
+pub fn draw_sky_with(mut d: Draw, mut out: [f32], look: Look, cam: Camera, fovy: f32, aspect: f32, time: f32, wet: f32, screen: u32) {
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v3(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let th = std.f32.tan(fovy * 0.5)
+    d.state(mut out, true, false, 0, 0)
+    d.program(mut out, PROG_SKY)
+    d.vec3(mut out, U_RIGHT, right.scale(th * aspect))
+    d.vec3(mut out, U_UP, up.scale(th))
+    d.vec3(mut out, U_FWD, back.scale(-1.0))
+    d.vec3(mut out, U_SUN, look.sun.norm())
+    d.float(mut out, U_TIME, time)
+    d.float(mut out, U_WET, wet)
+    d.mesh(mut out, screen)
+}
+
+/// Begin halos and light pools. Draw glow meshes after this, setting `U_MODEL`.
+pub fn glow_begin(mut d: Draw, mut out: [f32], vp: M4, eye: V3, time: f32, clip: f32, front: f32, back: f32, around: f32) {
+    d.state(mut out, true, false, 2, 0)
+    d.program(mut out, PROG_GLOW)
+    d.matrix(mut out, U_VP, vp)
+    d.vec3(mut out, U_CAM, eye)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(time, 600.0))
+    d.float(mut out, U_CLIP, clip)
+    d.vec4(mut out, U_TINT, front, back, around, 1.0)
+    d.matrix(mut out, U_MODEL, m4_identity())
+}
+
+/// A lighthouse beam in colour `ink`, hidden by anything nearer than its far side.
+pub fn draw_beam(mut d: Draw, mut out: [f32], vp: M4, model: M4, eye: V3, time: f32, ink: V3, strength: f32, mesh: u32) {
+    d.state(mut out, true, false, 2, 2)
+    d.program(mut out, PROG_BEAM)
+    d.matrix(mut out, U_VP, vp)
+    d.matrix(mut out, U_MODEL, model)
+    d.vec3(mut out, U_CAM, eye)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(time, 600.0))
+    d.vec4(mut out, U_TINT, ink.x, ink.y, ink.z, strength)
+    d.mesh(mut out, mesh)
+}
+
+/// Spray behind two wheels. `vel` is (-sideways, 0, forward) and `axle` (half track, 0, rear axle z).
+pub fn draw_spray(mut d: Draw, mut out: [f32], vp: M4, eye: V3, model: M4, vel: V3, axle: V3, time: f32, amount: f32, mesh: u32) {
+    d.state(mut out, true, false, 1, 0)
+    d.program(mut out, PROG_SPRAY)
+    d.matrix(mut out, U_VP, vp)
+    d.matrix(mut out, U_MODEL, model)
+    d.vec3(mut out, U_CAM, eye)
+    d.vec3(mut out, U_VEL, vel)
+    d.vec3(mut out, U_AXLE, axle)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(time, 600.0))
+    d.float(mut out, U_WET, amount)
+    d.mesh(mut out, mesh)
+}
+
+pub fn draw_rain(mut d: Draw, mut out: [f32], vp: M4, eye: V3, time: f32, wet: f32, mesh: u32) {
+    d.state(mut out, true, false, 1, 0)
+    d.program(mut out, PROG_RAIN)
+    d.matrix(mut out, U_VP, vp)
+    d.vec3(mut out, U_CAM, eye)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(time, 600.0))
+    d.float(mut out, U_WET, wet)
+    d.mesh(mut out, mesh)
+}

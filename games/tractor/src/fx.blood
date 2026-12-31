@@ -1,0 +1,162 @@
+namespace tractor
+
+// Specks in the air and the animals. None of it changes the driving.
+
+pub const SPECK_CLOD: u32 = 0
+pub const SPECK_GRAIN: u32 = 1
+pub const SPECK_SMOKE: u32 = 2
+pub const SPECK_RED: u32 = 3
+pub const SPECK_YELLOW: u32 = 4
+pub const SPECK_BLUE: u32 = 5
+pub const SPECK_SPRAY: u32 = 6
+pub const SPECK_GLINT: u32 = 7
+pub const SPECK_KINDS: u32 = 8
+const SPECK_MOST: u64 = 160
+
+@derive(Copy)
+pub struct Speck { p: simkit.V3, vel: simkit.V3, life: f32, size: f32, kind: u32 }
+
+@derive(Copy)
+pub struct Beast { p: P2, yaw: f32, hop: f32, goal: P2, wait: f32 }
+
+@derive(Copy)
+pub struct Bird { p: simkit.V3, goal: simkit.V3, flap: f32, wait: f32 }
+
+pub struct Life {
+    specks: Vec<Speck>
+    sheep: Vec<Beast>
+    ducks: Vec<Beast>
+    birds: Vec<Bird>
+    rng: simkit.Rng
+}
+
+pub const BIRDS: u32 = 24
+pub const SHEEP: u32 = 5
+pub const DUCKS: u32 = 3
+
+pub fn life_new(seed: u32) -> Life {
+    let rng = simkit.rng_seed(seed + 3)
+    let specks: Vec<Speck> = []
+    let sheep: Vec<Beast> = []
+    let ducks: Vec<Beast> = []
+    let birds: Vec<Bird> = []
+    for i in 0..SHEEP {
+        let at = p2(rng.range(-24.0, -16.0), rng.range(9.0, 22.0))
+        sheep.push(Beast { p: at, yaw: rng.range(-3.0, 3.0), hop: 0.0, goal: at, wait: rng.range(0.5, 4.0) })
+    }
+    for i in 0..DUCKS {
+        let at = p2(POND_X - 2.0 + i.to_f32() * 2.0, POND_Z)
+        ducks.push(Beast { p: at, yaw: 0.0, hop: 0.0, goal: at, wait: 0.0 })
+    }
+    for i in 0..BIRDS {
+        // Most start out of sight above; a few sit along the fences.
+        let at = if i < 6 { v(-14.6 + 29.2 * (i % 2).to_f32(), 0.9, -8.0 + i.to_f32() * 3.0) } else { v(rng.range(-30.0, 30.0), rng.range(14.0, 22.0), rng.range(-10.0, 40.0)) }
+        birds.push(Bird { p: at, goal: at, flap: rng.range(0.0, 6.0), wait: rng.range(0.0, 2.0) })
+    }
+    Life { specks: move specks, sheep: move sheep, ducks: move ducks, birds: move birds, rng: rng }
+}
+
+pub fn Life.puff(mut l: Life, kind: u32, at: simkit.V3, spread: f32, up: f32, size: f32, life: f32) {
+    if l.specks.len() >= SPECK_MOST {
+        return
+    }
+    let vel = v(l.rng.range(-spread, spread), l.rng.range(up * 0.5, up), l.rng.range(-spread, spread))
+    l.specks.push(Speck { p: at, vel: vel, life: life * l.rng.range(0.7, 1.2), size: size * l.rng.range(0.7, 1.3), kind: kind })
+}
+
+pub fn Life.throw(mut l: Life, kind: u32, from: simkit.V3, to: simkit.V3, secs: f32) {
+    if l.specks.len() >= SPECK_MOST {
+        return
+    }
+    let d = to.sub(from)
+    let j = v(l.rng.range(-0.25, 0.25), l.rng.range(-0.2, 0.2), l.rng.range(-0.25, 0.25))
+    let vel = v(d.x / secs + j.x, d.y / secs + 4.5 * secs + j.y, d.z / secs + j.z)
+    l.specks.push(Speck { p: from, vel: vel, life: secs, size: 0.13, kind: SPECK_GRAIN })
+}
+
+/// Move the specks and animals on. `tool` is where birds like to follow, when working.
+pub fn Life.step(mut l: Life, dt: f32, truck: Truck, follow: bool, party: f32, time: f32) {
+    let kept: Vec<Speck> = []
+    for s in l.specks {
+        let p = s.p.add(s.vel.scale(dt))
+        let fall: f32 = if s.kind == SPECK_SMOKE { -0.6 } else if s.kind == SPECK_GLINT { 0.0 } else if s.kind >= SPECK_RED && s.kind <= SPECK_BLUE { 2.5 } else { 9.0 }
+        let vel = v(s.vel.x, s.vel.y - fall * dt, s.vel.z)
+        let life = s.life - dt
+        if life > 0.0 && p.y > -0.1 {
+            kept.push(Speck { p: p, vel: vel, life: life, size: if s.kind == SPECK_SMOKE { s.size + dt * 0.35 } else { s.size }, kind: s.kind })
+        }
+    }
+    l.specks = move kept
+    let near = truck.rear().add(fwd(truck.yaw).scale(1.2))
+    for i in 0..SHEEP {
+        let b = l.sheep[i.to_u64()]
+        let away = b.p.sub(near)
+        let d = away.len()
+        if d < 4.0 {
+            b.goal = b.p.add(away.scale(3.0 / std.f32.max(d, 0.3)))
+            b.wait = 3.0
+        }
+        b.wait -= dt
+        if b.wait < 0.0 {
+            b.goal = p2(l.rng.range(-26.0, -16.0), l.rng.range(8.0, 24.0))
+            b.wait = l.rng.range(4.0, 9.0)
+        }
+        let to = b.goal.sub(b.p)
+        let far = to.len()
+        if far > 0.2 {
+            let speed: f32 = if d < 5.0 { 2.2 } else { 0.5 }
+            b.p = b.p.add(to.scale(std.f32.min(speed * dt / far, 1.0)))
+            b.yaw = simkit.lerp_angle(b.yaw, std.f32.atan2(to.x, to.z), std.f32.min(1.0, dt * 4.0))
+            b.hop = std.f32.abs(std.f32.sin(time * 9.0 + i.to_f32())) * 0.06 * speed
+        } else {
+            b.hop = 0.0
+        }
+        if party > 0.0 {
+            b.hop = std.f32.abs(std.f32.sin(time * 6.0 + i.to_f32() * 1.3)) * 0.5
+        }
+        l.sheep[i.to_u64()] = b
+    }
+    for i in 0..DUCKS {
+        let b = l.ducks[i.to_u64()]
+        let a = time * 0.25 + i.to_f32() * 2.1
+        let r = 2.2 + 0.8 * i.to_f32() * 0.6
+        let next = p2(POND_X + std.f32.cos(a) * r, POND_Z + std.f32.sin(a) * r)
+        b.yaw = std.f32.atan2(next.x - b.p.x, next.z - b.p.z)
+        b.p = next
+        b.hop = if party > 0.0 { std.f32.abs(std.f32.sin(time * 7.0 + i.to_f32())) * 0.4 } else { std.f32.sin(time * 3.0 + i.to_f32()) * 0.02 }
+        l.ducks[i.to_u64()] = b
+    }
+    for i in 0..BIRDS {
+        let b = l.birds[i.to_u64()]
+        b.wait -= dt
+        if party > 0.0 {
+            let t = party + i.to_f32() * 0.09
+            let a = t * 1.7 + i.to_f32() * 0.55
+            let r = 3.0 + t * 0.8
+            b.goal = v(truck.x + std.f32.cos(a) * r, 1.0 + t * 1.1, truck.z + std.f32.sin(a) * r)
+            b.wait = 1.0
+        } else if follow && b.wait < 0.0 && i < 16 {
+            // Drop onto the furrow somewhere behind the tool.
+            let back = truck.rear().sub(fwd(truck.yaw).scale(l.rng.range(2.8, 8.0))).add(side(truck.yaw).scale(l.rng.range(-1.7, 1.7)))
+            b.goal = v(back.x, 0.2, back.z)
+            b.wait = l.rng.range(1.6, 3.6)
+        } else if b.wait < -3.0 {
+            b.goal = if i < 6 { v(-14.6 + 29.2 * (i % 2).to_f32(), 0.9, -8.0 + i.to_f32() * 3.0) } else { v(l.rng.range(-28.0, 28.0), l.rng.range(7.0, 16.0), l.rng.range(-24.0, 30.0)) }
+            b.wait = l.rng.range(1.0, 5.0)
+        }
+        // Birds on the ground rise out of the tractor's way.
+        if b.p.y < 1.0 && p2(b.p.x, b.p.z).sub(near).len() < 2.6 {
+            b.goal = v(b.p.x + l.rng.range(-4.0, 4.0), 3.5, b.p.z - l.rng.range(1.0, 5.0))
+            b.wait = 1.4
+        }
+        let to = b.goal.sub(b.p)
+        let far = to.len()
+        if far > 0.15 {
+            b.p = b.p.add(to.scale(std.f32.min(std.f32.max(far * 1.6, 3.0) * dt / far, 1.0)))
+            b.flap += dt * 16.0
+        } else {
+            b.flap = 0.0
+        }
+        l.birds[i.to_u64()] = b
+    }
+}

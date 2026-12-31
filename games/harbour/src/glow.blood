@@ -1,0 +1,50 @@
+namespace harbour
+
+// Where the harbour's lamps are: street lamps, the pickup's lamps and the lighthouse lantern.
+
+/// Height of the bulb of a street lamp.
+pub const LAMP_Y: f32 = 4.81
+pub const LANTERN_Y: f32 = 23.5
+
+/// Where the street lamps stand (x and z), shared by the city and its halos.
+pub fn lamp_spots() -> Vec<simkit.V3> {
+    let spots: Vec<simkit.V3> = []
+    for i in 0..15 {
+        spots.push(simkit.v3(-133.0 + i.to_f32() * 19.0, 0.0, 60.0))
+    }
+    for i in 0..6 {
+        let z = -40.0 + i.to_f32() * 16.0
+        spots.push(simkit.v3(-109.6, 0.0, z))
+        spots.push(simkit.v3(109.6, 0.0, z))
+    }
+    spots
+}
+
+/// Everything fixed to the city, in world space.
+pub fn city_glow_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let warm = simkit.v3(1.0, 0.72, 0.38)
+    for spot in lamp_spots() {
+        let at = simkit.v3(spot.x, LAMP_Y, spot.z)
+        simkit.glow_quad(mut m, at, 1.7, warm, 0.55, simkit.HALO, 0.0)
+        simkit.glow_quad(mut m, simkit.v3(spot.x, 0.13, spot.z), 4.6, warm, 0.20, simkit.POOL, 0.0)
+    }
+    let lantern = simkit.v3(-92.0, LANTERN_Y, 116.0)
+    simkit.glow_quad(mut m, lantern, 4.0, simkit.v3(1.0, 0.85, 0.55), 0.90, simkit.PULSE, 0.0)
+    simkit.glow_quad(mut m, lantern, 11.0, simkit.v3(1.0, 0.80, 0.50), 0.28, simkit.PULSE, 0.0)
+    m
+}
+
+/// The pickup's lamps, in the truck's own frame.
+pub fn car_glow_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        simkit.glow_quad(mut m, simkit.v3(s * 0.76, 0.99, 2.38), 0.75, simkit.v3(1.0, 0.90, 0.66), 0.80, simkit.HALO, 1.0)
+        simkit.glow_quad(mut m, simkit.v3(s * 0.905, 1.15, -2.52), 0.42, simkit.v3(1.0, 0.12, 0.06), 0.55, simkit.HALO, -1.0)
+    }
+    m
+}
+
+/// Tail lamps burn brighter while the brakes are on.
+pub fn tail_gain(braking: bool) -> f32 { if braking { 2.1 } else { 1.0 } }

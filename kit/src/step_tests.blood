@@ -1,0 +1,11 @@
+namespace simkit
+test "a stalled frame cannot snowball and leftovers blend" {
+    let s = steps_new(0.01)
+    s.add(3.0)
+    let n: u32 = 0
+    while s.next() {
+        n += 1
+    }
+    assert(n == 4 || n == 5)
+    assert(s.blend() >= 0.0 && s.blend() < 1.0)
+}

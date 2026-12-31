@@ -1,0 +1,217 @@
+namespace fire
+
+// The engine as a heavy vehicle: a bicycle model for the road and two damped
+// springs for the way its body leans and dips.
+
+pub const TICK: f32 = 0.0083333333
+pub const MASS: f32 = 14000.0
+pub const WHEELBASE: f32 = 5.2
+pub const MAX_STEER: f32 = 0.6632
+pub const STEER_RATE: f32 = 1.0472
+pub const REVERSE_MAX: f32 = 3.0
+
+@derive(Copy)
+pub struct Drive { throttle: f32, brake: f32, steer: f32, vmax: f32 }
+
+@derive(Copy)
+pub struct Engine {
+    /// The middle of the rear axle.
+    x: f32
+    z: f32
+    yaw: f32
+    /// Speed, never negative; `dir` says which way it rolls.
+    v: f32
+    dir: f32
+    brake: f32
+    steer: f32
+    roll: f32
+    rollv: f32
+    pitch: f32
+    pitchv: f32
+    /// How far the wheels have turned.
+    spin: f32
+}
+
+pub fn engine_at(x: f32, z: f32, yaw: f32) -> Engine {
+    Engine { x: x, z: z, yaw: yaw, v: 0.0, dir: 1.0, brake: 0.0, steer: 0.0, roll: 0.0, rollv: 0.0, pitch: 0.0, pitchv: 0.0, spin: 0.0 }
+}
+
+/// One step of a damped spring towards `target`, `hz` swings a second.
+fn spring_v(a: f32, v: f32, target: f32, hz: f32, z: f32) -> f32 {
+    let w = hz * simkit.TAU
+    v + (w * w * (target - a) - 2.0 * z * w * v) * TICK
+}
+
+pub fn Engine.step(mut e: Engine, d: Drive) {
+    e.brake += (d.brake - e.brake) * (1.0 - std.f32.exp(-TICK / 0.25))
+    let v = e.v
+    let push = d.throttle * std.f32.min(36000.0, 220000.0 / std.f32.max(v, 1.0)) * simkit.clampf(d.vmax - v, 0.0, 1.0)
+    let drag: f32 = if v > 0.0 { 0.015 * MASS * 9.81 + 4.0 * v * v } else { 0.0 }
+    let next = std.f32.max(v + (push - 70000.0 * e.brake - drag) / MASS * TICK, 0.0)
+    let along = (next - v) / TICK * e.dir
+    e.v = next
+    let want = simkit.clampf(d.steer, -1.0, 1.0) * MAX_STEER
+    e.steer += simkit.clampf(want - e.steer, -STEER_RATE * TICK, STEER_RATE * TICK)
+    let turn = e.v * std.f32.tan(e.steer) / WHEELBASE
+    let most = 3.5 / std.f32.max(e.v, 0.1)
+    turn = simkit.clampf(turn, -most, most) * e.dir
+    e.yaw = simkit.wrap_angle(e.yaw + turn * TICK)
+    e.x += std.f32.sin(e.yaw) * e.v * e.dir * TICK
+    e.z += std.f32.cos(e.yaw) * e.v * e.dir * TICK
+    let lateral = e.v * e.dir * turn
+    e.rollv = spring_v(e.roll, e.rollv, 0.018 * lateral, 1.1, 0.35)
+    e.roll += e.rollv * TICK
+    e.pitchv = spring_v(e.pitch, e.pitchv, -0.010 * along, 1.4, 0.45)
+    e.pitch += e.pitchv * TICK
+    e.spin = std.f32.rem_euclid(e.spin + e.v * e.dir / 0.62 * TICK, simkit.TAU)
+}
+
+pub fn Engine.ahead(e: Engine) -> simkit.V3 { simkit.v3(std.f32.sin(e.yaw), 0.0, std.f32.cos(e.yaw)) }
+
+/// A point `along` metres ahead of the rear axle, on the ground.
+pub fn Engine.point(e: Engine, along: f32) -> simkit.V3 {
+    simkit.v3(e.x + std.f32.sin(e.yaw) * along, 0.0, e.z + std.f32.cos(e.yaw) * along)
+}
+
+/// Push the engine softly out of anything solid and the pond. True if it touched.
+pub fn Engine.collide(mut e: Engine, solid: Vec<Block>) -> bool {
+    let hit = false
+    let r: f32 = 1.4
+    for k in 0..3 {
+        let along: f32 = -0.5 + k.to_f32() * 2.6
+        let px = e.x + std.f32.sin(e.yaw) * along
+        let pz = e.z + std.f32.cos(e.yaw) * along
+        let dx: f32 = 0.0
+        let dz: f32 = 0.0
+        for i in 0..solid.len() {
+            let b = solid[i]
+            let nx = simkit.clampf(px, b.x0, b.x1)
+            let nz = simkit.clampf(pz, b.z0, b.z1)
+            let ox = px - nx
+            let oz = pz - nz
+            let far = std.f32.sqrt(ox * ox + oz * oz)
+            if far < r {
+                if far > 0.001 {
+                    dx += ox / far * (r - far)
+                    dz += oz / far * (r - far)
+                } else {
+                    // Right inside: leave by the nearest side.
+                    let left = px - b.x0
+                    let right = b.x1 - px
+                    let low = pz - b.z0
+                    let high = b.z1 - pz
+                    let least = std.f32.min(std.f32.min(left, right), std.f32.min(low, high))
+                    if least == left {
+                        dx -= left + r
+                    } else if least == right {
+                        dx += right + r
+                    } else if least == low {
+                        dz -= low + r
+                    } else {
+                        dz += high + r
+                    }
+                }
+            }
+        }
+        let ox = px - POND_X
+        let oz = pz - POND_Z
+        let far = std.f32.sqrt(ox * ox + oz * oz)
+        if far < POND_R + r && far > 0.001 {
+            dx += ox / far * (POND_R + r - far)
+            dz += oz / far * (POND_R + r - far)
+        }
+        if dx != 0.0 || dz != 0.0 {
+            e.x += dx
+            e.z += dz
+            hit = true
+        }
+    }
+    // The edge of the village.
+    let cx = simkit.clampf(e.x, -68.0, 68.0)
+    let cz = simkit.clampf(e.z, -54.0, 54.0)
+    if cx != e.x || cz != e.z {
+        e.x = cx
+        e.z = cz
+        hit = true
+    }
+    if hit {
+        e.v = std.f32.min(e.v, 1.0)
+    }
+    hit
+}
+
+/// How the engine steers itself along a path: where it has got to.
+@derive(Copy)
+pub struct Pursuit { i: u64 }
+
+/// As `track`, but the engine may have gone back the way it came.
+pub fn Pursuit.follow(mut p: Pursuit, path: Path, e: Engine) {
+    p.i = if p.i > 16 { p.i - 16 } else { 0 }
+    let from = p.i
+    let last = path.p.len() - 1
+    let far: f32 = 1000000.0
+    for i in from..std.num.min(from + 32, last) + 1 {
+        let dx = path.p[i].x - e.x
+        let dz = path.p[i].z - e.z
+        let d = dx * dx + dz * dz
+        if d < far {
+            far = d
+            p.i = i
+        }
+    }
+}
+
+/// Move `p` on to the nearest path point ahead of the rear axle.
+pub fn Pursuit.track(mut p: Pursuit, path: Path, e: Engine) {
+    let last = path.p.len() - 1
+    let best = p.i
+    let far: f32 = 1000000.0
+    let to = std.num.min(p.i + 16, last)
+    for i in p.i..to + 1 {
+        let dx = path.p[i].x - e.x
+        let dz = path.p[i].z - e.z
+        let d = dx * dx + dz * dz
+        if d < far {
+            far = d
+            best = i
+        }
+    }
+    p.i = best
+}
+
+pub fn Pursuit.left(p: Pursuit, path: Path) -> f32 { (path.p.len() - 1 - p.i).to_f32() * PATH_STEP }
+
+/// The steering, -1 to 1, that keeps on the path.
+pub fn Pursuit.steer(p: Pursuit, path: Path, e: Engine) -> f32 {
+    let look = 4.0 + 0.45 * e.v
+    let ahead = (look / PATH_STEP).to_u32_sat().to_u64()
+    let last = path.p.len() - 1
+    let t = path.p[std.num.min(p.i + ahead, last)]
+    // Past the end, keep aiming down the last stretch.
+    if p.i + ahead > last {
+        let u = path.p[last].sub(path.p[last - 8]).norm()
+        t = path.p[last].add(u.scale((p.i + ahead - last).to_f32() * PATH_STEP))
+    }
+    let dx = t.x - e.x
+    let dz = t.z - e.z
+    let far = std.f32.max(std.f32.sqrt(dx * dx + dz * dz), 1.0)
+    let alpha = simkit.wrap_angle(std.f32.atan2(dx, dz) - e.yaw)
+    // Facing the wrong way: full lock until the road is ahead again.
+    if std.f32.abs(alpha) > 1.75 {
+        return if alpha < 0.0 { -1.0 } else { 1.0 }
+    }
+    simkit.clampf(std.f32.atan(2.0 * WHEELBASE * std.f32.sin(alpha) / far) / MAX_STEER, -1.0, 1.0)
+}
+
+/// The fastest sensible speed here: slow for bends and to stop at the end.
+pub fn Pursuit.limit(p: Pursuit, path: Path, vmax: f32) -> f32 {
+    let top = vmax
+    let last = path.p.len() - 1
+    for i in p.i..std.num.min(p.i + 24, last) {
+        if path.bend[i] {
+            let gap = (i - p.i).to_f32() * PATH_STEP
+            top = std.f32.min(top, std.f32.sqrt(25.0 + 3.0 * gap))
+        }
+    }
+    std.f32.min(top, std.f32.sqrt(3.0 * p.left(path) + 0.04))
+}

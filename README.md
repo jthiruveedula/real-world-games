@@ -10,8 +10,21 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **139.4 KB** (budget 300 KB). The page measures and
+Module size: **143.1 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
+
+## Other games on the same kit
+
+| Game | Folder | Module | Notes |
+| --- | --- | --- | --- |
+| Mountain Train | `games/train/` | 203.3 KB | [docs/train.md](docs/train.md) |
+| Harbour Pilot | `games/boat/` | 199.7 KB | [docs/boat.md](docs/boat.md) |
+| Farm Day | `games/tractor/` | 220.5 KB | [docs/tractor.md](docs/tractor.md) |
+| Little Airfield | `games/plane/` | 192.4 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 213.1 KB | [docs/fire.md](docs/fire.md) |
+
+Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
+tried on a real phone or tablet yet; each page of notes lists what is unproven.
 
 ## Build
 
@@ -28,11 +41,11 @@ Needs:
 
 ```sh
 git clone <this repository> harbour-run && cd harbour-run
-BLOOD_WASM_LD=/path/to/wasm-ld ./build.sh
+BLOOD_WASM_LD=/path/to/wasm-ld ./build.sh          # ./build.sh sample builds the sample
 python3 -m http.server 4193 --bind 127.0.0.1 -d build
 ```
 
-Then open <http://127.0.0.1:4193/>. `build/index.html` is self-contained.
+Then open <http://127.0.0.1:4193/>. `build/index.html` is self-contained; each game is also at `build/<game>/index.html`.
 
 ## Test
 
@@ -65,14 +78,13 @@ windows.
 
 | Folder | Holds |
 | --- | --- |
-| `src/engine` | maths, meshes, draw list, shaders, cameras, input, HUD, post-processing, game loop, exports |
-| `src/vehicle` | pickup model, pose and tyre physics |
-| `src/city` | road loop, buildings, street furniture, marina, delivery round |
-| `src/traffic` | traffic cars, pedestrians, boats |
-| `src/weather` | sky, sun shadows, image-based lighting, rain and road mirror, tyre spray, lamp glow, lighthouse beam |
-| `src/audio` | sound synthesis and the mix |
-| `host-shim` | the page and the JavaScript host |
+| `kit/` | shared package `simkit`: maths, meshes, draw list, shaders, cameras, input, post-processing, fixed step, sky, light, shadow, rain, spray, glow, beam, sound helpers |
+| `games/harbour/` | Harbour Run: world, vehicle, city, traffic, water, sounds |
+| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/` | the five games listed above |
+| `games/sample/` | the smallest game on the kit, to copy |
+| `host-shim/` | the page and the JavaScript host, shared by all games |
 
+To start another game on the kit, read [docs/KIT.md](docs/KIT.md).
 See [docs/LAYERS.md](docs/LAYERS.md) for how it was built up.
 
 ## What stays in JavaScript

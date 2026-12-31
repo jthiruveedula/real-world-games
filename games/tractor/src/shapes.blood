@@ -1,0 +1,55 @@
+namespace tractor
+
+// Small shape builders shared by the models.
+
+pub fn v(x: f32, y: f32, z: f32) -> simkit.V3 { simkit.v3(x, y, z) }
+
+fn ball_point(c: simkit.V3, rx: f32, ry: f32, rz: f32, lat: f32, lon: f32) -> simkit.V3 {
+    let k = std.f32.cos(lat)
+    v(c.x + rx * k * std.f32.cos(lon), c.y + ry * std.f32.sin(lat), c.z + rz * k * std.f32.sin(lon))
+}
+
+/// A rounded lump: an ellipsoid of `rings` bands and `sides` slices, flat shaded.
+pub fn ball(mut m: simkit.Mesh, c: simkit.V3, rx: f32, ry: f32, rz: f32, rings: u32, sides: u32, mat: simkit.Mat) {
+    for i in 0..rings {
+        let a = -1.5708 + i.to_f32() / rings.to_f32() * simkit.PI
+        let b = -1.5708 + (i + 1).to_f32() / rings.to_f32() * simkit.PI
+        for k in 0..sides {
+            let p = k.to_f32() / sides.to_f32() * simkit.TAU
+            let q = (k + 1).to_f32() / sides.to_f32() * simkit.TAU
+            if i > 0 {
+                m.tri(ball_point(c, rx, ry, rz, a, p), ball_point(c, rx, ry, rz, b, q), ball_point(c, rx, ry, rz, a, q), mat)
+            }
+            if i + 1 < rings {
+                m.tri(ball_point(c, rx, ry, rz, a, p), ball_point(c, rx, ry, rz, b, p), ball_point(c, rx, ry, rz, b, q), mat)
+            }
+        }
+    }
+}
+
+/// A flat ring or disc on the ground.
+pub fn flat_ring(mut m: simkit.Mesh, c: simkit.V3, inner: f32, outer: f32, sides: u32, mat: simkit.Mat) {
+    for k in 0..sides {
+        let p = k.to_f32() / sides.to_f32() * simkit.TAU
+        let q = (k + 1).to_f32() / sides.to_f32() * simkit.TAU
+        let a = v(c.x + outer * std.f32.cos(p), c.y, c.z + outer * std.f32.sin(p))
+        let b = v(c.x + outer * std.f32.cos(q), c.y, c.z + outer * std.f32.sin(q))
+        let d = v(c.x + inner * std.f32.cos(p), c.y, c.z + inner * std.f32.sin(p))
+        let e = v(c.x + inner * std.f32.cos(q), c.y, c.z + inner * std.f32.sin(q))
+        if inner > 0.001 {
+            m.tri(a, d, e, mat)
+            m.tri(a, e, b, mat)
+        } else {
+            m.tri(c, b, a, mat)
+        }
+    }
+}
+
+/// A square beam from `a` to `b`.
+pub fn beam(mut m: simkit.Mesh, a: simkit.V3, b: simkit.V3, r: f32, mat: simkit.Mat) {
+    let d = b.sub(a)
+    let up = if std.f32.abs(d.y) > std.f32.abs(d.x) + std.f32.abs(d.z) { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }
+    let s = d.cross(up).norm().scale(r)
+    let t = d.cross(s).norm().scale(r)
+    m.hexa(a.sub(s).sub(t), a.add(s).sub(t), a.add(s).add(t), a.sub(s).add(t), b.sub(s).sub(t), b.add(s).sub(t), b.add(s).add(t), b.sub(s).add(t), mat)
+}

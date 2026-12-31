@@ -1,4 +1,4 @@
-// Thin host: load the Blood module, hand it input, replay its draw list on WebGL 2.
+// Thin host, shared by every game: load the Blood module, hand it input, replay its draw list on WebGL 2.
 // No game rules, camera maths or physics live here.
 (async () => {
   const canvas = document.getElementById('view');
@@ -15,18 +15,18 @@
   const alloc = (n) => x.blood_alloc(n, 16) >>> 0;
   const scratch = alloc(65536);
   const text = (len) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, len));
-  const game = x.hr_init(2027);
+  const game = x.sim_init(2027);
 
   const compile = (prog, stage) => {
     const s = gl.createShader(stage ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-    gl.shaderSource(s, text(x.hr_shader(prog, stage, scratch, 65536)).trim().replace(/^ +/gm, ''));
+    gl.shaderSource(s, text(x.sim_shader(prog, stage, scratch, 65536)).trim().replace(/^ +/gm, ''));
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader ' + prog + ':' + stage + ' ' + gl.getShaderInfoLog(s));
     return s;
   };
-  const names = text(x.hr_uniforms(scratch, 65536)).split(' ');
+  const names = text(x.sim_uniforms(scratch, 65536)).split(' ');
   const programs = [];
-  for (let i = 0; i < x.hr_program_count(); i++) {
+  for (let i = 0; i < x.sim_program_count(); i++) {
     const p = gl.createProgram();
     gl.attachShader(p, compile(i, 0));
     gl.attachShader(p, compile(i, 1));
@@ -36,10 +36,10 @@
   }
 
   const meshes = [];
-  for (let i = 0; i < x.hr_mesh_count(game); i++) {
-    const len = x.hr_mesh(game, i, scratch, 0);
+  for (let i = 0; i < x.sim_mesh_count(game); i++) {
+    const len = x.sim_mesh(game, i, scratch, 0);
     const at = alloc(len * 4 || 4);
-    x.hr_mesh(game, i, at, len);
+    x.sim_mesh(game, i, at, len);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -57,9 +57,9 @@
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   let levels = 0;
-  for (let len; (len = x.hr_env(levels, scratch, 0)); levels++) {
+  for (let len; (len = x.sim_env(levels, scratch, 0)); levels++) {
     const at = alloc(len * 4);
-    x.hr_env(levels, at, len);
+    x.sim_env(levels, at, len);
     const w = Math.sqrt(len * 2 / 3);
     gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
     x.blood_free(at, len * 4, 16);
@@ -71,23 +71,23 @@
 
   // Sound: Blood makes the samples and the mix; the host only plays them.
   // Audio may not start until the player has done something, and stops while the tab is hidden.
-  const mute = document.getElementById('mute'), mixAt = alloc(64);
+  const mute = document.getElementById('mute'), mixAt = alloc(256);
   let audio = null, tapped = false;
   const wake = () => {
     if (audio) { if (!document.hidden && audio.ctx.state !== 'running') audio.ctx.resume(); return; }
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     const ctx = new Context();
-    x.hr_sound_info(scratch, 16);
-    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 16);
+    x.sim_sound_info(scratch, 64);
+    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
     const master = ctx.createGain();
     master.gain.value = 0;
     master.connect(ctx.destination);
     const voices = [];
     for (let id = 0; id < count; id++) {
-      const len = x.hr_sound(id, scratch, 0);
+      const len = x.sim_sound(id, scratch, 0);
       const at = alloc(len * 4);
-      x.hr_sound(id, at, len);
+      x.sim_sound(id, at, len);
       const buffer = ctx.createBuffer(1, len, rate);
       buffer.copyToChannel(new Float32Array(x.memory.buffer, at, len), 0);
       x.blood_free(at, len * 4, 16);
@@ -104,17 +104,19 @@
       }
       voices.push(voice);
     }
-    audio = window.harbour.audio = { ctx, master, voices };
+    audio = window.sim.audio = { ctx, master, voices };
   };
   const hear = () => {
-    const n = x.hr_mix(game, mixAt, 16);
+    const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
     const mix = new Float32Array(x.memory.buffer, mixAt, n), now = audio.ctx.currentTime;
     audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
+    // After the voices come the start flags, one for each one-shot voice in id order.
+    let flag = 1 + audio.voices.length * 2;
     audio.voices.forEach((v, i) => {
       v.gain.gain.setTargetAtTime(mix[1 + i * 2], now, 0.05);
       if (v.source) v.source.playbackRate.setTargetAtTime(mix[2 + i * 2], now, 0.05);
-      else if (mix[n - 1]) {
+      else if (mix[flag++]) {
         const once = audio.ctx.createBufferSource();
         once.buffer = v.buffer;
         once.connect(v.gain);
@@ -129,19 +131,21 @@
 
   const keys = new Set();
   const pointers = new Map();
+  // Released since the last frame: kept until one frame has read them, so a quick tap counts.
+  const lifted = new Set(), released = new Set();
   let touch = matchMedia('(pointer: coarse)').matches;
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
-  addEventListener('keydown', (e) => { if (e.metaKey) return; keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
+  addEventListener('keydown', (e) => { if (e.metaKey) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
-  addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else keys.delete(keyOf(e)); });
+  addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
   addEventListener('blur', () => { keys.clear(); pointers.clear(); });
-  const put = (e) => { pointers.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'touch') touch = true; };
+  const put = (e) => { lifted.delete(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'touch') touch = true; };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); put(e); });
   canvas.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) put(e); });
-  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => pointers.delete(e.pointerId));
+  for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (pointers.has(e.pointerId)) lifted.add(e.pointerId); });
   addEventListener('contextmenu', (e) => e.preventDefault());
 
   const INPUT = 32, OUT = 32768;
@@ -254,9 +258,29 @@
   };
 
   const hud = document.getElementById('hud'), textAt = alloc(256), decoder = new TextDecoder();
+  // A game with buttons of its own says where their words go; Blood draws the discs under them.
+  const labels = document.getElementById('labels'), panel = document.getElementById('panel');
+  const labelAt = x.sim_labels ? alloc(2048) : 0;
+  const label = (w, h) => {
+    const n = x.sim_labels(game, w, h, labelAt, 2048);
+    const lines = decoder.decode(new Uint8Array(x.memory.buffer, labelAt, n)).split('\n').filter(Boolean);
+    while (labels.children.length > lines.length) labels.lastChild.remove();
+    while (labels.children.length < lines.length) labels.appendChild(document.createElement('span'));
+    // The text panel stops short of any button in the top right.
+    let edge = w;
+    lines.forEach((line, i) => {
+      const [bx, by, r, ...words] = line.split('\t');
+      const span = labels.children[i];
+      span.style.left = Number(bx) + 'px';
+      span.style.top = Number(by) + 'px';
+      if (span.textContent !== words.join(' ')) span.textContent = words.join(' ');
+      if (Number(bx) > w / 2 && Number(by) < h / 3) edge = Math.min(edge, bx - r);
+    });
+    panel.style.maxWidth = edge < w ? edge - 20 + 'px' : '';
+  };
   let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
-  window.harbour = { stats, x, game };
+  window.sim = { stats, x, game };
   let last = 0, running = 0;
 
   const frame = (now) => {
@@ -281,9 +305,13 @@
     input[14] = Math.min(pointers.size, 5);
     let p = 15;
     for (const [id, at] of [...pointers].slice(0, 5)) { input.set([id, at[0], at[1]], p); p += 3; }
+    for (const id of lifted) pointers.delete(id);
+    for (const code of released) keys.delete(code);
+    lifted.clear();
+    released.clear();
     let used = 0;
     try {
-      used = x.hr_frame(game, inAt, INPUT, outAt, OUT);
+      used = x.sim_frame(game, inAt, INPUT, outAt, OUT);
     } catch (err) {
       cancelAnimationFrame(running);
       fail('The game stopped: ' + err.message);
@@ -295,16 +323,17 @@
     stats.frames++;
     if (now - hudAt >= 100) {
       hudAt = now;
-      const n = x.hr_hud(game, touch ? 1 : 0, textAt, 256);
+      const n = x.sim_hud(game, touch ? 1 : 0, textAt, 256);
       hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
-      const m = x.hr_sound_label(game, textAt, 256);
+      const m = x.sim_sound_label(game, textAt, 256);
       mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
+      if (x.sim_labels) label(w, h);
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
       stats.frames = 0;
       stats.since = now;
-      x.hr_stats(game, scratch, 8);
+      x.sim_stats(game, scratch, 8);
       const s = new Float32Array(x.memory.buffer, scratch, 8);
       stats.tris = s[0];
       stats.drawn = s[1];

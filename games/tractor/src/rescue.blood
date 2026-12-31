@@ -1,0 +1,160 @@
+namespace tractor
+
+// Nobody gets stuck. The tractor remembers where it has been; when the driver pushes and
+// nothing moves, it shows which way is free and then tows itself back along its own path,
+// so it never passes through anything it did not drive past on the way in.
+
+@derive(Copy)
+pub struct Crumb { x: f32, z: f32, yaw: f32, trail: f32, good: bool }
+
+const CRUMBS: u32 = 128
+const TOW_SPEED: f32 = 2.5
+/// Metres a tow ends from where it began, at the least.
+const TOW_FAR: f32 = 3.5
+/// Metres from the last resting mark that count as getting somewhere.
+const PROGRESS: f32 = 3.0
+/// Pushing this long with nothing moving brings the arrow out.
+const CUE_AFTER: f32 = 2.0
+
+pub const STUCK_NO: u32 = 0
+pub const STUCK_GO: u32 = 1
+pub const STUCK_BACK: u32 = 2
+pub const STUCK_HELP: u32 = 3
+pub const STUCK_TOW: u32 = 4
+
+pub struct Rescue {
+    crumbs: Vec<Crumb>
+    top: u32
+    count: u32
+    /// The last place with room both ways.
+    home: Crumb
+    anchor: P2
+    stall: f32
+    /// Something has been in the way since the last resting mark.
+    bumped: bool
+    towing: bool
+}
+
+fn crumb_of(t: Truck, good: bool) -> Crumb { Crumb { x: t.x, z: t.z, yaw: t.yaw, trail: t.trail, good: good } }
+
+pub fn rescue_new() -> Rescue {
+    let t = truck_at(0.0, 0.0, 0.0)
+    let crumbs: Vec<Crumb> = []
+    for _ in 0..CRUMBS {
+        crumbs.push(crumb_of(t, true))
+    }
+    Rescue { crumbs: move crumbs, top: 0, count: 0, home: crumb_of(t, true), anchor: t.rear(), stall: 0.0, bumped: false, towing: false }
+}
+
+/// Start again from where a job begins, which is always clear.
+pub fn Rescue.reset(mut r: Rescue, t: Truck) {
+    r.top = 0
+    r.count = 0
+    r.home = crumb_of(t, true)
+    r.anchor = t.rear()
+    r.stall = 0.0
+    r.bumped = false
+    r.towing = false
+}
+
+fn Rescue.last(r: Rescue) -> Crumb {
+    if r.count == 0 {
+        return r.home
+    }
+    r.crumbs[((r.top + CRUMBS - 1) % CRUMBS).to_u64()]
+}
+
+/// Drop a crumb every 0.4 metres or so.
+pub fn Rescue.record(mut r: Rescue, t: Truck, level: u32) {
+    let c = r.last()
+    if t.rear().sub(p2(c.x, c.z)).len() < 0.4 && std.f32.abs(simkit.wrap_angle(t.yaw - c.yaw)) < 0.12 {
+        return
+    }
+    let good = room_for(t, 1.0, level) >= 0.6 && room_for(t, -1.0, level) >= 0.6 && std.f32.abs(t.jack()) < 0.5
+    let next = crumb_of(t, good)
+    r.crumbs[r.top.to_u64()] = next
+    r.top = (r.top + 1) % CRUMBS
+    r.count = if r.count < CRUMBS { r.count + 1 } else { CRUMBS }
+    if good {
+        r.home = next
+    }
+}
+
+/// Count the time the driver has pushed without getting anywhere: against a wall, with
+/// the trailer folded, or shuffling to and fro after meeting one. Turning circles in the
+/// open never count. Long enough starts a tow; a horse gets a second longer to find the way out alone.
+pub fn Rescue.watch(mut r: Rescue, t: Truck, d: Drive, level: u32, stage: u32) {
+    if t.rear().sub(r.anchor).len() > PROGRESS {
+        r.anchor = t.rear()
+        r.stall = 0.0
+        r.bumped = false
+        return
+    }
+    if std.f32.abs(d.go) <= 0.2 {
+        return
+    }
+    // Against something it counts in full; merely shuffling about counts much less.
+    let way: f32 = if d.go > 0.0 { 1.0 } else { -1.0 }
+    let held = room_for(t, way, level) < 0.4 || (way < 0.0 && std.f32.abs(t.jack()) > JACK_WARN)
+    r.bumped = r.bumped || held
+    if !r.bumped {
+        return
+    }
+    r.stall += if held { TICK } else { TICK * 0.5 }
+    if r.stall > (if stage == HORSE { 4.5 } else { 3.5 }) {
+        r.towing = true
+        r.anchor = t.rear()
+    }
+}
+
+/// Which way the driver should try, for the arrow and the words.
+pub fn Rescue.cue(r: Rescue, t: Truck, level: u32) -> u32 {
+    if r.towing {
+        return STUCK_TOW
+    }
+    if r.stall < CUE_AFTER || std.f32.abs(t.v) > 0.5 {
+        return STUCK_NO
+    }
+    if room_for(t, -1.0, level) > 0.4 && std.f32.abs(t.jack()) < JACK_WARN {
+        return STUCK_BACK
+    }
+    if room_for(t, 1.0, level) > 0.4 {
+        return STUCK_GO
+    }
+    STUCK_HELP
+}
+
+/// One tick of the tow. True when it has finished.
+pub fn Rescue.tow(mut r: Rescue, mut t: Truck) -> bool {
+    let c = r.last()
+    let to = p2(c.x, c.z).sub(t.rear())
+    let dist = to.len()
+    let step = TOW_SPEED * TICK
+    t.v = if to.dot(fwd(t.yaw)) > 0.0 { TOW_SPEED } else { -TOW_SPEED }
+    t.steer = 0.0
+    if dist > step {
+        let f = step / dist
+        t.x += to.x * f
+        t.z += to.z * f
+        t.yaw = simkit.lerp_angle(t.yaw, c.yaw, f)
+        t.trail = simkit.lerp_angle(t.trail, c.trail, f)
+        return false
+    }
+    t.x = c.x
+    t.z = c.z
+    t.yaw = c.yaw
+    t.trail = c.trail
+    let done = r.count == 0 || (c.good && t.rear().sub(r.anchor).len() >= TOW_FAR)
+    if r.count > 0 {
+        r.top = (r.top + CRUMBS - 1) % CRUMBS
+        r.count -= 1
+    }
+    if done {
+        t.v = 0.0
+        r.home = c
+        r.towing = false
+        r.stall = 0.0
+        r.anchor = t.rear()
+    }
+    done
+}

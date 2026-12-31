@@ -1,0 +1,15 @@
+namespace simkit
+test "the beam's faces look outwards, so only its far side is drawn" {
+    let m = beam_mesh()
+    assert(m.triangles() == 64)
+    for t in 0..m.triangles() {
+        let at = t * VERTEX_FLOATS * 3
+        let p = v3(m.v[at], m.v[at + 1], m.v[at + 2])
+        let n = v3(m.v[at + 3], m.v[at + 4], m.v[at + 5])
+        let side = m.v[at + 6]
+        let axis = v3(0.0, -BEAM_DIP, side).norm()
+        // A point well inside the cone lies behind every face.
+        let inside = axis.scale(BEAM_LENGTH * 0.6)
+        assert(n.dot(inside.sub(p)) < 0.0)
+    }
+}

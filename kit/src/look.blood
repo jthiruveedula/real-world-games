@@ -1,0 +1,170 @@
+namespace simkit
+
+// A game's own light and finish. `evening()` is the look written into the kit's shaders;
+// any other look is made by writing its numbers over the evening ones in the shader text,
+// and by handing it to the `_with` form of each call that takes light from the sky.
+
+@derive(Copy)
+pub struct Look {
+    /// Towards the sun; need not be normalised.
+    sun: V3
+    /// Colour and strength of direct sunlight.
+    sunlight: V3
+    zenith: V3
+    mid: V3
+    /// The horizon away from the sun, and towards it.
+    horizon: V3
+    sunward: V3
+    halo: V3
+    /// Light bounced up from the ground.
+    ground: V3
+    cloud: V3
+    cloud_sunlit: V3
+    /// The sun's disc.
+    disc: V3
+    /// Fog thickness; 0.001 is a clear day.
+    haze: f32
+    exposure: f32
+    /// How solid the clouds are, 0 for none.
+    clouds: f32
+    bloom: f32
+    /// Below this brightness nothing blooms (under 1).
+    bloom_from: f32
+    contrast: f32
+    saturation: f32
+    vignette: f32
+    /// The point of the screen, 0 to 1 from the bottom left, that stays sharp when the picture smears.
+    focus_x: f32
+    focus_y: f32
+    /// Half the width of the ground the shadow map covers, in metres.
+    shadow_half: f32
+}
+
+pub fn evening() -> Look {
+    Look { sun: v3(-0.52, 0.27, 0.81), sunlight: v3(2.6, 1.55, 0.85), zenith: v3(0.10, 0.17, 0.42), mid: v3(0.42, 0.34, 0.60), horizon: v3(0.62, 0.44, 0.52), sunward: v3(1.25, 0.56, 0.20), halo: v3(1.3, 0.55, 0.18), ground: v3(0.22, 0.15, 0.13), cloud: v3(0.42, 0.24, 0.40), cloud_sunlit: v3(1.35, 0.55, 0.30), disc: v3(9.0, 5.2, 2.2), haze: 0.0021, exposure: 0.82, clouds: 0.75, bloom: 0.55, bloom_from: BLOOM_FROM, contrast: 0.16, saturation: 1.06, vignette: 0.26, focus_x: 0.5, focus_y: 0.48, shadow_half: SHADOW_HALF }
+}
+
+/// A clear day with a high sun. Start here and change what the game needs.
+pub fn day() -> Look {
+    let l = evening()
+    l.sun = v3(0.45, 0.72, 0.53)
+    l.sunlight = v3(2.3, 2.15, 1.9)
+    l.zenith = v3(0.10, 0.28, 0.72)
+    l.mid = v3(0.34, 0.56, 0.90)
+    l.horizon = v3(0.70, 0.80, 0.92)
+    l.sunward = v3(0.92, 0.90, 0.84)
+    l.halo = v3(0.45, 0.40, 0.30)
+    l.ground = v3(0.22, 0.21, 0.17)
+    l.cloud = v3(0.78, 0.83, 0.93)
+    l.cloud_sunlit = v3(1.20, 1.16, 1.08)
+    l.disc = v3(9.0, 8.4, 7.0)
+    l.haze = 0.0012
+    l.exposure = 0.72
+    l.bloom = 0.30
+    l.bloom_from = 0.92
+    l.contrast = 0.20
+    l.saturation = 1.12
+    l.vignette = 0.12
+    l.focus_y = 0.5
+    l
+}
+
+fn digit(n: u64) -> str {
+    if n == 0 { "0" } else if n == 1 { "1" } else if n == 2 { "2" } else if n == 3 { "3" } else if n == 4 { "4" } else if n == 5 { "5" } else if n == 6 { "6" } else if n == 7 { "7" } else if n == 8 { "8" } else { "9" }
+}
+
+/// A number as GLSL reads it, with six places.
+pub fn glsl_num(value: f32) -> str {
+    let s = ""
+    if value < 0.0 {
+        s.push("-")
+    }
+    let scaled = (std.f32.abs(value) * 1000000.0 + 0.5).to_u32_sat().to_u64()
+    let whole = scaled / 1000000
+    let place: u64 = 1
+    while whole / place >= 10 {
+        place *= 10
+    }
+    while place > 0 {
+        s.push(digit((whole / place) % 10))
+        place /= 10
+    }
+    s.push(".")
+    place = 100000
+    while place > 0 {
+        s.push(digit((scaled / place) % 10))
+        place /= 10
+    }
+    s
+}
+
+pub fn glsl_vec3(v: V3) -> str {
+    let s = "vec3("
+    s.push(glsl_num(v.x))
+    s.push(", ")
+    s.push(glsl_num(v.y))
+    s.push(", ")
+    s.push(glsl_num(v.z))
+    s.push(")")
+    s
+}
+
+/// `text` with `before` + the evening number + `after` rewritten to hold `value`.
+fn set_num(text: str, before: str, old: str, value: f32, after: str) -> str {
+    let from = ""
+    from.push(before)
+    from.push(old)
+    from.push(after)
+    let to = ""
+    to.push(before)
+    to.push(glsl_num(value))
+    to.push(after)
+    std.text.replace(text, from, to)
+}
+
+fn set_vec(text: str, old: str, value: V3) -> str { std.text.replace(text, old, glsl_vec3(value)) }
+
+/// `SKY_GLSL` (`skyColour`, `fogMix`, `finish`) in this look, for a game's own shaders.
+pub fn sky_glsl(look: Look) -> str {
+    let s = set_vec(SKY_GLSL, "vec3(0.10, 0.17, 0.42)", look.zenith)
+    s = set_vec(s, "vec3(0.42, 0.34, 0.60)", look.mid)
+    s = set_vec(s, "vec3(0.62, 0.44, 0.52)", look.horizon)
+    s = set_vec(s, "vec3(1.25, 0.56, 0.20)", look.sunward)
+    s = set_vec(s, "vec3(1.3, 0.55, 0.18)", look.halo)
+    s = set_num(s, "dist * (", "0.0021", look.haze, " +")
+    set_num(s, "c *= ", "0.82", look.exposure, ";")
+}
+
+/// `shader_source` in this look. A game that uses another look answers `sim_shader` with this.
+pub fn shader_source_with(prog: u32, stage: u32, room: str, look: Look) -> str {
+    if stage == 0 || (prog != PROG_LIT && prog != PROG_SKY && prog != PROG_POST) {
+        return shader_source(prog, stage, room)
+    }
+    let s = ""
+    s.push(HEAD)
+    if prog == PROG_LIT {
+        s.push(sky_glsl(look))
+        s.push(room)
+        s.push(set_vec(LIT_FS, "vec3(2.6, 1.55, 0.85)", look.sunlight))
+    } else if prog == PROG_SKY {
+        let sky = set_vec(SKY_FS, "vec3(0.42, 0.24, 0.40)", look.cloud)
+        sky = set_vec(sky, "vec3(1.35, 0.55, 0.30)", look.cloud_sunlit)
+        sky = set_vec(sky, "vec3(9.0, 5.2, 2.2)", look.disc)
+        sky = set_num(sky, "cover * ", "0.75", look.clouds, ",")
+        s.push(sky_glsl(look))
+        s.push(sky)
+    } else {
+        let focus = "vec2("
+        focus.push(glsl_num(look.focus_x))
+        focus.push(", ")
+        focus.push(glsl_num(look.focus_y))
+        focus.push(")")
+        let post = std.text.replace(POST_FS, "vec2(0.5, 0.48)", focus)
+        post = set_num(post, "* ", "0.55", look.bloom, " * (1.0 - c)")
+        post = set_num(post, "c), ", "0.16", look.contrast, ")")
+        post = set_num(post, "c, ", "1.06", look.saturation, ")")
+        post = set_num(post, "c *= 1.0 - ", "0.26", look.vignette, " *")
+        s.push(post)
+    }
+    s
+}

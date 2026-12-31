@@ -1,0 +1,294 @@
+namespace harbour
+
+// Game state, the mesh table and the per-frame draw list.
+
+pub const MESH_BASE: u32 = 0
+pub const MESH_CHUNK: u32 = 1
+pub const MESH_EXTRA: u32 = 21
+pub const MESH_WATER: u32 = 21
+pub const MESH_SKY: u32 = 22
+pub const MESH_BODY: u32 = 23
+pub const MESH_WHEEL: u32 = 24
+pub const MESH_DISC: u32 = 25
+pub const MESH_ARROW: u32 = 26
+pub const MESH_BEACON: u32 = 27
+pub const MESH_PARCEL: u32 = 28
+pub const MESH_TRAFFIC: u32 = 29
+
+pub struct World {
+    city: City
+    extra: Vec<simkit.Mesh>
+    time: f32
+    now: Vehicle
+    before: Vehicle
+    steps: simkit.Steps
+    car: Car
+    rig: simkit.Rig
+    drops: Delivery
+    held: u32
+    was_camera: bool
+    was_reset: bool
+    drawn: u64
+    compact: bool
+    traffic: Traffic
+    harmonics: Vec<simkit.V3>
+    raining: bool
+    wet: f32
+    was_rain: bool
+    rain_id: u32
+    spray_id: u32
+    glow_id: u32
+    car_glow_id: u32
+    beam_id: u32
+    braking: bool
+    sound: Sound
+}
+
+pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
+
+fn start_vehicle() -> Vehicle {
+    let at = loop_at(92.0)
+    let p = at.beside(3.0, 0.0)
+    vehicle_at(p.x, p.z, at.yaw)
+}
+
+pub fn world_new(seed: u32) -> World {
+    let extra: Vec<simkit.Mesh> = []
+    extra.push(water_mesh())
+    extra.push(simkit.screen_mesh())
+    extra.push(pickup_body())
+    extra.push(pickup_wheel())
+    extra.push(simkit.disc_mesh())
+    extra.push(simkit.arrow_mesh())
+    extra.push(beacon_mesh())
+    extra.push(parcel_mesh())
+    traffic_meshes(mut extra)
+    let rain_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(simkit.rain_mesh())
+    let spray_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(simkit.spray_mesh())
+    let glow_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(city_glow_mesh())
+    let car_glow_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(car_glow_mesh())
+    let beam_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(simkit.beam_mesh())
+    let start = start_vehicle()
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new() }
+}
+
+fn water_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let cell: f32 = 5.0
+    let z: f32 = SHORE_Z
+    while z < 215.0 {
+        let x: f32 = -200.0
+        while x < 200.0 {
+            m.floor(x, z, x + cell, z + cell, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+            x += cell
+        }
+        z += cell
+    }
+    // Flat open sea out to the horizon.
+    m.floor(-900.0, 215.0, 900.0, 900.0, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m.floor(-900.0, SHORE_Z, -200.0, 215.0, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m.floor(200.0, SHORE_Z, 900.0, 215.0, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m.floor(-900.0, -600.0, -150.0, SHORE_Z, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m.floor(150.0, -600.0, 900.0, SHORE_Z, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m.floor(-150.0, -600.0, 150.0, -130.0, SEA_Y, simkit.paint(0.1, 0.3, 0.4))
+    m
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    w.compact = simkit.touch_layout(inp)
+    w.time += inp.dt
+    let touches = simkit.read_touches(inp, simkit.ALL_BUTTONS)
+    w.held = touches.held
+    let down = w.held
+    let c = simkit.with_buttons(inp.keys, down)
+    let camera = inp.camera_key || (down & (1 << simkit.BTN_CAMERA)) != 0
+    if camera && !w.was_camera {
+        w.rig.toggle()
+    }
+    w.was_camera = camera
+    let rain = inp.rain_key || (down & (1 << simkit.BTN_RAIN)) != 0
+    if rain && !w.was_rain {
+        w.raining = !w.raining
+    }
+    w.was_rain = rain
+    w.wet = simkit.wetness(w.wet, w.raining, inp.dt)
+    let reset = inp.reset_key || (down & (1 << simkit.BTN_RESET)) != 0
+    if reset && !w.was_reset {
+        // Put the truck back on the road without losing the round.
+        let start = start_vehicle()
+        w.now = start
+        w.before = start
+        w.rig.ready = false
+    }
+    w.was_reset = reset
+    // Fixed ticks, with the leftover time blending the two newest states.
+    w.steps.add(inp.dt)
+    let v = w.now
+    while w.steps.next() {
+        w.before = v
+        v.step(c, w.city.colliders)
+        let ahead = v.forward()
+        let side = v.rightward()
+        w.traffic.step(v.x, v.z, ahead.x * v.u + side.x * v.s, ahead.z * v.u + side.z * v.s)
+        for other in w.traffic.cars {
+            let pose = lane_pose(other.dist, other.dir)
+            v.bump(pose.x + std.f32.sin(pose.yaw), pose.z + std.f32.cos(pose.yaw), AI_RADIUS)
+            v.bump(pose.x - std.f32.sin(pose.yaw), pose.z - std.f32.cos(pose.yaw), AI_RADIUS)
+        }
+        w.drops.visit(v.x, v.z)
+    }
+    w.now = v
+    w.braking = c.back && v.u > 0.3
+    w.car = car_pose(w.before, w.now, w.steps.blend())
+    w.rig.follow(w.car.pos, w.car.yaw, w.now.speed(), inp, touches.free, w.city.colliders, simkit.chase_spec())
+    let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: c.throttle, wet: w.wet, z: w.now.z, delivered: w.drops.done }
+    w.sound.update(inp.mute_key, heard, inp.dt)
+}
+
+pub fn World.camera(w: World) -> simkit.Camera { w.rig.camera(w.now.speed(), simkit.chase_spec()) }
+
+/// Clockwise angle from the camera's forward to the next drop.
+pub fn World.bearing(w: World) -> f32 {
+    let cam = w.camera()
+    let f = cam.target.sub(cam.eye)
+    let t = w.drops.target().sub(w.car.pos)
+    let ahead = t.x * f.x + t.z * f.z
+    let aside = -t.x * f.z + t.z * f.x
+    std.f32.atan2(aside, ahead)
+}
+
+/// Lines of text for the host to show as they are.
+pub fn World.hud_text(w: World, touch: bool) -> str {
+    let kmh = (w.now.speed() * 3.6).to_u32_sat()
+    let t = w.drops.target()
+    let dx = t.x - w.now.x
+    let dz = t.z - w.now.z
+    let metres = std.f32.sqrt(dx * dx + dz * dz).to_u32_sat()
+    let n = w.drops.done
+    let gear: str = if w.now.u < -0.3 { "R" } else { "D" }
+    let s = ""
+    s.push("$kmh km/h  $gear")
+    s.push("\nNext drop $metres m · $n delivered")
+    if !touch && !w.compact && w.time < 14.0 {
+        s.push("\nUp drives · Left and Right steer · Down brakes · Space drift · C camera · T rain · R reset · M mute")
+    }
+    s
+}
+
+/// Everything opaque and lit, as seen through `vp`. Returns the triangles sent.
+fn World.draw_solid(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, eye: simkit.V3, blend: f32) -> u64 {
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, eye)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    d.mesh(mut out, MESH_BASE)
+    let drawn = w.city.base.triangles()
+    for i in 0..w.city.chunks.len() {
+        let m = w.city.chunks[i]
+        if m.v.len() > 0 && simkit.sphere_visible(vp, simkit.v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
+            d.mesh(mut out, MESH_CHUNK + i.to_u32())
+            drawn += w.city.chunks[i].triangles()
+        }
+    }
+    draw_car(mut d, mut out, w.car)
+    drawn += w.extra[2].triangles() + w.extra[3].triangles() * 4
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    for other in w.traffic.cars {
+        drawn += w.extra[8 + other.paint.to_u64()].triangles()
+    }
+    for one in w.traffic.walkers {
+        drawn += w.extra[12 + one.coat.to_u64()].triangles() + w.extra[16].triangles() * 2
+    }
+    drawn + w.extra[17].triangles() + w.extra[18].triangles() + w.extra[19].triangles()
+}
+
+/// Halos and light pools, added on top of the solid picture without writing depth.
+fn World.draw_glow(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, eye: simkit.V3, nose: simkit.M4, clip: f32) {
+    simkit.glow_begin(mut d, mut out, vp, eye, w.time, clip, simkit.lamp_gain(w.wet), tail_gain(w.braking), simkit.lamp_gain(w.wet))
+    d.mesh(mut out, w.glow_id)
+    d.matrix(mut out, simkit.U_MODEL, nose)
+    d.mesh(mut out, w.car_glow_id)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let cam = w.camera()
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let d = simkit.draw_new()
+    let drawn: u64 = 0
+    // Shadow map first: everything that can cast, seen from the sun.
+    let light = simkit.shadow_matrix(w.car.pos.add(simkit.flat_ahead(cam).scale(32.0)))
+    simkit.shadow_pass(mut d, mut out, light)
+    d.mesh(mut out, MESH_BASE)
+    for i in 0..w.city.chunks.len() {
+        let m = w.city.chunks[i]
+        if m.v.len() > 0 && simkit.sphere_visible(light, simkit.v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
+            d.mesh(mut out, MESH_CHUNK + i.to_u32())
+        }
+    }
+    draw_car(mut d, mut out, w.car)
+    let blend = w.steps.blend()
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    simkit.lit_begin(mut d, mut out, light, w.harmonics, w.time, w.wet)
+    let nose = w.car.body_matrix()
+    let forward = simkit.v3(std.f32.sin(w.car.yaw), -0.07, std.f32.cos(w.car.yaw)).norm()
+    d.vec3(mut out, simkit.U_HEAD, simkit.v3(w.car.pos.x + forward.x * 2.4, 1.05, w.car.pos.z + forward.z * 2.4))
+    d.vec3(mut out, simkit.U_HEAD_DIR, forward)
+    if w.wet > 0.001 {
+        // The city again, upside down below the road, for the wet-road mirror.
+        let flipped = vp.mul(simkit.mirror_matrix())
+        simkit.mirror_pass(mut d, mut out, inp)
+        w.draw_solid(mut d, mut out, flipped, simkit.mirrored(cam.eye), blend)
+        w.draw_glow(mut d, mut out, flipped, simkit.mirrored(cam.eye), nose, simkit.MIRROR_CLIP)
+    }
+    simkit.scene_pass(mut d, mut out, inp, w.wet)
+    drawn += w.draw_solid(mut d, mut out, vp, cam.eye, blend)
+    d.program(mut out, PROG_WATER)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    d.vec3(mut out, simkit.U_SUN, simkit.sun_dir())
+    d.float(mut out, simkit.U_TIME, w.time)
+    d.float(mut out, simkit.U_WET, w.wet)
+    d.mesh(mut out, MESH_WATER)
+    drawn += w.extra[0].triangles()
+    simkit.draw_sky(mut d, mut out, cam, fovy, aspect, w.time, w.wet, MESH_SKY)
+    // The drop point: a parcel turning inside a column of light.
+    let stop = w.drops.target()
+    d.state(mut out, true, true, 0, 1)
+    d.program(mut out, simkit.PROG_LIT)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(stop.add(simkit.v3(0.0, 2.6 + std.f32.sin(w.time * 2.4) * 0.25, 0.0)), w.time * 1.4))
+    d.mesh(mut out, MESH_PARCEL)
+    d.state(mut out, true, false, 2, 0)
+    d.vec4(mut out, simkit.U_TINT, 1.0, 1.0, 1.0, 0.30)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(stop, w.time * 0.6))
+    d.mesh(mut out, MESH_BEACON)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0)
+    drawn += w.extra[w.glow_id.to_u64() - MESH_EXTRA.to_u64()].triangles() + 8
+    // The lighthouse beam: added light, hidden by anything nearer than its far side.
+    simkit.draw_beam(mut d, mut out, vp, simkit.beam_model(lantern(), BEAM_TURN, w.time), cam.eye, w.time, simkit.v3(1.0, 0.82, 0.55), 0.28 + 0.10 * w.wet, w.beam_id)
+    drawn += w.extra[w.beam_id.to_u64() - MESH_EXTRA.to_u64()].triangles()
+    let spray = simkit.spray_strength(w.wet, w.now.speed())
+    if spray > 0.001 {
+        // Velocity in the truck's own frame, where +x is the driver's left.
+        simkit.draw_spray(mut d, mut out, vp, cam.eye, simkit.m4_yaw(w.car.pos, w.car.yaw), simkit.v3(-w.now.s, 0.0, w.now.u), simkit.v3(HALF_TRACK, 0.0, AXLE_REAR), w.time, spray, w.spray_id)
+        drawn += simkit.SPRAY_PER_WHEEL.to_u64() * 4
+    }
+    if w.wet > 0.001 {
+        simkit.draw_rain(mut d, mut out, vp, cam.eye, w.time, w.wet, w.rain_id)
+        drawn += 1400
+    }
+    let turn = simkit.wrap_angle(w.now.yaw - w.before.yaw) / TICK
+    simkit.draw_post(mut d, mut out, inp.pixels_wide, inp.pixels_high, simkit.smear(w.now.speed(), turn, inp.calm), MESH_SKY)
+    simkit.hud_begin(mut d, mut out)
+    simkit.draw_pointer(mut d, mut out, inp, w.bearing(), MESH_DISC, MESH_ARROW)
+    simkit.draw_buttons(mut d, mut out, inp, w.held, simkit.ALL_BUTTONS, MESH_DISC, MESH_ARROW)
+    w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()
+    d.end(mut out)
+}

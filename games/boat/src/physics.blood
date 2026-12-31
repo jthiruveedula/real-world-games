@@ -1,0 +1,534 @@
+namespace boat
+
+// The water, the tug, the tow and the helpers, all on a fixed 1/120 s step.
+// Frame: +y up, yaw turns +z toward +x, so facing +z the +x side is to port.
+
+pub const DT: f32 = 0.008333333
+pub const GRAV: f32 = 9.81
+const M: f32 = 60000.0
+const M_U: f32 = 66000.0
+const M_V: f32 = 96000.0
+const I_Z: f32 = 3000000.0
+const IP: f32 = 1100000.0
+const IR: f32 = 260000.0
+pub const RUDDER_MAX: f32 = 0.610865
+const RUDDER_RATE: f32 = 0.314159
+pub const ROPE: f32 = 18.0
+pub const SHIP_BOW: f32 = 13.0
+pub const TOW_AFT: f32 = 2.0
+
+@derive(Copy)
+pub struct Boat {
+    x: f32
+    z: f32
+    yaw: f32
+    u: f32
+    v: f32
+    r: f32
+    thrust: f32
+    rudder: f32
+    y: f32
+    vy: f32
+    p: f32
+    vp: f32
+    q: f32
+    vq: f32
+}
+
+pub fn boat_at(x: f32, z: f32, yaw: f32) -> Boat {
+    Boat { x: x, z: z, yaw: yaw, u: 0.0, v: 0.0, r: 0.0, thrust: 0.0, rudder: 0.0, y: 0.0, vy: 0.0, p: 0.0, vp: 0.0, q: 0.0, vq: 0.0 }
+}
+
+/// Wind and current in world (x, z), the wave height factor and the three wave phases.
+@derive(Copy)
+pub struct Env {
+    wx: f32
+    wz: f32
+    cx: f32
+    cz: f32
+    k: f32
+    ph0: f32
+    ph1: f32
+    ph2: f32
+}
+
+pub fn env_new(wx: f32, wz: f32, cx: f32, cz: f32, k: f32) -> Env {
+    Env { wx: wx, wz: wz, cx: cx, cz: cz, k: k, ph0: 0.0, ph1: 0.0, ph2: 0.0 }
+}
+
+/// A push from outside: world force (x, z) and a moment turning to starboard.
+@derive(Copy)
+pub struct Push {
+    fx: f32
+    fz: f32
+    n: f32
+}
+
+pub fn no_push() -> Push { Push { fx: 0.0, fz: 0.0, n: 0.0 } }
+
+pub fn Push.add(a: Push, b: Push) -> Push { Push { fx: a.fx + b.fx, fz: a.fz + b.fz, n: a.n + b.n } }
+
+fn wave_part(x: f32, z: f32, amp: f32, len: f32, dir: f32, phase: f32) -> f32 {
+    let kap = simkit.TAU / len
+    amp * std.f32.sin(kap * (x * std.f32.sin(dir) + z * std.f32.cos(dir)) - phase)
+}
+
+/// Height of the sea at a point. The water shader adds up the same three waves.
+pub fn sea_height(x: f32, z: f32, e: Env) -> f32 {
+    e.k * (wave_part(x, z, 0.20, 24.0, 0.0, e.ph0) + wave_part(x, z, 0.10, 13.0, 1.1, e.ph1) + wave_part(x, z, 0.05, 7.0, -0.7, e.ph2))
+}
+
+fn advance(phase: f32, len: f32) -> f32 {
+    std.f32.rem_euclid(phase + std.f32.sqrt(GRAV * simkit.TAU / len) * DT, simkit.TAU)
+}
+
+pub fn Env.tick(mut e: Env) {
+    e.ph0 = advance(e.ph0, 24.0)
+    e.ph1 = advance(e.ph1, 13.0)
+    e.ph2 = advance(e.ph2, 7.0)
+}
+
+/// Velocity over the ground in world (x, z).
+pub fn Boat.ground_x(b: Boat, e: Env) -> f32 { b.u * std.f32.sin(b.yaw) - b.v * std.f32.cos(b.yaw) + e.cx }
+
+pub fn Boat.ground_z(b: Boat, e: Env) -> f32 { b.u * std.f32.cos(b.yaw) + b.v * std.f32.sin(b.yaw) + e.cz }
+
+pub fn Boat.speed(b: Boat, e: Env) -> f32 {
+    let gx = b.ground_x(e)
+    let gz = b.ground_z(e)
+    std.f32.sqrt(gx * gx + gz * gz)
+}
+
+/// World point `u` metres forward and `s` metres to starboard of the centre.
+pub fn Boat.point(b: Boat, u: f32, s: f32) -> simkit.V3 {
+    let sn = std.f32.sin(b.yaw)
+    let cs = std.f32.cos(b.yaw)
+    simkit.v3(b.x + sn * u - cs * s, 0.0, b.z + cs * u + sn * s)
+}
+
+/// The moment to starboard of a world force applied `u` forward and `s` to starboard.
+pub fn lever_arm(yaw: f32, u: f32, s: f32, fx: f32, fz: f32) -> f32 {
+    let sn = std.f32.sin(yaw)
+    let cs = std.f32.cos(yaw)
+    let fu = fx * sn + fz * cs
+    let fs = -fx * cs + fz * sn
+    u * fs - s * fu
+}
+
+/// One step of the tug. `lever` is -1 full astern to 1 full ahead, `wheel` -1 port to 1 starboard.
+pub fn Boat.step(mut b: Boat, lever: f32, wheel: f32, e: Env, push: Push) {
+    let want = if lever >= 0.0 { lever * 48000.0 } else { lever * 29000.0 }
+    b.thrust += (want - b.thrust) * (1.0 - std.f32.exp(-DT / 1.2))
+    let turn = simkit.clampf(wheel, -1.0, 1.0) * RUDDER_MAX - b.rudder
+    b.rudder += simkit.clampf(turn, -RUDDER_RATE * DT, RUDDER_RATE * DT)
+    let q = b.u * std.f32.abs(b.u) + std.f32.max(b.thrust, 0.0) * 2.0 / (1025.0 * 2.5)
+    let fr = 1384.0 * q * std.f32.sin(b.rudder)
+    let sn = std.f32.sin(b.yaw)
+    let cs = std.f32.cos(b.yaw)
+    let ax = e.wx - b.ground_x(e)
+    let az = e.wz - b.ground_z(e)
+    let af = ax * sn + az * cs
+    let ass = -ax * cs + az * sn
+    let windx = 6.0 * 0.6 * 14.0 * af * std.f32.abs(af)
+    let windy = 6.0 * 0.6 * 30.0 * ass * std.f32.abs(ass)
+    let eu = push.fx * sn + push.fz * cs
+    let ev = -push.fx * cs + push.fz * sn
+    let du = (b.thrust - 4000.0 * b.u - 900.0 * b.u * std.f32.abs(b.u) - 0.15 * std.f32.abs(fr * std.f32.sin(b.rudder)) + windx + eu + M_V * b.v * b.r) / M_U
+    let dv = (-30000.0 * b.v - 25000.0 * b.v * std.f32.abs(b.v) - fr + windy + ev - M_U * b.u * b.r) / M_V
+    let dr = (5.5 * fr - 1000000.0 * b.r - 2000000.0 * b.r * std.f32.abs(b.r) + push.n) / I_Z
+    b.u += du * DT
+    b.v += dv * DT
+    b.r += dr * DT
+    b.yaw = simkit.wrap_angle(b.yaw - b.r * DT)
+    b.x += b.ground_x(e) * DT
+    b.z += b.ground_z(e) * DT
+    b.float(e)
+}
+
+/// Six points under the hull push up on the sea and damp against it.
+pub fn Boat.float(mut b: Boat, e: Env) {
+    let draft = M / (1025.0 * 48.0)
+    let sn = std.f32.sin(b.yaw)
+    let cs = std.f32.cos(b.yaw)
+    let total: f32 = 0.0
+    let mp: f32 = 0.0
+    let mq: f32 = 0.0
+    let later = e
+    later.ph0 = e.ph0 + std.f32.sqrt(GRAV * simkit.TAU / 24.0) * 0.01
+    later.ph1 = e.ph1 + std.f32.sqrt(GRAV * simkit.TAU / 13.0) * 0.01
+    later.ph2 = e.ph2 + std.f32.sqrt(GRAV * simkit.TAU / 7.0) * 0.01
+    for i in 0..6 {
+        let x: f32 = if i < 3 { -2.0 } else { 2.0 }
+        let z: f32 = if i % 3 == 0 { -4.5 } else if i % 3 == 1 { 0.0 } else { 4.5 }
+        let wx = b.x + x * cs + z * sn
+        let wz = b.z + z * cs - x * sn
+        let sea = sea_height(wx, wz, e)
+        let rise = (sea_height(wx, wz, later) - sea) / 0.01
+        let sub = simkit.clampf(sea - (b.y + z * b.p + x * b.q - draft), 0.0, 2.4)
+        let f = 1025.0 * GRAV * 8.0 * sub
+        if sub > 0.0 {
+            f -= 20000.0 * (b.vy + z * b.vp + x * b.vq - rise)
+        }
+        total += f
+        mp += f * z
+        mq += f * x
+    }
+    // A turn leans the boat outward.
+    mq -= M_U * b.u * b.r * 2.0
+    b.vy += (total - M * GRAV) / M * DT
+    b.y += b.vy * DT
+    b.vp += mp / IP * DT
+    b.p += b.vp * DT
+    b.vq += mq / IR * DT
+    b.q += b.vq * DT
+}
+
+/// A ship or barge on the end of the rope. `size` 1 is the freighter, the barge is lighter.
+@derive(Copy)
+pub struct Ship {
+    x: f32
+    z: f32
+    yaw: f32
+    u: f32
+    v: f32
+    r: f32
+    size: f32
+    hooked: bool
+    tension: f32
+}
+
+pub fn ship_at(x: f32, z: f32, yaw: f32, size: f32) -> Ship {
+    Ship { x: x, z: z, yaw: yaw, u: 0.0, v: 0.0, r: 0.0, size: size, hooked: false, tension: 0.0 }
+}
+
+pub fn Ship.bow(s: Ship) -> simkit.V3 {
+    let reach = SHIP_BOW * s.scale()
+    simkit.v3(s.x + std.f32.sin(s.yaw) * reach, 0.0, s.z + std.f32.cos(s.yaw) * reach)
+}
+
+pub fn Ship.scale(s: Ship) -> f32 { if s.size < 1.0 { 0.65 } else { 1.0 } }
+
+/// Pull the rope tight and move the ship. Returns what the rope does to the tug.
+pub fn Ship.step(mut s: Ship, tug: Boat, e: Env, push: Push) -> Push {
+    if !s.hooked {
+        s.tension = 0.0
+        return no_push()
+    }
+    let from = tug.point(-TOW_AFT, 0.0)
+    let bow = s.bow()
+    let dx = bow.x - from.x
+    let dz = bow.z - from.z
+    let d = std.f32.max(std.f32.sqrt(dx * dx + dz * dz), 0.01)
+    let nx = dx / d
+    let nz = dz / d
+    let sn = std.f32.sin(s.yaw)
+    let cs = std.f32.cos(s.yaw)
+    let gx = s.u * sn - s.v * cs + e.cx
+    let gz = s.u * cs + s.v * sn + e.cz
+    let apart = (gx - tug.ground_x(e)) * nx + (gz - tug.ground_z(e)) * nz
+    let f: f32 = 0.0
+    if d > ROPE {
+        f = simkit.clampf(20000.0 * (d - ROPE) + 30000.0 * apart, 0.0, 80000.0)
+    }
+    s.tension = f
+    let pull = Push { fx: nx * f, fz: nz * f, n: lever_arm(tug.yaw, -TOW_AFT, 0.0, nx * f, nz * f) }
+    let size = s.size
+    let back = Push { fx: -nx * f + push.fx, fz: -nz * f + push.fz, n: lever_arm(s.yaw, SHIP_BOW * s.scale(), 0.0, -nx * f, -nz * f) + push.n }
+    let eu = back.fx * sn + back.fz * cs
+    let ev = -back.fx * cs + back.fz * sn
+    let drag = if f > 0.0 { 3000.0 * s.u + 2000.0 * s.u * std.f32.abs(s.u) } else { 30000.0 * s.u }
+    let du = (-drag * size + eu) / (165000.0 * size) + 240000.0 / 165000.0 * s.v * s.r
+    let dv = (-(60000.0 * s.v + 60000.0 * s.v * std.f32.abs(s.v)) * size + ev) / (240000.0 * size) - 165000.0 / 240000.0 * s.u * s.r
+    let dr = (back.n - (6000000.0 * s.r + 20000000.0 * s.r * std.f32.abs(s.r)) * size) / (12000000.0 * size)
+    s.u += du * DT
+    s.v += dv * DT
+    s.r += dr * DT
+    s.yaw = simkit.wrap_angle(s.yaw - s.r * DT)
+    s.x += (s.u * sn - s.v * cs + e.cx) * DT
+    s.z += (s.u * cs + s.v * sn + e.cz) * DT
+    pull
+}
+
+/// Something a boat cannot pass through: a disc when `r` is above 0, else a box.
+@derive(Copy)
+pub struct Solid {
+    x: f32
+    z: f32
+    hx: f32
+    hz: f32
+    r: f32
+}
+
+pub fn disc(x: f32, z: f32, r: f32) -> Solid { Solid { x: x, z: z, hx: 0.0, hz: 0.0, r: r } }
+
+pub fn slab(x0: f32, z0: f32, x1: f32, z1: f32) -> Solid {
+    Solid { x: (x0 + x1) * 0.5, z: (z0 + z1) * 0.5, hx: (x1 - x0) * 0.5, hz: (z1 - z0) * 0.5, r: 0.0 }
+}
+
+@derive(Copy)
+pub struct Touch {
+    nx: f32
+    nz: f32
+    depth: f32
+}
+
+/// How far a point is inside a solid and which way is out.
+pub fn Solid.inside(s: Solid, x: f32, z: f32) -> Touch {
+    let dx = x - s.x
+    let dz = z - s.z
+    if s.r > 0.0 {
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        if d < s.r && d > 0.001 {
+            return Touch { nx: dx / d, nz: dz / d, depth: s.r - d }
+        }
+    } else {
+        let px = s.hx - std.f32.abs(dx)
+        let pz = s.hz - std.f32.abs(dz)
+        if px > 0.0 && pz > 0.0 {
+            if px < pz {
+                return Touch { nx: if dx < 0.0 { -1.0 } else { 1.0 }, nz: 0.0, depth: px }
+            }
+            return Touch { nx: 0.0, nz: if dz < 0.0 { -1.0 } else { 1.0 }, depth: pz }
+        }
+    }
+    Touch { nx: 0.0, nz: 0.0, depth: 0.0 }
+}
+
+/// The same for a point of a hull whose middle is at (`cx`, `cz`). A finger is thin, so a
+/// point can be past its middle: it must still be pushed back to the side the boat is on.
+pub fn Solid.out_toward(s: Solid, x: f32, z: f32, cx: f32, cz: f32) -> Touch {
+    let t = s.inside(x, z)
+    if t.depth <= 0.0 || s.r > 0.0 {
+        return t
+    }
+    let by_x = std.f32.abs(cx - s.x) > s.hx
+    let by_z = std.f32.abs(cz - s.z) > s.hz
+    let sx: f32 = if cx < s.x { -1.0 } else { 1.0 }
+    let sz: f32 = if cz < s.z { -1.0 } else { 1.0 }
+    let px = s.hx - sx * (x - s.x)
+    let pz = s.hz - sz * (z - s.z)
+    if by_x && (!by_z || px < pz) {
+        return Touch { nx: sx, nz: 0.0, depth: px }
+    }
+    if by_z {
+        return Touch { nx: 0.0, nz: sz, depth: pz }
+    }
+    t
+}
+
+/// The spring of a fender against a surface the point is moving into at `closing`.
+pub fn fender_force(depth: f32, closing: f32) -> f32 { std.f32.max(200000.0 * depth + 150000.0 * closing, 0.0) }
+
+/// Bow, stern, bow shoulders, then pairs down each side out to the tyres.
+const HULL_POINTS: u32 = 12
+pub const HULL_HALF: f32 = 3.0
+/// How far a fender may give.
+const SOFT: f32 = 0.1
+
+fn hull_u(i: u32) -> f32 { if i == 0 { 6.0 } else if i == 1 { -6.0 } else if i < 4 { 4.0 } else if i < 6 { -4.0 } else if i < 8 { -2.0 } else if i < 10 { 0.0 } else { 2.0 } }
+
+fn hull_s(i: u32) -> f32 {
+    let wide: f32 = if i < 2 { 0.0 } else if i < 4 { 2.5 } else { HULL_HALF }
+    if i % 2 == 0 { wide } else { -wide }
+}
+
+/// The springs are soft, so this is the stop: never let the planking pass through timber or rock.
+/// Contact points are 2 m apart and a finger is 1.2 m wide, so a slab's corners are also
+/// checked against the whole side.
+pub fn Boat.keep_out(mut b: Boat, solids: Vec<Solid>) {
+    for n in 0..HULL_POINTS {
+        let p = b.point(hull_u(n), hull_s(n))
+        for s in solids {
+            let t = s.out_toward(p.x, p.z, b.x, b.z)
+            if t.depth > SOFT {
+                b.x += t.nx * (t.depth - SOFT)
+                b.z += t.nz * (t.depth - SOFT)
+            }
+        }
+    }
+    let sn = std.f32.sin(b.yaw)
+    let cs = std.f32.cos(b.yaw)
+    for s in solids {
+        if s.r > 0.0 {
+            continue
+        }
+        for k in 0..4 {
+            let dx = s.x + (if k % 2 == 0 { -s.hx } else { s.hx }) - b.x
+            let dz = s.z + (if k < 2 { -s.hz } else { s.hz }) - b.z
+            let u = dx * sn + dz * cs
+            let side = dz * sn - dx * cs
+            // Inside the outline: pointed beyond the shoulders. Leave by the nearer face, so a
+            // corner met bow first is pushed astern and never snatched sideways.
+            let across = std.f32.min(HULL_HALF, (6.0 - std.f32.abs(u)) * 1.5) - std.f32.abs(side) - SOFT
+            let along = 6.0 - std.f32.abs(side) / 1.5 - std.f32.abs(u) - SOFT
+            if across > 0.0 && along > 0.0 {
+                if across < along {
+                    let away: f32 = if side > 0.0 { -across } else { across }
+                    b.x -= cs * away
+                    b.z += sn * away
+                } else {
+                    let back: f32 = if u > 0.0 { -along } else { along }
+                    b.x += sn * back
+                    b.z += cs * back
+                }
+            }
+        }
+    }
+}
+
+/// Fenders on the hull against every solid: push-out only, shared between the points touching.
+pub fn fenders(b: Boat, e: Env, solids: Vec<Solid>) -> Push {
+    let sum = no_push()
+    let touching: f32 = 0.0
+    let gx = b.ground_x(e)
+    let gz = b.ground_z(e)
+    for n in 0..HULL_POINTS {
+        let i = n
+        let p = b.point(hull_u(i), hull_s(i))
+        for s in solids {
+            let t = s.out_toward(p.x, p.z, b.x, b.z)
+            if t.depth > 0.0 {
+                let f = fender_force(t.depth, -(gx * t.nx + gz * t.nz))
+                sum = sum.add(Push { fx: t.nx * f, fz: t.nz * f, n: lever_arm(b.yaw, hull_u(i), hull_s(i), t.nx * f, t.nz * f) * 0.5 })
+                touching += 1.0
+            }
+        }
+    }
+    if touching > 1.0 {
+        sum.fx = sum.fx / touching
+        sum.fz = sum.fz / touching
+        sum.n = sum.n / touching
+    }
+    sum
+}
+
+/// The reef ring turns every boat back toward the lagoon.
+pub fn reef(x: f32, z: f32) -> Push {
+    let p = no_push()
+    if std.f32.abs(x) > 180.0 {
+        p.fx = if x > 0.0 { -20000.0 } else { 20000.0 } * (std.f32.abs(x) - 180.0)
+    }
+    if std.f32.abs(z) > 130.0 {
+        p.fz = if z > 0.0 { -20000.0 } else { 20000.0 } * (std.f32.abs(z) - 130.0)
+    }
+    p
+}
+
+/// What the wheel, the lever and the little side thrusters are asked to do.
+@derive(Copy)
+pub struct Helm {
+    lever: f32
+    wheel: f32
+    push: Push
+}
+
+pub fn ahead(lever: f32, wheel: f32) -> Helm { Helm { lever: lever, wheel: wheel, push: no_push() } }
+
+/// Lever that holds `want` metres a second.
+fn lever_for(want: f32, u: f32) -> f32 {
+    simkit.clampf(0.8 * (want - u) + (4000.0 * want + 900.0 * want * std.f32.abs(want)) / 48000.0, -1.0, 1.0)
+}
+
+fn heading_error(from_yaw: f32, to_yaw: f32) -> f32 { -simkit.wrap_angle(to_yaw - from_yaw) }
+
+/// Turn toward a world point and hold a speed. Used on the open water.
+pub fn seek(b: Boat, x: f32, z: f32, want: f32) -> Helm {
+    let hd = std.f32.atan2(x - b.x, z - b.z)
+    let err = heading_error(b.yaw, hd)
+    let wheel = simkit.clampf(2.0 * err - 4.0 * b.r, -1.0, 1.0)
+    let c = std.f32.cos(err * 0.5)
+    let speed = if want > 0.0 { want * std.f32.max(0.35, c * c) } else { want }
+    let spin = simkit.clampf(1500000.0 * err - 3000000.0 * b.r, -600000.0, 600000.0)
+    Helm { lever: lever_for(speed, b.u), wheel: wheel, push: Push { fx: 0.0, fz: 0.0, n: spin } }
+}
+
+/// A place to stop, and the heading to stop on.
+@derive(Copy)
+pub struct Berth {
+    x: f32
+    z: f32
+    h: f32
+}
+
+/// Bring the tug into a berth: line up 30 m short, run down the axis, then hold.
+/// `final_run` remembers which of the two it is doing.
+pub fn autopilot(b: Boat, to: Berth, e: Env, mut final_run: bool) -> Helm {
+    let ax = std.f32.sin(to.h)
+    let az = std.f32.cos(to.h)
+    let dx = b.x - to.x
+    let dz = b.z - to.z
+    let along = dx * ax + dz * az
+    let cross = dx * az - dz * ax
+    let sx = to.x - ax * 30.0 - b.x
+    let sz = to.z - az * 30.0 - b.z
+    let to_start = std.f32.sqrt(sx * sx + sz * sz)
+    if !final_run && ((std.f32.abs(cross) < 8.0 && along > -50.0 && along < -8.0) || to_start < 10.0) {
+        final_run = true
+    }
+    if final_run && (along > 6.0 || std.f32.abs(cross) > 16.0) {
+        final_run = false
+    }
+    let d = std.f32.sqrt(dx * dx + dz * dz)
+    let px = if final_run { to.x + ax * (along + 14.0) } else { to.x - ax * 30.0 }
+    let pz = if final_run { to.z + az * (along + 14.0) } else { to.z - az * 30.0 }
+    let hd = if d > 5.0 { std.f32.atan2(px - b.x, pz - b.z) } else { to.h }
+    let err = heading_error(b.yaw, hd)
+    let wheel = simkit.clampf(2.0 * err - 4.0 * b.r, -1.0, 1.0)
+    let want = if final_run { simkit.clampf(-0.09 * along, -0.6, 3.5) } else { simkit.clampf(0.1 * to_start, 1.5, 3.5) }
+    if want > 0.0 {
+        let c = std.f32.cos(err * 0.5)
+        want = want * std.f32.max(0.35, c * c)
+    }
+    let spin = simkit.clampf(1500000.0 * err - 3000000.0 * b.r, -600000.0, 600000.0)
+    let push = Push { fx: 0.0, fz: 0.0, n: spin }
+    let gx = b.ground_x(e)
+    let gz = b.ground_z(e)
+    if final_run {
+        // The lateral direction, and how far and how fast the tug is along it.
+        let lx = az
+        let lz = -ax
+        let side = simkit.clampf(-6000.0 * cross - 40000.0 * (gx * lx + gz * lz), -40000.0, 40000.0)
+        push.fx = lx * side
+        push.fz = lz * side
+    }
+    if d < 10.0 {
+        push.fx = -30000.0 * dx - 80000.0 * gx
+        push.fz = -30000.0 * dz - 80000.0 * gz
+    }
+    Helm { lever: lever_for(want, b.u), wheel: wheel, push: push }
+}
+
+/// Where to steer to get from the tug to (x, z) without crossing a round island or ship.
+pub fn detour(b: Boat, x: f32, z: f32, solids: Vec<Solid>) -> simkit.V3 {
+    let out = simkit.v3(x, 0.0, z)
+    let dx = x - b.x
+    let dz = z - b.z
+    let len = std.f32.sqrt(dx * dx + dz * dz)
+    if len < 1.0 {
+        return out
+    }
+    let ux = dx / len
+    let uz = dz / len
+    let nearest = len
+    for s in solids {
+        if s.r > 0.0 {
+            let rx = s.x - b.x
+            let rz = s.z - b.z
+            let t = rx * ux + rz * uz
+            let off = rx * uz - rz * ux
+            if t > 0.0 && t < nearest && std.f32.abs(off) < s.r + 9.0 {
+                let side: f32 = if off > 0.0 { -1.0 } else { 1.0 }
+                out = simkit.v3(s.x + uz * side * (s.r + 16.0), 0.0, s.z - ux * side * (s.r + 16.0))
+                nearest = t
+            }
+        }
+    }
+    out
+}
+
+/// True when the tug is stopped in the berth closely enough.
+pub fn berthed(b: Boat, to: Berth, e: Env, speed: f32, turn: f32) -> bool {
+    let dx = b.x - to.x
+    let dz = b.z - to.z
+    dx * dx + dz * dz < 9.0 && b.speed(e) < speed && std.f32.abs(simkit.wrap_angle(b.yaw - to.h)) < turn
+}

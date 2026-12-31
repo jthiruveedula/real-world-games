@@ -1,0 +1,30 @@
+namespace sample
+
+// A game's own tests live beside its code; `blood test` at the root runs them.
+
+test "the buttons fit phones, a tablet and a desktop" {
+    let all = pads()
+    assert(simkit.pads_fit(all, 375.0, 667.0))
+    assert(simkit.pads_fit(all, 667.0, 375.0))
+    assert(simkit.pads_fit(all, 768.0, 1024.0))
+    assert(simkit.pads_fit(all, 1280.0, 720.0))
+}
+
+test "holding go drives the toy forward" {
+    let b = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
+    let c = controls(simkit.no_controls(), 1 << PAD_GO)
+    for _ in 0..240 {
+        b.step(c)
+    }
+    assert(b.z > 5.0)
+    assert(std.f32.abs(b.x) < 0.001)
+}
+
+test "the toy stays on the ground" {
+    let b = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
+    let c = controls(simkit.no_controls(), 1 << PAD_GO)
+    for _ in 0..4000 {
+        b.step(c)
+    }
+    assert(b.z == HALF_GROUND)
+}

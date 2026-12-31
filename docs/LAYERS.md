@@ -4,49 +4,49 @@
 From a bare coast road to a road loop, buildings, promenade, palms, lamps,
 marina, breakwater, striped lighthouse, water and far hills, with a thin
 WebGL 2 host.
-Files: `package.blood`, `build.sh`, `tools/pack.mjs`, `host-shim/*`,
-`src/engine/{math,mesh,rng,gfx,camera,shaders,exports,world}.blood`,
-`src/city/{layout,ground,buildings,props,marina,city}.blood`,
-`src/weather/sky.blood`.
+Files: `games/harbour/package.blood`, `build.sh`, `tools/pack.mjs`, `host-shim/*`,
+`kit/src/math.blood`, `kit/src/mesh.blood`, `kit/src/rng.blood`, `kit/src/gfx.blood`, `kit/src/camera.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/exports.blood`, `games/harbour/src/world.blood`,
+`games/harbour/src/city/layout.blood`, `games/harbour/src/city/ground.blood`, `games/harbour/src/city/buildings.blood`, `games/harbour/src/city/props.blood`, `games/harbour/src/city/marina.blood`, `games/harbour/src/city/city.blood`,
+`kit/src/sky.blood`.
 
 ## 2. Materials and the pickup
 GGX physically based shading with roughness, metalness and glow per vertex, and
 a detailed orange off-road pickup.
-Files: `src/engine/{mesh,shaders,world}.blood`, `src/vehicle/pickup.blood`,
-`src/city/*`.
+Files: `kit/src/mesh.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`, `games/harbour/src/vehicle/pickup.blood`,
+`games/harbour/src/city/*`.
 
 ## 3. Shadow mapping
 One shadow-casting sun, a texel-snapped 2048 map and 3x3 filtering.
-Files: `src/weather/shadow.blood`, `src/engine/{shaders,world}.blood`,
+Files: `kit/src/shadow.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`,
 `host-shim/shim.js`.
 
 ## 4. Vehicle physics and play
 Fixed 120 Hz tyre model with load transfer and drift, suspension, turning and
 steering wheels, collisions, chase and orbit cameras, keyboard and touch
 controls, HUD and the delivery round.
-Files: `src/vehicle/{physics,physics_tests,car}.blood`,
-`src/engine/{input,hud,chase,world,exports}.blood`,
-`src/city/delivery.blood`, `host-shim/*`.
+Files: `games/harbour/src/vehicle/physics.blood`, `games/harbour/src/vehicle/physics_tests.blood`, `games/harbour/src/vehicle/car.blood`,
+`kit/src/input.blood`, `kit/src/hud.blood`, `kit/src/chase.blood`, `games/harbour/src/world.blood`, `games/harbour/src/exports.blood`,
+`games/harbour/src/city/delivery.blood`, `host-shim/*`.
 
 ## 5. Life in the harbour
 Eight cars in two lanes using the intelligent driver model, eighteen pedestrians
 who step out of the way, and three boats under way.
-Files: `src/traffic/{traffic,traffic_tests}.blood`,
-`src/vehicle/physics.blood`, `src/engine/world.blood`.
+Files: `games/harbour/src/traffic/traffic.blood`, `games/harbour/src/traffic/traffic_tests.blood`,
+`games/harbour/src/vehicle/physics.blood`, `games/harbour/src/world.blood`.
 
 ## 6. Image-based sunset lighting
 The module evaluates the sky, projects it to nine spherical harmonics for
 diffuse light and prefilters five roughness levels for reflections.
-Files: `src/weather/{ibl,ibl_tests}.blood`,
-`src/engine/{shaders,world,exports}.blood`, `package.blood`,
+Files: `kit/src/ibl.blood`, `kit/src/ibl_tests.blood`,
+`kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`, `games/harbour/src/exports.blood`, `games/harbour/package.blood`,
 `host-shim/shim.js`.
 
 ## 7. Rain and the wet road
 Toggle with T or the drop button. The road darkens and polishes over two seconds,
 puddles gather, streaks fall and a second, upside-down render of the city gives
 rippled planar reflections. The second render only runs while the road is wet.
-Files: `src/weather/{rain,rain_tests,sky}.blood`,
-`src/engine/{gfx,shaders,world,input,hud}.blood`, `host-shim/shim.js`,
+Files: `kit/src/rain.blood`, `kit/src/rain_tests.blood`, `kit/src/sky.blood`,
+`kit/src/gfx.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`, `kit/src/input.blood`, `kit/src/hud.blood`, `host-shim/shim.js`,
 `tests/wasm.test.mjs`.
 
 ## Layer 8: tyre spray
@@ -57,8 +57,8 @@ the truck's pose, velocity and spray strength are sent each frame. Strength
 follows wetness and speed. Particles trail along the truck's current velocity,
 not its past path, so a sharp turn swings the whole plume with the truck.
 
-Files: `src/weather/spray.blood`, `src/weather/spray_tests.blood`,
-`src/engine/shaders.blood`, `src/engine/world.blood`.
+Files: `kit/src/spray.blood`, `kit/src/spray_tests.blood`,
+`kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`.
 
 ## Layer 9: glowing lamps
 
@@ -69,8 +69,8 @@ walls ahead. Halos are one static additive mesh, drawn again in the wet-road
 mirror. Lamp positions now come from one list shared by the city and its halos.
 There is no screen-space bloom; layer 12 is where that belongs.
 
-Files: `src/weather/glow.blood`, `src/weather/glow_tests.blood`,
-`src/city/props.blood`, `src/engine/shaders.blood`, `src/engine/world.blood`.
+Files: `kit/src/glow.blood`, `games/harbour/src/glow.blood`, `kit/src/glow_tests.blood`, `games/harbour/src/glow_tests.blood`,
+`games/harbour/src/city/props.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`.
 
 ## Layer 10: rooms behind the windows
 
@@ -81,8 +81,8 @@ has its own seed: wall colour, depth, lamp warmth, curtains and whether the ligh
 is on (under half are lit, a few by a screen's blue). Frames and glazing bars are
 drawn on the pane, and the glass mirrors the sky. No new triangles.
 
-Files: `src/city/interior.blood`, `src/city/interior_tests.blood`,
-`src/city/buildings.blood`, `src/engine/shaders.blood`.
+Files: `games/harbour/src/city/interior.blood`, `games/harbour/src/city/interior_tests.blood`,
+`games/harbour/src/city/buildings.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`.
 
 ## Layer 11: the lighthouse beam
 
@@ -94,8 +94,8 @@ It shows from the normal chase camera wherever the lighthouse is ahead, above
 all driving seaward up the west side of the loop. It is not shadowed: anything in
 front of the cone's far side hides that stretch of beam entirely.
 
-Files: `src/weather/beam.blood`, `src/weather/beam_tests.blood`,
-`src/engine/shaders.blood`, `src/engine/world.blood`.
+Files: `kit/src/beam.blood`, `games/harbour/src/beam.blood`, `kit/src/beam_tests.blood`, `games/harbour/src/beam_tests.blood`,
+`kit/src/shaders.blood`, `games/harbour/src/shaders.blood`, `games/harbour/src/world.blood`.
 
 ## Layer 12: motion blur and finish
 
@@ -109,9 +109,9 @@ asks for reduced motion: the host passes that preference in and Blood decides.
 Tone mapping (ACES) stays in each surface shader, since the pictures hold eight
 bits a channel.
 
-Files: `src/engine/post.blood`, `src/engine/post_tests.blood`,
-`src/engine/gfx.blood`, `src/engine/input.blood`, `src/engine/shaders.blood`,
-`src/engine/world.blood`, `host-shim/shim.js` (multisampled pictures, the
+Files: `kit/src/post.blood`, `kit/src/post_tests.blood`,
+`kit/src/gfx.blood`, `kit/src/input.blood`, `kit/src/shaders.blood`, `games/harbour/src/shaders.blood`,
+`games/harbour/src/world.blood`, `host-shim/shim.js` (multisampled pictures, the
 preference and the canvas pixel size), `tests/wasm.test.mjs`.
 
 ## Sound
@@ -124,9 +124,9 @@ loudness and playback rate each frame. The host copies each buffer into Web
 Audio once, starts audio on the first key press or touch, and suspends it while
 the tab is hidden. A labelled button under the speed panel, or M, mutes.
 
-Files: `src/audio/synth.blood`, `src/audio/mix.blood`,
-`src/audio/audio_tests.blood`, `src/engine/input.blood`,
-`src/engine/world.blood`, `src/engine/exports.blood`, `package.blood`,
+Files: `kit/src/synth.blood`, `games/harbour/src/audio/synth.blood`, `kit/src/mix.blood`, `games/harbour/src/audio/mix.blood`,
+`games/harbour/src/audio/audio_tests.blood`, `kit/src/input.blood`,
+`games/harbour/src/world.blood`, `games/harbour/src/exports.blood`, `games/harbour/package.blood`,
 `host-shim/shim.js`, `host-shim/page.html`, `tests/wasm.test.mjs`.
 
 ## Frame rate with every layer and sound

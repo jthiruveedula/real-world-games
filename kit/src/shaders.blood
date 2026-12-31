@@ -1,0 +1,314 @@
+namespace simkit
+
+// All GPU programs. The host compiles these strings as they are.
+
+pub const PROG_LIT: u32 = 0
+pub const PROG_DEPTH: u32 = 1
+pub const PROG_SKY: u32 = 2
+/// A program slot every game fills as it likes; `shader_source` answers it with the flat HUD shader.
+pub const PROG_OWN: u32 = 3
+pub const PROG_HUD: u32 = 4
+pub const PROG_RAIN: u32 = 5
+pub const PROG_SPRAY: u32 = 6
+pub const PROG_GLOW: u32 = 7
+pub const PROG_BEAM: u32 = 8
+pub const PROG_BLOOM: u32 = 9
+pub const PROG_POST: u32 = 10
+pub const PROG_COUNT: u32 = 11
+
+pub const U_VP: u32 = 0
+pub const U_MODEL: u32 = 1
+pub const U_CAM: u32 = 2
+pub const U_SUN: u32 = 3
+pub const U_SHADOW_MAT: u32 = 4
+pub const U_SHADOW: u32 = 5
+pub const U_TIME: u32 = 6
+pub const U_RIGHT: u32 = 7
+pub const U_UP: u32 = 8
+pub const U_FWD: u32 = 9
+pub const U_TINT: u32 = 10
+pub const U_SH: u32 = 11
+pub const U_ENV: u32 = 12
+pub const U_HUD: u32 = 13
+pub const U_ROT: u32 = 14
+pub const U_REFL: u32 = 15
+pub const U_CLIP: u32 = 16
+pub const U_WET: u32 = 17
+pub const U_VEL: u32 = 18
+pub const U_AXLE: u32 = 19
+pub const U_HEAD: u32 = 20
+pub const U_HEAD_DIR: u32 = 21
+pub const U_SRC: u32 = 22
+pub const U_GLOW: u32 = 23
+pub const U_POST: u32 = 24
+
+/// Names in the order of the `U_*` slots above.
+pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet uVel uAxle uHead uHeadDir uSrc uGlow uPost"
+
+/// How many names `UNIFORMS` holds: the first slot free for a game's own uniform.
+pub const UNIFORM_COUNT: u32 = 25
+
+/// The first lines of every shader.
+pub const HEAD: str = """
+    #version 300 es
+    precision highp float;
+    precision highp int;
+    precision highp sampler2DShadow;
+    """
+
+/// For a game whose meshes have no windows.
+pub const NO_ROOM: str = """
+    vec4 room(vec3 pos, vec3 box, vec3 n, vec3 v, float seed) { return vec4(box, 1.0); }
+    """
+
+pub const MESH_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec3 aColour;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    out vec3 vWorld;
+    out vec3 vNormal;
+    out vec3 vColour;
+    out vec3 vMat;
+    out vec4 vScreen;
+    void main() {
+      vec4 w = uModel * vec4(aPos, 1.0);
+      vWorld = w.xyz;
+      vNormal = mat3(uModel) * aNormal;
+      vColour = aColour;
+      vMat = aMat;
+      gl_Position = uVP * w;
+      vScreen = gl_Position;
+    }
+    """
+
+const LIT_FS: str = """
+    uniform vec3 uCam;
+    uniform vec3 uSun;
+    uniform vec4 uTint;
+    uniform mat4 uShadowMat;
+    uniform sampler2DShadow uShadow;
+    uniform vec3 uSH[9];
+    uniform sampler2D uEnv;
+    uniform sampler2D uRefl;
+    uniform float uClip;
+    uniform float uTime;
+    uniform vec3 uHead;
+    uniform vec3 uHeadDir;
+    in vec4 vScreen;
+    in vec3 vWorld;
+    in vec3 vNormal;
+    in vec3 vColour;
+    in vec3 vMat;
+    out vec4 outColour;
+    // 1 in sunlight, 0 in shadow: 3x3 filtered comparisons, faded out at the map edge.
+    float sunlight(vec3 world, vec3 n) {
+      vec4 p = uShadowMat * vec4(world + n * 0.09, 1.0);
+      vec3 q = p.xyz * 0.5 + 0.5;
+      float edge = smoothstep(0.90, 1.0, max(abs(p.x), abs(p.y)));
+      if (edge >= 1.0 || q.z >= 1.0) return 1.0;
+      float texel = 1.0 / float(textureSize(uShadow, 0).x);
+      float lit = 0.0;
+      for (int x = -1; x <= 1; x++)
+        for (int y = -1; y <= 1; y++)
+          lit += texture(uShadow, vec3(q.xy + vec2(x, y) * texel, q.z - 0.0006));
+      return mix(lit / 9.0, 1.0, edge);
+    }
+    float patchy(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      vec4 h = fract(sin(vec4(dot(i, vec2(127.1, 311.7)), dot(i + vec2(1, 0), vec2(127.1, 311.7)),
+        dot(i + vec2(0, 1), vec2(127.1, 311.7)), dot(i + vec2(1, 1), vec2(127.1, 311.7)))) * 43758.5453);
+      return mix(mix(h.x, h.y, f.x), mix(h.z, h.w, f.x), f.y);
+    }
+    void main() {
+      if (vWorld.y < uClip) discard;
+      vec3 n = normalize(vNormal);
+      // Windows: a traced room behind glass that mirrors the sky.
+      if (vMat.z < -0.5) {
+        vec3 view = normalize(uCam - vWorld);
+        vec4 inside = room(vWorld, vColour, n, view, -vMat.z - 1.0);
+        vec3 back = reflect(-view, n);
+        vec2 at = vec2(atan(back.x, back.z) / 6.2831853 + 0.5, acos(clamp(back.y, -1.0, 1.0)) / 3.14159265);
+        float glass = 0.04 + 0.6 * pow(1.0 - max(dot(n, view), 0.0), 5.0);
+        vec3 pane = inside.a > 0.5 ? inside.rgb * (0.35 + 0.8 * max(dot(n, uSun), 0.0))
+          : inside.rgb * (1.0 - glass) + textureLod(uEnv, at, 0.6).rgb * glass;
+        outColour = vec4(finish(fogMix(pane, vWorld - uCam, uSun)), 1.0);
+        return;
+      }
+      vec3 albedo = vColour * vColour * uTint.rgb;
+      float rough = clamp(vMat.x, 0.05, 1.0);
+      float metal = vMat.y;
+      // Rain darkens and polishes whatever faces the sky.
+      float up = smoothstep(0.6, 0.95, n.y);
+      float wet = uWet * mix(0.35, 1.0, up);
+      albedo *= mix(1.0, 0.6, wet * (1.0 - metal));
+      rough = mix(rough, 0.16, wet * 0.85);
+      vec3 v = normalize(uCam - vWorld);
+      vec3 h = normalize(v + uSun);
+      float nl = max(dot(n, uSun), 0.0);
+      float nv = max(dot(n, v), 0.001);
+      float nh = max(dot(n, h), 0.0);
+      float vh = max(dot(v, h), 0.0);
+      vec3 f0 = mix(vec3(0.04), albedo, metal);
+      // GGX distribution, Smith-Schlick geometry, Schlick Fresnel.
+      float a2 = rough * rough * rough * rough;
+      float k = (rough + 1.0) * (rough + 1.0) * 0.125;
+      float den = nh * nh * (a2 - 1.0) + 1.0;
+      float dist = a2 / (den * den);
+      float geo = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+      vec3 fres = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+      vec3 spec = min(dist * geo * fres, vec3(6.0));
+      vec3 diffuse = albedo * (1.0 - metal) * (1.0 - fres);
+      vec3 sunCol = vec3(2.6, 1.55, 0.85) * (1.0 - 0.72 * uWet);
+      float lit = nl > 0.0 ? sunlight(vWorld, n) : 0.0;
+      vec3 c = (diffuse + spec) * sunCol * nl * lit;
+      // Image-based light: harmonics for diffuse, prefiltered sky for reflections.
+      vec3 irr = max(uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * n.x * n.y + uSH[5] * n.y * n.z
+        + uSH[6] * (3.0 * n.z * n.z - 1.0) + uSH[7] * n.x * n.z + uSH[8] * (n.x * n.x - n.y * n.y), vec3(0.0));
+      vec3 r = reflect(-v, n);
+      vec2 uv = vec2(atan(r.x, r.z) / 6.2831853 + 0.5, acos(clamp(r.y, -1.0, 1.0)) / 3.14159265);
+      vec3 env = textureLod(uEnv, uv, rough * 4.0).rgb;
+      // Karis' fit for the split-sum specular response.
+      vec4 q = rough * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+      float fit = min(q.x * q.x, exp2(-9.28 * nv)) * q.x + q.y;
+      vec2 ab = vec2(-1.04, 1.04) * fit + q.zw;
+      c += (albedo * (1.0 - metal) * irr * 1.35 + env * (f0 * ab.x + ab.y)) * (1.0 - 0.22 * uWet);
+      c += albedo * vMat.z;
+      // The pickup's headlamps, as one spotlight falling on whatever is ahead.
+      vec3 away = vWorld - uHead;
+      float far = length(away);
+      vec3 ray = away / max(far, 0.001);
+      float cone = smoothstep(0.84, 0.97, dot(ray, uHeadDir));
+      float reach = (1.0 - smoothstep(14.0, 32.0, far)) / (1.0 + far * far * 0.006);
+      c += (albedo + 0.03) * vec3(1.0, 0.86, 0.62) * (cone * reach * max(dot(n, -ray), 0.18) * 2.2);
+      c = fogMix(c, vWorld - uCam, uSun);
+      vec3 shown = finish(c);
+      // The wet road mirrors the city: a second render of it, rippled and pooled into puddles.
+      float mirror = uWet * up * step(vWorld.y, 0.12);
+      if (mirror > 0.001) {
+        float puddle = smoothstep(0.42, 0.66, patchy(vWorld.xz * 0.19));
+        vec2 uv = vScreen.xy / vScreen.w * 0.5 + 0.5;
+        uv += vec2(sin(vWorld.x * 6.0 + uTime * 9.0), sin(vWorld.z * 7.0 - uTime * 8.0)) * 0.0022 * (1.0 - puddle * 0.7);
+        float smear = 0.012 * (1.0 - puddle);
+        vec4 a = (texture(uRefl, uv) * 2.0 + texture(uRefl, uv + vec2(0.0, smear)) + texture(uRefl, uv - vec2(0.0, smear))) * 0.25;
+        vec3 above = finish(fogMix(skyColour(reflect(-v, vec3(0.0, 1.0, 0.0)), uSun), vWorld - uCam, uSun));
+        vec3 seen = a.rgb + above * (1.0 - a.a);
+        float amount = mirror * clamp(0.14 + 0.36 * puddle + 0.8 * pow(1.0 - nv, 4.0), 0.0, 0.85);
+        shown = mix(shown, seen, amount);
+      }
+      outColour = vec4(shown, uTint.a);
+    }
+    """
+
+const DEPTH_VS: str = """
+    layout(location=0) in vec3 aPos;
+    uniform mat4 uShadowMat;
+    uniform mat4 uModel;
+    void main() {
+      gl_Position = uShadowMat * (uModel * vec4(aPos, 1.0));
+    }
+    """
+
+const DEPTH_FS: str = """
+    void main() {}
+    """
+
+const SKY_VS: str = """
+    layout(location=0) in vec3 aPos;
+    uniform vec3 uRight;
+    uniform vec3 uUp;
+    uniform vec3 uFwd;
+    out vec3 vDir;
+    void main() {
+      vDir = uFwd + uRight * aPos.x + uUp * aPos.y;
+      gl_Position = vec4(aPos.xy, 0.9999, 1.0);
+    }
+    """
+
+const SKY_FS: str = """
+    uniform vec3 uSun;
+    uniform float uTime;
+    in vec3 vDir;
+    out vec4 outColour;
+    float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+    float noise(vec2 p) {
+      vec2 i = floor(p);
+      vec2 f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+    }
+    void main() {
+      vec3 d = normalize(vDir);
+      vec3 c = skyColour(d, uSun);
+      if (d.y > 0.01) {
+        vec2 p = d.xz / (d.y + 0.12) * vec2(0.9, 2.4) + vec2(uTime * 0.008, 0.0);
+        float n = noise(p) * 0.55 + noise(p * 2.3) * 0.3 + noise(p * 5.1) * 0.15;
+        float cover = smoothstep(0.54, 0.80, n) * smoothstep(0.02, 0.10, d.y) * (1.0 - smoothstep(0.35, 0.6, d.y));
+        vec3 cloud = mix(vec3(0.42, 0.24, 0.40), vec3(1.35, 0.55, 0.30), pow(max(dot(d, uSun), 0.0), 3.0));
+        c = mix(c, mix(cloud, vec3(0.16, 0.17, 0.24), uWet), mix(cover * 0.75, max(cover, 0.45), uWet));
+      }
+      c += vec3(9.0, 5.2, 2.2) * smoothstep(0.99945, 0.99965, dot(d, uSun)) * (1.0 - uWet);
+      outColour = vec4(finish(c), 1.0);
+    }
+    """
+
+const HUD_VS: str = """
+    layout(location=0) in vec3 aPos;
+    uniform vec4 uHud;
+    uniform float uRot;
+    void main() {
+      float s = sin(uRot);
+      float c = cos(uRot);
+      vec2 p = vec2(c * aPos.x - s * aPos.y, s * aPos.x + c * aPos.y);
+      gl_Position = vec4(uHud.xy + p * uHud.zw, 0.0, 1.0);
+    }
+    """
+
+const HUD_FS: str = """
+    uniform vec4 uTint;
+    out vec4 outColour;
+    void main() { outColour = uTint; }
+    """
+
+/// The kit's programs. `room` is GLSL for `vec4 room(pos, box, n, v, seed)`, used behind windows.
+pub fn shader_source(prog: u32, stage: u32, room: str) -> str {
+    let s = ""
+    s.push(HEAD)
+    if prog == PROG_LIT {
+        if stage == 0 {
+            s.push(MESH_VS)
+        } else {
+            s.push(SKY_GLSL)
+            s.push(room)
+            s.push(LIT_FS)
+        }
+    } else if prog == PROG_DEPTH {
+        s.push(if stage == 0 { DEPTH_VS } else { DEPTH_FS })
+    } else if prog == PROG_SKY {
+        if stage == 0 {
+            s.push(SKY_VS)
+        } else {
+            s.push(SKY_GLSL)
+            s.push(SKY_FS)
+        }
+    } else if prog == PROG_BLOOM {
+        s.push(if stage == 0 { POST_VS } else { BLOOM_FS })
+    } else if prog == PROG_POST {
+        s.push(if stage == 0 { POST_VS } else { POST_FS })
+    } else if prog == PROG_BEAM {
+        s.push(if stage == 0 { BEAM_VS } else { BEAM_FS })
+    } else if prog == PROG_RAIN {
+        s.push(if stage == 0 { RAIN_VS } else { RAIN_FS })
+    } else if prog == PROG_SPRAY {
+        s.push(if stage == 0 { SPRAY_VS } else { SPRAY_FS })
+    } else if prog == PROG_GLOW {
+        s.push(if stage == 0 { GLOW_VS } else { GLOW_FS })
+    } else {
+        s.push(if stage == 0 { HUD_VS } else { HUD_FS })
+    }
+    s
+}

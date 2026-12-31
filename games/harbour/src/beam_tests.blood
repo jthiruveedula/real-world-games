@@ -1,0 +1,6 @@
+namespace harbour
+test "the beam sweeps down towards the road without going under the sea" {
+    let low = lantern().y - simkit.BEAM_DIP * simkit.BEAM_LENGTH
+    assert(low > SEA_Y)
+    assert(low < lantern().y - 5.0)
+}

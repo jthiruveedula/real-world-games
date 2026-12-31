@@ -1,0 +1,134 @@
+namespace tractor
+
+// Every mesh, made once, and the ids in the order `meshes` pushes them.
+
+pub const M_GROUND: u32 = 0
+pub const M_SCREEN: u32 = 1
+pub const M_DISC: u32 = 2
+pub const M_ARROW: u32 = 3
+pub const M_RAIN: u32 = 4
+pub const M_HAND: u32 = 5
+pub const M_SOIL: u32 = 6
+pub const M_TRACKS: u32 = 7
+pub const M_TRACTOR: u32 = 8
+pub const M_REAR: u32 = 9
+pub const M_FRONT: u32 = 10
+pub const M_TRAILER: u32 = 11
+pub const M_TWHEEL: u32 = 12
+pub const M_LOAD: u32 = 13
+pub const M_PLOUGH: u32 = 14
+pub const M_SEEDER: u32 = 15
+pub const M_HEADER: u32 = 16
+pub const M_REEL: u32 = 17
+pub const M_MUD_BIG: u32 = 18
+pub const M_MUD: u32 = 19
+pub const M_WATER: u32 = 20
+pub const M_RIPPLE: u32 = 21
+pub const M_BARN: u32 = 22
+pub const M_DOOR: u32 = 23
+pub const M_LAMP_OFF: u32 = 24
+pub const M_LAMP_ON: u32 = 25
+pub const M_SILO: u32 = 26
+pub const M_SILO_FILL: u32 = 27
+pub const M_HOUSE: u32 = 28
+pub const M_MILL: u32 = 29
+pub const M_SAILS: u32 = 30
+pub const M_GREEN: u32 = 31
+pub const M_HILLS: u32 = 32
+pub const M_SCARE: u32 = 33
+pub const M_OAK: u32 = 34
+pub const M_SHEEP: u32 = 35
+pub const M_DUCK: u32 = 36
+pub const M_BIRD_UP: u32 = 37
+pub const M_BIRD_DOWN: u32 = 38
+pub const M_HEN: u32 = 39
+pub const M_CLOUD: u32 = 40
+pub const M_RAINCLOUD: u32 = 41
+pub const M_RING: u32 = 42
+pub const M_WAY: u32 = 43
+/// Eight specks, one for each kind.
+pub const M_SPECK: u32 = 44
+/// One mesh for each field row and state: `M_STRIP + row * 6 + state`.
+pub const M_STRIP: u32 = 52
+
+/// A pointing hand for the overlay, about one unit around the middle.
+fn hand_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.paint(1.0, 1.0, 1.0)
+    // Pointing finger, then the palm, the folded fingers and the thumb.
+    for i in 0..10 {
+        let a = i.to_u32().to_f32() / 10.0 * simkit.PI
+        let b = (i.to_u32() + 1).to_f32() / 10.0 * simkit.PI
+        m.tri(v(-0.14, 0.82, 0.0), v(-0.14 + std.f32.cos(a) * 0.17, 0.82 + std.f32.sin(a) * 0.17, 0.0), v(-0.14 + std.f32.cos(b) * 0.17, 0.82 + std.f32.sin(b) * 0.17, 0.0), w)
+    }
+    m.quad(v(-0.31, -0.2, 0.0), v(0.03, -0.2, 0.0), v(0.03, 0.82, 0.0), v(-0.31, 0.82, 0.0), w)
+    m.quad(v(-0.31, -0.75, 0.0), v(0.55, -0.75, 0.0), v(0.55, 0.06, 0.0), v(-0.31, 0.06, 0.0), w)
+    for k in 0..3 {
+        let x = 0.08 + k.to_u32().to_f32() * 0.17
+        m.quad(v(x, 0.0, 0.0), v(x + 0.14, 0.0, 0.0), v(x + 0.14, 0.3, 0.0), v(x, 0.3, 0.0), w)
+    }
+    m.quad(v(-0.62, -0.12, 0.0), v(-0.31, -0.6, 0.0), v(-0.31, -0.2, 0.0), v(-0.46, 0.06, 0.0), w)
+    m.quad(v(-0.22, -1.0, 0.0), v(0.46, -1.0, 0.0), v(0.55, -0.75, 0.0), v(-0.31, -0.75, 0.0), w)
+    m
+}
+
+fn speck_mat(kind: u32) -> simkit.Mat {
+    if kind == SPECK_CLOD { simkit.paint(0.09, 0.04, 0.018) } else if kind == SPECK_GRAIN { simkit.glow(0.95, 0.62, 0.05, 0.25) } else if kind == SPECK_SMOKE { simkit.glow(0.8, 0.8, 0.82, 0.12) } else if kind == SPECK_RED { simkit.glow(0.9, 0.08, 0.05, 0.4) } else if kind == SPECK_YELLOW { simkit.glow(1.0, 0.75, 0.04, 0.4) } else if kind == SPECK_BLUE { simkit.glow(0.05, 0.35, 0.95, 0.4) } else if kind == SPECK_SPRAY { simkit.paint(0.35, 0.45, 0.55) } else { simkit.glow(1.0, 0.95, 0.6, 2.0) }
+}
+
+pub fn meshes() -> Vec<simkit.Mesh> {
+    let all: Vec<simkit.Mesh> = []
+    all.push(ground())
+    all.push(simkit.screen_mesh())
+    all.push(simkit.disc_mesh())
+    all.push(simkit.arrow_mesh())
+    all.push(simkit.rain_mesh())
+    all.push(hand_mesh())
+    all.push(soil_mesh())
+    all.push(track_mesh())
+    all.push(tractor_body())
+    all.push(wheel(0.75, 0.24))
+    all.push(wheel(0.45, 0.16))
+    all.push(trailer_body())
+    all.push(wheel(0.45, 0.16))
+    all.push(load_heap())
+    all.push(plough())
+    all.push(seeder())
+    all.push(header())
+    all.push(reel())
+    all.push(mud(4.0))
+    all.push(mud(2.5))
+    all.push(water())
+    all.push(ripple())
+    all.push(barn())
+    all.push(barn_door())
+    all.push(lamp(false))
+    all.push(lamp(true))
+    all.push(silo())
+    all.push(silo_fill())
+    all.push(farmhouse())
+    all.push(mill_tower())
+    all.push(mill_sails())
+    all.push(greenery())
+    all.push(hills())
+    all.push(scarecrow())
+    all.push(oak())
+    all.push(sheep())
+    all.push(duck())
+    all.push(bird(0.3))
+    all.push(bird(-0.15))
+    all.push(hen())
+    all.push(cloud(false))
+    all.push(cloud(true))
+    all.push(call_ring())
+    all.push(way_arrow())
+    for k in 0..SPECK_KINDS {
+        all.push(speck(speck_mat(k)))
+    }
+    for j in 0..ROWS {
+        for s in 0..6 {
+            all.push(strip(j, s.to_u32()))
+        }
+    }
+    all
+}

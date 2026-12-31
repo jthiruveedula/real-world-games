@@ -1,0 +1,8 @@
+namespace harbour
+
+// Where the lighthouse stands and how fast its beam turns.
+
+/// Radians a second.
+pub const BEAM_TURN: f32 = 0.42
+
+pub fn lantern() -> simkit.V3 { simkit.v3(-92.0, LANTERN_Y, 116.0) }

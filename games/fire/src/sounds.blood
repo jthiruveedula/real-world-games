@@ -1,0 +1,93 @@
+namespace fire
+
+// Every sound, made from waves and noise.
+
+pub const SOUND_ENGINE: u32 = 0
+pub const SOUND_WATER: u32 = 1
+pub const SOUND_SIZZLE: u32 = 2
+pub const SOUND_LADDER: u32 = 3
+pub const SOUND_HORN: u32 = 4
+pub const SOUND_CHIME: u32 = 5
+pub const SOUND_BRAKE: u32 = 6
+pub const SOUND_THUMP: u32 = 7
+pub const SOUND_BOOP: u32 = 8
+pub const SOUND_CHEER: u32 = 9
+
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, true, true, true, false, false, false, false, false, false]
+    loops
+}
+
+/// A struck note starting at `from` seconds.
+fn note(t: f32, from: f32, hz: f32, ring: f32) -> f32 {
+    if t < from {
+        return 0.0
+    }
+    let u = t - from
+    (simkit.wave(hz, u) + 0.35 * simkit.wave(hz * 2.0, u) + 0.12 * simkit.wave(hz * 3.0, u)) * std.f32.exp(-u * ring) * simkit.clampf(u * 200.0, 0.0, 1.0)
+}
+
+fn tune(id: u32, t: f32, long: f32) -> f32 {
+    if id == SOUND_HORN {
+        let fade = simkit.clampf(t * 25.0, 0.0, 1.0) * simkit.clampf((long - t) * 7.0, 0.0, 1.0)
+        let gap: f32 = if t > 0.28 && t < 0.36 { 0.0 } else { 1.0 }
+        (simkit.wave(440.0, t) + 0.8 * simkit.wave(587.0, t) + 0.25 * simkit.wave(880.0, t)) * fade * gap
+    } else if id == SOUND_CHIME {
+        note(t, 0.0, 523.3, 4.0) + note(t, 0.11, 659.3, 4.0) + note(t, 0.22, 784.0, 4.0) + note(t, 0.33, 1046.5, 3.0)
+    } else if id == SOUND_THUMP {
+        (note(t, 0.0, 62.0, 18.0) + note(t, 0.22, 55.0, 18.0)) * 1.5
+    } else if id == SOUND_BOOP {
+        simkit.wave(330.0 - 320.0 * t, t) * std.f32.exp(-t * 12.0) * simkit.clampf(t * 80.0, 0.0, 1.0)
+    } else {
+        note(t, 0.0, 392.0, 6.0) + note(t, 0.16, 523.3, 6.0) + note(t, 0.32, 659.3, 6.0) + note(t, 0.48, 784.0, 6.0) + note(t, 0.66, 659.3, 6.0) + note(t, 0.82, 1046.5, 2.2) + note(t, 0.82, 784.0, 2.2) + note(t, 0.82, 523.3, 2.2)
+    }
+}
+
+fn shot(id: u32, long: f32) -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(long) {
+        v.push(tune(id, simkit.time_of(i), long))
+    }
+    v
+}
+
+/// The pump's hydraulic whine: whole cycles in one second, so it loops.
+fn whine() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(1.0) {
+        let t = simkit.time_of(i)
+        let wob = 1.0 + 0.15 * simkit.wave(11.0, t)
+        v.push((simkit.wave(220.0, t) + 0.5 * simkit.wave(441.0, t) + 0.2 * simkit.wave(662.0, t)) * wob)
+    }
+    v
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    let v = if id == SOUND_ENGINE {
+        simkit.engine_voice()
+    } else if id == SOUND_WATER {
+        simkit.hiss(1.5, 500.0, 2600.0, 3)
+    } else if id == SOUND_SIZZLE {
+        simkit.hiss(1.2, 3000.0, 7000.0, 9)
+    } else if id == SOUND_LADDER {
+        whine()
+    } else if id == SOUND_HORN {
+        shot(id, 0.75)
+    } else if id == SOUND_CHIME {
+        shot(id, 1.3)
+    } else if id == SOUND_BRAKE {
+        let air = simkit.hiss(0.45, 1800.0, 6000.0, 5)
+        for i in 0..air.len() {
+            air[i] *= std.f32.exp(-simkit.time_of(i) * 7.0)
+        }
+        air
+    } else if id == SOUND_THUMP {
+        shot(id, 0.55)
+    } else if id == SOUND_BOOP {
+        shot(id, 0.3)
+    } else {
+        shot(id, 2.2)
+    }
+    simkit.normalise(mut v)
+    v
+}

@@ -1,0 +1,114 @@
+namespace tractor
+
+// Every voice is made from scratch when the page loads.
+
+pub const S_ENGINE: u32 = 0
+pub const S_SOIL: u32 = 1
+pub const S_HORN: u32 = 2
+pub const S_CLUNK: u32 = 3
+pub const S_CHIME: u32 = 4
+pub const S_CHIRP: u32 = 5
+pub const S_SEED: u32 = 6
+pub const S_BAA: u32 = 7
+pub const S_QUACK: u32 = 8
+pub const S_RAIN: u32 = 9
+pub const S_GRAIN: u32 = 10
+pub const SOUNDS: u32 = 11
+
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, true, false, false, false, false, true, false, false, true, true]
+    loops
+}
+
+fn edge(t: f32, long: f32) -> f32 { simkit.clampf(t * 60.0, 0.0, 1.0) * simkit.clampf((long - t) * 12.0, 0.0, 1.0) }
+
+/// A soft single-cylinder putt, ten beats to the second.
+fn putt() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..simkit.seconds(1.0) {
+        let t = simkit.time_of(i)
+        let beat = t * 10.0 - std.f32.floor(t * 10.0)
+        let hit = std.f32.exp(-beat * 7.0)
+        out.push(hit * (simkit.wave(70.0, t) + 0.45 * simkit.wave(140.0, t) + 0.2 * simkit.wave(210.0, t)) + 0.12 * simkit.wave(50.0, t))
+    }
+    out
+}
+
+fn horn() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..simkit.seconds(0.7) {
+        let t = simkit.time_of(i)
+        let second = t > 0.3
+        let at = if second { t - 0.3 } else { t }
+        let long: f32 = if second { 0.4 } else { 0.24 }
+        let hz: f32 = if second { 330.0 } else { 415.0 }
+        out.push(edge(at, long) * (simkit.wave(hz, t) + 0.35 * simkit.wave(hz * 2.0, t)))
+    }
+    out
+}
+
+fn clunk() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..simkit.seconds(0.25) {
+        let t = simkit.time_of(i)
+        out.push(std.f32.exp(-t * 22.0) * (simkit.wave(180.0 - 240.0 * t, t) + 0.5 * simkit.wave(92.0, t)) * edge(t, 0.25))
+    }
+    out
+}
+
+fn chime() -> Vec<f32> {
+    let notes: [f32; 4] = [523.0, 659.0, 784.0, 1047.0]
+    let out: Vec<f32> = []
+    for i in 0..simkit.seconds(1.4) {
+        let t = simkit.time_of(i)
+        let s: f32 = 0.0
+        for k in 0..4 {
+            let at = t - k.to_u32().to_f32() * 0.13
+            if at > 0.0 {
+                s += std.f32.exp(-at * 3.5) * simkit.wave(notes[k], at) * simkit.clampf(at * 80.0, 0.0, 1.0)
+            }
+        }
+        out.push(s * edge(t, 1.4))
+    }
+    out
+}
+
+fn chirp() -> Vec<f32> {
+    let out: Vec<f32> = []
+    for i in 0..simkit.seconds(0.3) {
+        let t = simkit.time_of(i)
+        let at = if t > 0.15 { t - 0.15 } else { t }
+        out.push(edge(at, 0.11) * simkit.wave(2200.0 + 7000.0 * at, at))
+    }
+    out
+}
+
+/// A buzzy voice that wobbles: low and slow for a sheep, high and clipped for a duck.
+fn voice(long: f32, hz: f32, wobble: f32, fall: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let phase: f32 = 0.0
+    for i in 0..simkit.seconds(long) {
+        let t = simkit.time_of(i)
+        let f = hz - fall * t + 8.0 * simkit.wave(wobble, t)
+        phase += f / simkit.SOUND_RATE.to_f32()
+        let p = phase - std.f32.floor(phase)
+        out.push(edge(t, long) * (p * 2.0 - 1.0) * (0.75 + 0.25 * simkit.wave(wobble * 2.0, t)))
+    }
+    out
+}
+
+fn patter() -> Vec<f32> {
+    let out = simkit.hiss(1.0, 0.6, 0.15, 5)
+    for i in 0..out.len() {
+        let t = simkit.time_of(i)
+        let beat = t * 14.0 - std.f32.floor(t * 14.0)
+        out[i] = out[i] * std.f32.exp(-beat * 9.0)
+    }
+    out
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    let v = if id == S_ENGINE { putt() } else if id == S_SOIL { simkit.hiss(1.5, 0.12, 0.02, 3) } else if id == S_HORN { horn() } else if id == S_CLUNK { clunk() } else if id == S_CHIME { chime() } else if id == S_CHIRP { chirp() } else if id == S_SEED { patter() } else if id == S_BAA { voice(0.8, 230.0, 7.0, 30.0) } else if id == S_QUACK { voice(0.22, 420.0, 30.0, 500.0) } else if id == S_RAIN { simkit.hiss(2.0, 0.55, 0.08, 9) } else { simkit.hiss(1.0, 0.75, 0.2, 13) }
+    simkit.normalise(mut v)
+    v
+}

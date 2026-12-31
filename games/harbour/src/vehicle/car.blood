@@ -1,0 +1,56 @@
+namespace harbour
+
+// The pose of the pickup as drawn: blended between the last two physics ticks.
+
+@derive(Copy)
+pub struct Car {
+    pos: simkit.V3
+    yaw: f32
+    steer: f32
+    spin: f32
+    heave: f32
+    pitch: f32
+    roll: f32
+}
+
+pub fn car_pose(a: Vehicle, b: Vehicle, t: f32) -> Car {
+    Car {
+        pos: simkit.v3(simkit.lerpf(a.x, b.x, t), 0.0, simkit.lerpf(a.z, b.z, t)),
+        yaw: a.yaw + simkit.wrap_angle(b.yaw - a.yaw) * t,
+        // The mesh turns towards +x (the driver's left) for positive angles.
+        steer: -simkit.lerpf(a.steer, b.steer, t),
+        spin: a.spin + simkit.wrap_angle(b.spin - a.spin) * t,
+        heave: simkit.lerpf(a.heave, b.heave, t),
+        pitch: simkit.lerpf(a.pitch, b.pitch, t),
+        roll: simkit.lerpf(a.roll, b.roll, t),
+    }
+}
+
+/// Body: heading, then lean and dive about a point near the centre of gravity.
+pub fn Car.body_matrix(c: Car) -> simkit.M4 {
+    let pivot: f32 = 0.85
+    let heading = simkit.m4_yaw(simkit.v3(c.pos.x, c.heave + pivot, c.pos.z), c.yaw)
+    let lean = simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), c.pitch).mul(simkit.m4_rot_z(simkit.v3(0.0, 0.0, 0.0), c.roll))
+    let drop = simkit.m4_yaw(simkit.v3(0.0, -pivot, 0.0), 0.0)
+    heading.mul(lean.mul(drop))
+}
+
+/// Wheels 0 and 1 are the steering front pair. They stay on the ground.
+pub fn Car.wheel_matrix(c: Car, i: u32) -> simkit.M4 {
+    let x: f32 = if i % 2 == 0 { HALF_TRACK } else { -HALF_TRACK }
+    let front = i < 2
+    let z = if front { AXLE_FRONT } else { AXLE_REAR }
+    let turn = if front { c.steer } else { 0.0 }
+    let hub = simkit.m4_yaw(simkit.v3(x, WHEEL_RADIUS, z), turn)
+    simkit.m4_yaw(c.pos, c.yaw).mul(hub.mul(simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), c.spin)))
+}
+
+pub fn draw_car(mut d: simkit.Draw, mut out: [f32], c: Car) {
+    d.matrix(mut out, simkit.U_MODEL, c.body_matrix())
+    d.mesh(mut out, MESH_BODY)
+    for i in 0..4 {
+        d.matrix(mut out, simkit.U_MODEL, c.wheel_matrix(i.to_u32()))
+        d.mesh(mut out, MESH_WHEEL)
+    }
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+}

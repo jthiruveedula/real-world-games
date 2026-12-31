@@ -1,0 +1,23 @@
+namespace simkit
+
+// Which spot of the ground is under a finger.
+
+/// Where the ray through screen point (`px`, `py`), in CSS pixels, meets the level `ground`.
+/// `.None` when it looks at the sky or past `far` metres.
+pub fn pick_ground(cam: Camera, fovy: f32, inp: Input, px: f32, py: f32, ground: f32, far: f32) -> Option<V3> {
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v3(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let th = std.f32.tan(fovy * 0.5)
+    let nx = px / std.f32.max(inp.width, 1.0) * 2.0 - 1.0
+    let ny = 1.0 - py / std.f32.max(inp.height, 1.0) * 2.0
+    let dir = right.scale(nx * th * aspect_of(inp)).add(up.scale(ny * th)).sub(back).norm()
+    if std.f32.abs(dir.y) < 0.0001 {
+        return .None
+    }
+    let t = (ground - cam.eye.y) / dir.y
+    if t <= 0.0 || t > far {
+        return .None
+    }
+    .Some(cam.eye.add(dir.scale(t)))
+}

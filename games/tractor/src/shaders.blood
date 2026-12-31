@@ -1,0 +1,117 @@
+namespace tractor
+
+// This game's two shader programs. The field program shows, cell by cell, only the
+// geometry that matches what the cell has become; the track program lays down tyre
+// marks from a ring held in uniforms. Both light with the kit's own functions.
+
+pub const U_CELLS: u32 = 25
+pub const U_SEG: u32 = 26
+pub const U_CALM: u32 = 27
+pub const PROG_FIELD: u32 = 3
+pub const PROG_TRACK: u32 = 11
+
+const FIELD_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec3 aColour;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform vec3 uCells[30];
+    uniform float uTime;
+    uniform float uCalm;
+    out vec3 vWorld; out vec3 vNormal; out vec3 vColour; out vec3 vMat; out vec4 vScreen;
+    void main() {
+      int code = int(aMat.z + 0.5);
+      int c = code / 8;
+      int s = code - c * 8;
+      vec3 row = uCells[c / 24];
+      int k = c % 24;
+      float packed = k < 8 ? row.x : (k < 16 ? row.y : row.z);
+      int state = (int(packed + 0.5) >> ((k % 8) * 3)) & 7;
+      vec3 p = aPos;
+      vec3 col = aColour;
+      if (s == 7) {
+        float grain = aColour.r;
+        if (state == 0) col = vec3(0.35, 0.24, 0.08);
+        else if (state == 1) col = vec3(0.078, 0.033, 0.016);
+        else if (state == 2) col = vec3(0.125, 0.062, 0.030);
+        else if (state == 3) col = vec3(0.105, 0.070, 0.025);
+        else if (state == 4) col = vec3(0.40, 0.26, 0.05);
+        else if (state == 5) col = vec3(0.42, 0.31, 0.12);
+        else col = vec3(0.09, 0.25, 0.03);
+        col *= grain;
+      } else if (state != s) {
+        vWorld = vec3(0.0); vNormal = vec3(0.0, 1.0, 0.0); vColour = vec3(0.0); vMat = vec3(1.0, 0.0, 0.0);
+        gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vScreen = gl_Position;
+        return;
+      } else if (s == 3 || s == 4) {
+        float wave = sin(uTime * 1.8 + p.z * 0.9 + p.x * 0.45) + 0.4 * sin(uTime * 3.1 + p.x * 2.3);
+        p.x += wave * 0.09 * p.y * uCalm;
+        col *= 1.0 + 0.10 * wave * uCalm * step(0.2, p.y);
+      }
+      vWorld = p; vNormal = aNormal; vColour = col; vMat = vec3(aMat.x, 0.0, 0.0);
+      gl_Position = uVP * vec4(p, 1.0); vScreen = gl_Position;
+    }
+    """
+
+const FIELD_FS: str = """
+    void main() {
+      vec3 n = normalize(vNormal);
+      vec3 c = shade(vColour, n);
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), 1.0);
+    }
+    """
+
+const TRACK_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform vec3 uSeg[128];
+    out vec3 vWorld; out vec3 vNormal; out vec3 vColour; out vec3 vMat; out vec4 vScreen;
+    void main() {
+      vec3 s = uSeg[int(aMat.z + 0.5)];
+      float k = floor(s.z / 10.0);
+      float yaw = s.z - k * 10.0 - 3.2;
+      vec3 p = vec3(s.x + aPos.x * cos(yaw) + aPos.z * sin(yaw), aPos.y, s.y - aPos.x * sin(yaw) + aPos.z * cos(yaw));
+      vWorld = p; vNormal = vec3(0.0, 1.0, 0.0); vColour = vec3(k / 10.0, aPos.x, aPos.z); vMat = vec3(1.0, 0.0, 0.0);
+      gl_Position = k < 0.5 ? vec4(2.0, 2.0, 2.0, 1.0) : uVP * vec4(p, 1.0);
+      vScreen = gl_Position;
+    }
+    """
+
+const TRACK_FS: str = """
+    void main() {
+      float edge = 1.0 - smoothstep(0.15, 0.22, abs(vColour.y));
+      float tread = step(0.42, fract((vColour.z + abs(vColour.y) * 0.8) * 5.9));
+      vec3 c = shade(vec3(0.022, 0.011, 0.005) * (1.0 + tread), vec3(0.0, 1.0, 0.0));
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), edge * (0.30 + 0.40 * vColour.x) * (0.7 + 0.3 * tread));
+    }
+    """
+
+pub fn program_text(prog: u32, stage: u32) -> str {
+    if prog != PROG_FIELD && prog != PROG_TRACK {
+        return simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look())
+    }
+    if stage == 1 {
+        return simkit.own_shader(1, if prog == PROG_FIELD { FIELD_FS } else { TRACK_FS }, look())
+    }
+    let s = ""
+    s.push(simkit.HEAD)
+    s.push(if prog == PROG_FIELD { FIELD_VS } else { TRACK_VS })
+    s
+}
+
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.40, 0.80, 0.45)
+    l.sunlight = simkit.v3(3.0, 2.85, 2.52)
+    l.zenith = simkit.v3(0.16, 0.40, 0.80)
+    l.horizon = simkit.v3(0.65, 0.78, 0.85)
+    l.ground = simkit.v3(0.20, 0.14, 0.06)
+    l.clouds = 0.45
+    l.haze = 0.0042
+    l.saturation = 1.12
+    l.vignette = 0.16
+    l.shadow_half = 20.0
+    l
+}

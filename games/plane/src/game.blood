@@ -1,0 +1,517 @@
+namespace plane
+
+// The play: what the child asks, what the plane does about it, rings, landing and camera.
+
+pub const PHASE_WAIT: u32 = 0
+pub const PHASE_FLY: u32 = 1
+pub const PHASE_DONE: u32 = 2
+
+pub const VIEW_CHASE: u32 = 0
+pub const VIEW_SIDE: u32 = 1
+pub const VIEW_SEAT: u32 = 2
+
+// Button ids: the bit each one sets.
+pub const PAD_MENU: u32 = 0
+pub const PAD_CALM: u32 = 1
+pub const PAD_VIEW: u32 = 2
+pub const PAD_TOOT: u32 = 3
+pub const PAD_FASTER: u32 = 4
+pub const PAD_SLOWER: u32 = 5
+pub const PAD_BRAKE: u32 = 6
+pub const PAD_HELP: u32 = 7
+pub const PAD_AGAIN: u32 = 8
+pub const PAD_NEXT: u32 = 9
+
+// Key codes the host passes on.
+const KEY_C: u32 = 67
+const KEY_E: u32 = 69
+const KEY_H: u32 = 72
+const KEY_P: u32 = 80
+const KEY_Q: u32 = 81
+const KEY_V: u32 = 86
+const KEY_N: u32 = 78
+const KEY_ENTER: u32 = 13
+
+pub struct Game {
+    plane: Plane
+    before: Plane
+    steps: simkit.Steps
+    stage: u32
+    level: u32
+    route: Vec<Wp>
+    idx: u32
+    from: Wp
+    rings_got: u32
+    phase: u32
+    menu: bool
+    time: f32
+    /// Seconds in this phase.
+    since: f32
+    /// Seconds since the child last steered.
+    idle: f32
+    help: bool
+    /// 0 follows the device's reduced-motion setting, 1 calm, 2 lively.
+    calm_set: u32
+    calm: bool
+    view: u32
+    down: u32
+    touching: bool
+    stick_on: bool
+    ox: f32
+    oy: f32
+    sx: f32
+    sy: f32
+    throttle: f32
+    flown: bool
+    auto: bool
+    stalling: bool
+    // One-shot events of this frame.
+    chimed: bool
+    squeaked: bool
+    hopped: bool
+    tooted: bool
+    tuned: bool
+    warned: bool
+    /// Where the last ring was, and how long ago.
+    spark: simkit.V3
+    spark_age: f32
+    cam_yaw: f32
+    cam_off: f32
+    cam: simkit.Camera
+    roll: f32
+}
+
+pub fn game_new(level: u32, stage: u32) -> Game {
+    let start = level_start(level)
+    let eye = simkit.v3(start.x, start.y + 4.0, start.z - 12.0)
+    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
+    g.cam_off = if start.ground { 0.75 } else { 0.0 }
+    g
+}
+
+/// Set the plane back at the start of `level`. Settings stay.
+pub fn Game.begin(mut g: Game, level: u32) {
+    let start = level_start(level)
+    g.level = level
+    g.plane = start
+    g.before = start
+    g.route = level_route(level)
+    g.idx = 0
+    g.from = wp(start.x, start.y, start.z, false)
+    g.rings_got = 0
+    g.phase = PHASE_WAIT
+    g.since = 0.0
+    g.idle = 0.0
+    g.throttle = 1.0
+    g.flown = !start.ground
+    g.stick_on = false
+    g.spark_age = 100.0
+    g.cam_yaw = start.psi
+    g.cam_off = if start.ground { 0.75 } else { 0.0 }
+}
+
+/// Only the buttons this screen needs.
+pub fn pads_for(stage: u32, phase: u32) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    if phase == PHASE_DONE {
+        all.push(simkit.pad(PAD_AGAIN, "Again", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, false, KEY_ENTER))
+        all.push(simkit.pad(PAD_NEXT, "Next", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, KEY_N))
+        all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_P))
+        return all
+    }
+    // Before the first touch the screen stays clear: anything starts the flight.
+    if phase != PHASE_WAIT && stage == STAGE_BIG {
+        all.push(simkit.pad(PAD_SLOWER, "Slow", simkit.PAD_LOW_LEFT, simkit.PAD_MEDIUM, true, KEY_Q))
+        all.push(simkit.pad(PAD_FASTER, "Fast", simkit.PAD_LOW_LEFT, simkit.PAD_MEDIUM, true, KEY_E))
+        all.push(simkit.pad(PAD_HELP, "Help", simkit.PAD_LOW_MID, simkit.PAD_SMALL, false, KEY_H))
+        all.push(simkit.pad(PAD_BRAKE, "Brake", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, true, 0))
+        all.push(simkit.pad(PAD_TOOT, "Toot", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, 0))
+    } else if phase != PHASE_WAIT && stage == STAGE_MIDDLE {
+        all.push(simkit.pad(PAD_TOOT, "Toot", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, 0))
+    }
+    all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_P))
+    all.push(simkit.pad(PAD_CALM, "Calm", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_V))
+    all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_C))
+    all
+}
+
+/// Dead for 8 px, full at 60.
+pub fn stick_value(d: f32) -> f32 {
+    let k = simkit.clampf((std.f32.abs(d) - 8.0) / 52.0, 0.0, 1.0)
+    if d < 0.0 { -k } else { k }
+}
+
+pub fn rings_left(route: Vec<Wp>, from: u32) -> u32 {
+    let n: u32 = 0
+    for i in from..route.len().to_u32() {
+        if route[i.to_u64()].ring {
+            n += 1
+        }
+    }
+    n
+}
+
+fn Game.pressed(mut g: Game, bits: u32) {
+    if (bits & (1 << PAD_AGAIN)) != 0 {
+        g.begin(g.level)
+        g.phase = PHASE_FLY
+    }
+    if (bits & (1 << PAD_NEXT)) != 0 {
+        let next: u32 = if g.level >= LEVELS { 1 } else { g.level + 1 }
+        g.begin(next)
+    }
+    if (bits & (1 << PAD_CALM)) != 0 {
+        g.calm_set = if g.calm { 2 } else { 1 }
+    }
+    if (bits & (1 << PAD_VIEW)) != 0 {
+        g.view = (g.view + 1) % 3
+    }
+    if (bits & (1 << PAD_HELP)) != 0 {
+        g.help = !g.help
+    }
+    if (bits & (1 << PAD_TOOT)) != 0 {
+        g.tooted = true
+    }
+}
+
+/// One frame of play. `inp.px` of the free pointer drives the floating stick.
+pub fn Game.update(mut g: Game, inp: simkit.Input) {
+    g.time += inp.dt
+    g.since += inp.dt
+    g.spark_age += inp.dt
+    g.chimed = false
+    g.squeaked = false
+    g.hopped = false
+    g.tooted = false
+    g.tuned = false
+    g.warned = false
+    g.calm = g.calm_set == 1 || (g.calm_set == 0 && inp.calm)
+    if g.menu {
+        g.menu_update(inp)
+        return
+    }
+    let touch = simkit.read_pads(pads_for(g.stage, g.phase), inp, g.down)
+    g.down = touch.down
+    let fresh = touch.free != simkit.NO_POINTER && !g.touching
+    g.touching = touch.free != simkit.NO_POINTER
+    if (touch.pressed & (1 << PAD_MENU)) != 0 {
+        g.menu = true
+        g.stick_on = false
+        // The finger on Menu is still down: it is not a new tap on the menu.
+        g.touching = true
+        return
+    }
+    let was = g.phase
+    g.pressed(touch.pressed)
+    if inp.reset_key {
+        g.begin(g.level)
+    }
+    g.fly_frame(inp, touch, fresh, was)
+    g.follow(inp.dt)
+}
+
+fn Game.steer_input(mut g: Game, inp: simkit.Input, free: u64) {
+    let sx: f32 = (if inp.keys.right { 1.0 } else { 0.0 }) - (if inp.keys.left { 1.0 } else { 0.0 })
+    let sy: f32 = (if inp.keys.throttle { 1.0 } else { 0.0 }) - (if inp.keys.back { 1.0 } else { 0.0 })
+    if free != simkit.NO_POINTER {
+        if !g.stick_on {
+            g.stick_on = true
+            g.ox = inp.px[free]
+            g.oy = inp.py[free]
+        }
+        sx = simkit.clampf(sx + stick_value(inp.px[free] - g.ox), -1.0, 1.0)
+        sy = simkit.clampf(sy + stick_value(g.oy - inp.py[free]), -1.0, 1.0)
+    } else {
+        g.stick_on = false
+    }
+    g.sx = sx
+    g.sy = sy
+}
+
+fn Game.fly_frame(mut g: Game, inp: simkit.Input, touch: simkit.Pads, fresh: bool, was: u32) {
+    g.steer_input(inp, touch.free)
+    let throttling = (touch.held & ((1 << PAD_FASTER) | (1 << PAD_SLOWER) | (1 << PAD_BRAKE))) != 0
+    let acting = g.sx != 0.0 || g.sy != 0.0 || touch.free != simkit.NO_POINTER || throttling
+    g.idle = if acting { 0.0 } else { g.idle + inp.dt }
+    if g.phase == PHASE_WAIT {
+        // Any touch or key, or six seconds of looking, and off it goes.
+        if was == PHASE_WAIT && (fresh || g.sx != 0.0 || g.sy != 0.0 || throttling || inp.keys.handbrake || g.since > 6.0) {
+            g.phase = PHASE_FLY
+            g.since = 0.0
+            g.idle = 0.0
+        }
+    }
+    if inp.keys.handbrake && !g.plane.ground && g.phase == PHASE_FLY {
+        g.tooted = true
+    }
+    if (touch.held & (1 << PAD_FASTER)) != 0 {
+        g.throttle = std.f32.min(g.throttle + 0.6 * inp.dt, 1.0)
+    }
+    if (touch.held & (1 << PAD_SLOWER)) != 0 {
+        g.throttle = std.f32.max(g.throttle - 0.6 * inp.dt, 0.0)
+    }
+    let brake = inp.keys.handbrake || (touch.held & (1 << PAD_BRAKE)) != 0
+    g.steps.add(inp.dt)
+    while g.steps.next() {
+        g.before = g.plane
+        if g.phase != PHASE_WAIT {
+            g.tick(brake)
+        }
+    }
+    let alpha = g.plane.th - g.plane.gm
+    let stall = !g.plane.ground && alpha > 0.24
+    g.warned = stall && !g.stalling
+    g.stalling = stall
+}
+
+/// What the plane is asked to do this tick.
+pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
+    let p = g.plane
+    let s = strip_of(g.level)
+    let n = g.route.len().to_u32()
+    let done = g.idx >= n
+    let wind = wind_of(g.level)
+    let speed = stage_speed(g.stage)
+    let agl = p.y - floor_at(p.x, p.z)
+    let no_rings = rings_left(g.route, g.idx) == 0
+    // Left alone, the plane flies itself: the middle stage soon, the oldest after a while
+    // (sooner once the rings are done), and never with the help off.
+    let waited: f32 = if no_rings { 3.0 } else { 8.0 }
+    g.auto = g.stage == STAGE_LITTLE || (g.stage == STAGE_MIDDLE && g.idle > 4.0) || (g.stage == STAGE_BIG && g.help && g.idle > waited)
+    let side: f32 = if g.stage == STAGE_LITTLE { g.sx * 12.0 } else { 0.0 }
+    let route_cmd = if done { final_cmd(p, s, wind) } else { auto_cmd(p, g.from, g.route[g.idx.to_u64()], side, wind, speed) }
+    let c = route_cmd
+    if !g.auto {
+        c = no_cmd()
+        c.help = g.stage != STAGE_BIG || g.help
+        let most: f32 = if c.help { 0.52 } else { 1.05 }
+        c.bank = g.sx * most
+        c.stick = g.sy
+        c.steer = g.sx
+        c.gt = if g.sy >= 0.0 { g.sy * 0.14 } else { g.sy * 0.12 }
+        c.auto_thr = g.stage == STAGE_MIDDLE
+        c.vt = speed
+        c.thr = g.throttle
+        if c.help {
+            // Lining up to land, a stick left alone follows the glide path down.
+            if done && g.sy == 0.0 {
+                c.gt = route_cmd.gt
+            }
+            // Climbing away from the runway.
+            if !done && g.level != 10 && g.idx < 2 && agl < 15.0 && g.sy >= 0.0 && p.z < s.to {
+                c.gt = std.f32.max(c.gt, 0.10)
+            }
+            if std.f32.abs(p.x - s.x) < 25.0 && p.z > s.from && p.z < s.to && done {
+                c.gt = flare(c.gt, p.y - s.y, p.v)
+                // Coming in, the help will not let the engine rush the landing.
+                if g.stage == STAGE_BIG && !p.ground {
+                    c.thr = std.f32.min(g.throttle, auto_throttle(p.v, c.gt, 22.0))
+                }
+            }
+            // In a crosswind, a youngster's help holds the nose into it.
+            if g.stage == STAGE_MIDDLE && wind != 0.0 && g.sx == 0.0 {
+                c.bank = route_cmd.bank
+            }
+        }
+    }
+    // Over the warm fields the engine rests.
+    if g.level == 8 && g.idx < 4 && (g.stage == STAGE_LITTLE || (g.stage == STAGE_MIDDLE && !g.auto)) {
+        c.auto_thr = false
+        c.thr = 0.0
+    }
+    if p.ground {
+        if !g.flown {
+            c.auto_thr = false
+            c.thr = if g.stage == STAGE_BIG { g.throttle } else { 1.0 }
+            c.rotate = g.level < 5 || g.auto || g.sy > 0.3
+            c.brake = brake
+        } else if !no_rings && (g.stage != STAGE_BIG || g.auto) {
+            // Touched down early: straight back up.
+            c.auto_thr = false
+            c.thr = 1.0
+            c.rotate = true
+        } else {
+            c.auto_thr = false
+            c.thr = if g.stage == STAGE_BIG { g.throttle } else { 0.0 }
+            // The brake comes on by itself only when there is nothing left to fly to.
+            c.brake = g.stage != STAGE_BIG || brake || (no_rings && p.z > s.to)
+            // Past the touchdown stretch with rings to go, a fast enough plane lifts off.
+            c.rotate = g.sy > 0.3 || (!no_rings && p.z > s.to)
+        }
+        // Keep to the strip.
+        if std.f32.abs(p.x - s.x) > 10.0 || g.auto {
+            c.steer = simkit.clampf(2.0 * simkit.wrap_angle(course(p.x, p.z, s.x, p.z + 30.0) - p.psi), -1.0, 1.0)
+        }
+    }
+    // A long way out, turn for home; very high, come down.
+    if p.x * p.x + p.z * p.z > 1400.0 * 1400.0 {
+        c.bank = simkit.clampf(simkit.wrap_angle(course(p.x, p.z, 0.0, 0.0) - p.psi), -0.52, 0.52)
+    }
+    if p.y > 190.0 {
+        c.gt = std.f32.min(c.gt, -0.02)
+        c.stick = std.f32.min(c.stick, -0.2)
+    }
+    c
+}
+
+pub fn Game.air(g: Game) -> Air {
+    let p = g.plane
+    let s = strip_of(g.level)
+    let floor = floor_at(p.x, p.z)
+    // The only places the wheels may come down.
+    let landing = std.f32.abs(p.x - s.x) < 16.0 && p.z > s.from && p.z < s.to
+    let margin: f32 = 8.0
+    if g.level == 10 {
+        let over = std.f32.abs(p.x - ISLET_X) < 15.0
+        landing = over && p.z > -25.0 && p.z < s.to
+        // On the way in the help lets it come low over the water.
+        if over && p.z > -175.0 && p.z < s.to {
+            margin = 2.0
+            floor = ISLET_Y
+        }
+    }
+    // Elsewhere, look ahead, so a cliff or a hill is climbed early and gently.
+    if !landing && !p.ground && margin == 8.0 {
+        for i in 1u32..4u32 {
+            let d = i.to_f32() * 25.0
+            floor = std.f32.max(floor, floor_at(p.x - std.f32.sin(p.psi) * d, p.z + std.f32.cos(p.psi) * d))
+        }
+    }
+    Air { floor: floor, wind: wind_of(g.level), lift: lift_at(g.level, p.x, p.z), landing: landing, margin: margin }
+}
+
+/// One tick of flight.
+pub fn Game.tick(mut g: Game, brake: bool) {
+    let c = g.command(brake)
+    let air = g.air()
+    let event = g.plane.step(c, air, FLY_TICK)
+    if event == HAPPENED_LIFTOFF {
+        g.flown = true
+        g.throttle = if g.stage == STAGE_BIG { g.throttle } else { 0.7 }
+    } else if event == HAPPENED_TOUCH {
+        g.squeaked = true
+        g.throttle = 0.0
+    } else if event == HAPPENED_BOING {
+        g.hopped = true
+    }
+    if g.phase != PHASE_FLY {
+        return
+    }
+    g.pass_points()
+    g.leave_islet()
+    let s = strip_of(g.level)
+    let p = g.plane
+    // Overshot: round again, as often as it takes.
+    if g.idx >= g.route.len().to_u32() && !p.ground && p.z > s.to {
+        g.go_around()
+    }
+    if p.ground && g.flown && p.v < 0.5 && rings_left(g.route, g.idx) == 0 {
+        g.phase = PHASE_DONE
+        g.since = 0.0
+        g.tuned = true
+        g.stick_on = false
+    }
+}
+
+/// The islet is short. Rolling off its far end with rings to go becomes a hop into the air.
+fn Game.leave_islet(mut g: Game) {
+    let p = g.plane
+    if g.level != 10 || !p.ground || p.z < 185.0 || rings_left(g.route, g.idx) == 0 || (p.v < 1.0 && g.throttle < 0.3) {
+        return
+    }
+    p.ground = false
+    p.v = std.f32.max(p.v, 22.0)
+    p.th = 0.15
+    p.gm = 0.10
+    g.plane = p
+    g.hopped = true
+}
+
+fn Game.go_around(mut g: Game) {
+    let r: Vec<Wp> = []
+    if g.level == 10 {
+        r.push(wp(-480.0, 18.0, -380.0, false))
+        r.push(wp(ISLET_X, 5.0, -180.0, false))
+    } else {
+        push_circuit(mut r, 1, CIRCUIT, false)
+    }
+    g.from = wp(g.plane.x, g.plane.y, g.plane.z, false)
+    g.route = r
+    g.idx = 0
+}
+
+/// Collect rings and move along the route. A missed ring costs nothing.
+pub fn Game.pass_points(mut g: Game) {
+    if g.idx >= g.route.len().to_u32() {
+        return
+    }
+    let t = g.route[g.idx.to_u64()]
+    let near = distance(g.plane, t)
+    let hit = t.ring && near < ring_radius(g.stage)
+    if hit {
+        g.rings_got += 1
+        g.chimed = true
+        g.spark = simkit.v3(t.x, t.y, t.z)
+        g.spark_age = 0.0
+    }
+    if hit || passed(g.plane, g.from, t) || (!t.ring && near < 40.0) {
+        g.from = t
+        g.idx += 1
+    }
+}
+
+/// Where the camera sits this frame.
+pub fn Game.follow(mut g: Game, dt: f32) {
+    let p = g.pose()
+    let pos = simkit.v3(p.x, p.y, p.z)
+    let lag: f32 = if g.calm { 0.8 } else { 0.25 }
+    g.cam_yaw = simkit.wrap_angle(g.cam_yaw + simkit.wrap_angle(p.psi - g.cam_yaw) * simkit.clampf(dt / lag, 0.0, 1.0))
+    if g.phase != PHASE_WAIT {
+        g.cam_off = simkit.smooth_to(g.cam_off, 0.0, 1.2, dt)
+    }
+    let turn: f32 = if g.phase == PHASE_DONE && !g.calm { std.f32.min(g.since * 0.25, 2.2) } else { g.cam_off }
+    let a = g.cam_yaw + turn
+    let fwd = simkit.v3(-std.f32.sin(a), 0.0, std.f32.cos(a))
+    let right = simkit.v3(-std.f32.cos(a), 0.0, -std.f32.sin(a))
+    let tilt: f32 = if g.calm { 0.0 } else { std.f32.sin(p.th) }
+    let eye = pos.sub(fwd.scale(13.0)).add(simkit.v3(0.0, 4.6 - tilt * 6.0, 0.0))
+    let target = pos.add(fwd.scale(9.0)).add(simkit.v3(0.0, 1.2 + tilt * 5.0, 0.0))
+    let fov: f32 = 0.9
+    let roll: f32 = if g.calm { 0.0 } else { 0.35 * p.ph }
+    if g.view == VIEW_SIDE {
+        eye = pos.add(right.scale(17.0)).add(simkit.v3(0.0, 3.0, 0.0))
+        target = pos.add(simkit.v3(0.0, 1.2, 0.0))
+        roll = 0.0
+    } else if g.view == VIEW_SEAT {
+        let nose = p.forward()
+        eye = pos.add(simkit.v3(0.0, 2.35, 0.0))
+        target = eye.add(simkit.v3(nose.x * 20.0, (if g.calm { -2.0 } else { nose.y * 20.0 - 2.0 }), nose.z * 20.0))
+        fov = 1.05
+        roll = if g.calm { 0.0 } else { p.ph }
+    }
+    eye.y = std.f32.max(eye.y, floor_at(eye.x, eye.z) + 1.5)
+    g.cam = simkit.Camera { eye: eye, target: target, fov: fov }
+    g.roll = roll
+}
+
+/// The plane between the two newest ticks.
+pub fn Game.pose(g: Game) -> Plane {
+    let t = g.steps.blend()
+    let p = g.plane
+    let q = g.before
+    p.x = simkit.lerpf(q.x, p.x, t)
+    p.y = simkit.lerpf(q.y, p.y, t)
+    p.z = simkit.lerpf(q.z, p.z, t)
+    p.psi = simkit.lerp_angle(q.psi, p.psi, t)
+    p.th = simkit.lerpf(q.th, p.th, t)
+    p.ph = simkit.lerpf(q.ph, p.ph, t)
+    p
+}
+
+/// Extra roll drawn on the plane only: a hello wiggle after a ring, a wobble in a stall.
+pub fn Game.wag(g: Game) -> f32 {
+    if g.calm { return 0.0 }
+    let ring: f32 = if g.spark_age < 0.9 { 0.22 * (1.0 - g.spark_age / 0.9) * std.f32.sin(g.spark_age * 14.0) } else { 0.0 }
+    let soft: f32 = if g.stalling { 0.10 * std.f32.sin(g.time * 9.0) } else { 0.0 }
+    ring + soft
+}

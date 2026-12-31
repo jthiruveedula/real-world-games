@@ -1,0 +1,363 @@
+namespace fire
+
+// Every shape in the game, made of blocks, cylinders and balls.
+
+/// A matt colour given as linear light.
+pub fn col(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.paint(std.f32.sqrt(r), std.f32.sqrt(g), std.f32.sqrt(b)) }
+pub fn gloss(r: f32, g: f32, b: f32, rough: f32, metal: f32) -> simkit.Mat { simkit.surface(std.f32.sqrt(r), std.f32.sqrt(g), std.f32.sqrt(b), rough, metal) }
+pub fn lamp(r: f32, g: f32, b: f32, amount: f32) -> simkit.Mat { simkit.glow(std.f32.sqrt(r), std.f32.sqrt(g), std.f32.sqrt(b), amount) }
+
+pub fn red() -> simkit.Mat { gloss(0.62, 0.018, 0.012, 0.28, 0.1) }
+pub fn white() -> simkit.Mat { gloss(0.80, 0.80, 0.76, 0.5, 0.0) }
+pub fn chrome() -> simkit.Mat { gloss(0.55, 0.58, 0.62, 0.25, 0.85) }
+pub fn dark() -> simkit.Mat { gloss(0.018, 0.018, 0.022, 0.7, 0.0) }
+pub fn glass() -> simkit.Mat { gloss(0.035, 0.08, 0.14, 0.08, 0.5) }
+pub fn gold() -> simkit.Mat { gloss(0.85, 0.55, 0.06, 0.35, 0.5) }
+
+pub fn v(x: f32, y: f32, z: f32) -> simkit.V3 { simkit.v3(x, y, z) }
+
+/// A smooth ball, squashed to `ry` high.
+pub fn ball(mut m: simkit.Mesh, c: simkit.V3, rx: f32, ry: f32, rz: f32, around: u32, up: u32, mat: simkit.Mat) {
+    for j in 0..up {
+        let a = (j.to_f32() / up.to_f32() - 0.5) * simkit.PI
+        let b = ((j + 1).to_f32() / up.to_f32() - 0.5) * simkit.PI
+        for i in 0..around {
+            let s = i.to_f32() / around.to_f32() * simkit.TAU
+            let t = (i + 1).to_f32() / around.to_f32() * simkit.TAU
+            let n0 = v(std.f32.cos(a) * std.f32.sin(s), std.f32.sin(a), std.f32.cos(a) * std.f32.cos(s))
+            let n1 = v(std.f32.cos(a) * std.f32.sin(t), std.f32.sin(a), std.f32.cos(a) * std.f32.cos(t))
+            let n2 = v(std.f32.cos(b) * std.f32.sin(t), std.f32.sin(b), std.f32.cos(b) * std.f32.cos(t))
+            let n3 = v(std.f32.cos(b) * std.f32.sin(s), std.f32.sin(b), std.f32.cos(b) * std.f32.cos(s))
+            let p0 = v(c.x + n0.x * rx, c.y + n0.y * ry, c.z + n0.z * rz)
+            let p1 = v(c.x + n1.x * rx, c.y + n1.y * ry, c.z + n1.z * rz)
+            let p2 = v(c.x + n2.x * rx, c.y + n2.y * ry, c.z + n2.z * rz)
+            let p3 = v(c.x + n3.x * rx, c.y + n3.y * ry, c.z + n3.z * rz)
+            if j > 0 {
+                m.vert(p0, n0, mat)
+                m.vert(p1, n1, mat)
+                m.vert(p2, n2, mat)
+            }
+            if j + 1 < up {
+                m.vert(p0, n0, mat)
+                m.vert(p2, n2, mat)
+                m.vert(p3, n3, mat)
+            }
+        }
+    }
+}
+
+/// A rod from `a` to `b`, square in section.
+pub fn rod(mut m: simkit.Mesh, a: simkit.V3, b: simkit.V3, r: f32, mat: simkit.Mat) {
+    let z = b.sub(a).norm()
+    let side: simkit.V3 = if std.f32.abs(z.y) > 0.9 { v(1.0, 0.0, 0.0) } else { v(0.0, 1.0, 0.0) }
+    let x = side.cross(z).norm().scale(r)
+    let y = z.cross(x).norm().scale(r)
+    m.hexa(a.sub(x).sub(y), b.sub(x).sub(y), b.add(x).sub(y), a.add(x).sub(y), a.sub(x).add(y), b.sub(x).add(y), b.add(x).add(y), a.add(x).add(y), mat)
+}
+
+/// The engine's body, from the rear axle: cab at the front, lockers behind.
+pub fn engine_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let body = red()
+    // Chassis.
+    m.block(-1.05, 0.55, -1.7, 1.05, 0.95, 6.1, dark())
+    // Lockers with a rolled shutter and handles on each side.
+    m.block(-1.25, 0.95, -1.8, 1.25, 2.25, 3.5, body)
+    m.block(-1.29, 1.12, -1.82, 1.29, 1.30, 3.52, white())
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        for k in 0..3 {
+            let z = -1.5 + k.to_f32() * 1.65
+            if k != 0 {
+                m.block(s * 1.27 - 0.02, 1.42, z, s * 1.27 + 0.02, 2.12, z + 1.4, chrome())
+                for r in 0..4 {
+                    let y = 1.52 + r.to_f32() * 0.16
+                    m.block(s * 1.30 - 0.01, y, z + 0.05, s * 1.30 + 0.01, y + 0.03, z + 1.35, gloss(0.25, 0.27, 0.3, 0.4, 0.6))
+                }
+            }
+        }
+        // Wheel arches.
+        m.block(s * 1.30 - 0.05, 1.22, -0.8, s * 1.30 + 0.05, 1.40, 0.8, chrome())
+        m.block(s * 1.30 - 0.05, 1.22, 4.45, s * 1.30 + 0.05, 1.40, 5.95, chrome())
+    }
+    // Deck rails.
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.15 } else { 1.15 }
+        rod(mut m, v(s, 2.55, -1.7), v(s, 2.55, 0.4), 0.05, chrome())
+        rod(mut m, v(s, 2.25, -1.7), v(s, 2.55, -1.7), 0.05, chrome())
+        rod(mut m, v(s, 2.25, 0.4), v(s, 2.55, 0.4), 0.05, chrome())
+    }
+    // Cab: lower red, windows, red roof with a white top.
+    m.block(-1.3, 0.75, 3.65, 1.3, 2.0, 6.25, body)
+    m.hexa(v(-1.3, 2.0, 3.65), v(-1.3, 2.0, 6.25), v(1.3, 2.0, 6.25), v(1.3, 2.0, 3.65), v(-1.22, 3.0, 3.7), v(-1.22, 3.0, 5.85), v(1.22, 3.0, 5.85), v(1.22, 3.0, 3.7), body)
+    // Windscreen and side windows.
+    m.quad(v(1.15, 2.1, 6.26), v(1.08, 2.85, 5.98), v(-1.08, 2.85, 5.98), v(-1.15, 2.1, 6.26), glass())
+    rod(mut m, v(0.0, 2.08, 6.28), v(0.0, 2.88, 5.98), 0.03, body)
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        m.block(s * 1.29 - 0.03, 2.12, 3.95, s * 1.29 + 0.03, 2.82, 4.75, glass())
+        m.block(s * 1.29 - 0.03, 2.12, 4.9, s * 1.29 + 0.03, 2.82, 5.6, glass())
+        // Door handle, step and mirror.
+        m.block(s * 1.33 - 0.03, 1.72, 4.55, s * 1.33 + 0.03, 1.80, 4.85, chrome())
+        m.block(s * 1.34 - 0.12, 0.55, 3.9, s * 1.34 + 0.12, 0.68, 4.3, chrome())
+        rod(mut m, v(s * 1.3, 2.3, 6.05), v(s * 1.65, 2.3, 6.2), 0.03, dark())
+        m.block(s * 1.68 - 0.06, 2.0, 6.1, s * 1.68 + 0.06, 2.55, 6.3, chrome())
+    }
+    m.block(-1.23, 3.0, 3.7, 1.23, 3.08, 5.85, white())
+    m.block(-1.32, 1.12, 3.63, 1.32, 1.30, 6.27, white())
+    // Front: grille, bumper, lamps.
+    m.block(-0.6, 1.4, 6.25, 0.6, 1.9, 6.29, chrome())
+    for k in 0..4 {
+        let y = 1.45 + k.to_f32() * 0.11
+        m.block(-0.55, y, 6.29, 0.55, y + 0.04, 6.30, dark())
+    }
+    m.block(-1.36, 0.62, 6.2, 1.36, 0.98, 6.45, chrome())
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -0.95 } else { 0.95 }
+        ball(mut m, v(s, 1.62, 6.27), 0.17, 0.17, 0.08, 10, 6, lamp(1.0, 0.85, 0.5, 0.7))
+        ball(mut m, v(s, 1.62, -1.82), 0.14, 0.14, 0.06, 8, 4, lamp(0.8, 0.03, 0.02, 0.5))
+    }
+    // The turntable's base.
+    m.cylinder(v(0.0, 2.2, TURN_AHEAD), 0.85, 0.8, 0.22, 20, chrome())
+    // Hose reel on the back.
+    m.axle_cylinder(v(0.0, 1.75, -1.85), 0.34, 0.45, 14, gold())
+    m
+}
+
+/// A wheel about the origin, its axle along x.
+pub fn wheel_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.axle_cylinder(v(0.0, 0.0, 0.0), 0.62, 0.24, 20, dark())
+    m.axle_cylinder(v(0.0, 0.0, 0.0), 0.36, 0.27, 12, chrome())
+    m.axle_cylinder(v(0.0, 0.0, 0.0), 0.13, 0.31, 8, red())
+    for k in 0..5 {
+        let a = k.to_f32() / 5.0 * simkit.TAU
+        let y = std.f32.cos(a) * 0.23
+        let z = std.f32.sin(a) * 0.23
+        m.block(-0.29, y - 0.035, z - 0.035, 0.29, y + 0.035, z + 0.035, dark())
+    }
+    m
+}
+
+/// One length of ladder along +z from the origin.
+pub fn ladder_mesh(half: f32, rise: f32, shade: f32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rail = gloss(0.62 * shade, 0.65 * shade, 0.68 * shade, 0.3, 0.7)
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -half } else { half }
+        rod(mut m, v(s, rise, 0.0), v(s, rise, BASE_LENGTH), 0.055, rail)
+        rod(mut m, v(s, rise + 0.34, 0.0), v(s, rise + 0.34, BASE_LENGTH), 0.035, red())
+        for k in 0..6 {
+            let z = 0.1 + k.to_f32() * 0.84
+            rod(mut m, v(s, rise, z), v(s, rise + 0.34, z), 0.022, rail)
+        }
+    }
+    for k in 0..11 {
+        let z = 0.2 + k.to_f32() * 0.4
+        rod(mut m, v(-half, rise, z), v(half, rise, z), 0.025, rail)
+    }
+    m
+}
+
+/// The turning seat under the ladder.
+pub fn turret_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.cylinder(v(0.0, -0.2, 0.0), 0.68, 0.62, 0.22, 18, red())
+    m.block(-0.62, 0.0, -0.45, -0.46, 0.42, 0.4, red())
+    m.block(0.46, 0.0, -0.45, 0.62, 0.42, 0.4, red())
+    m
+}
+
+/// The brass nozzle, pointing along +z, at the tip.
+pub fn nozzle_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    rod(mut m, v(0.0, 0.0, -0.25), v(0.0, 0.0, 0.15), 0.12, red())
+    rod(mut m, v(0.0, 0.0, 0.1), v(0.0, 0.0, 0.45), 0.07, gold())
+    rod(mut m, v(0.0, 0.0, 0.4), v(0.0, 0.0, 0.55), 0.09, gold())
+    m
+}
+
+/// A jack: a beam out to +x and a foot on the ground, drawn mirrored for the other side.
+pub fn jack_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-1.0, 0.62, -0.1, 0.05, 0.8, 0.1, chrome())
+    m.block(-0.12, 0.08, -0.08, 0.05, 0.72, 0.08, chrome())
+    m.cylinder(v(-0.04, 0.0, 0.0), 0.3, 0.24, 0.12, 12, gold())
+    m
+}
+
+/// The two beacons over the cab, one mesh each so they can take turns.
+pub fn beacon_mesh(side: f32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(side - 0.2, 3.08, 5.3, side + 0.2, 3.14, 5.7, chrome())
+    ball(mut m, v(side, 3.2, 5.5), 0.16, 0.17, 0.16, 10, 6, lamp(0.08, 0.3, 1.0, 1.0))
+    m
+}
+
+pub fn sheep_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let wool = col(0.75, 0.72, 0.64)
+    let face = col(0.04, 0.03, 0.03)
+    ball(mut m, v(0.0, 0.62, 0.0), 0.36, 0.34, 0.52, 10, 6, wool)
+    ball(mut m, v(0.0, 0.88, 0.52), 0.17, 0.19, 0.2, 8, 5, face)
+    ball(mut m, v(0.0, 1.04, 0.46), 0.14, 0.1, 0.14, 7, 4, wool)
+    for k in 0..4 {
+        let x: f32 = if k % 2 == 0 { -0.2 } else { 0.2 }
+        let z: f32 = if k < 2 { -0.28 } else { 0.28 }
+        m.block(x - 0.05, 0.0, z - 0.05, x + 0.05, 0.4, z + 0.05, face)
+    }
+    m
+}
+
+pub fn duck_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let body = col(0.85, 0.62, 0.05)
+    ball(mut m, v(0.0, 0.2, 0.0), 0.28, 0.2, 0.42, 10, 6, body)
+    ball(mut m, v(0.0, 0.48, 0.3), 0.17, 0.17, 0.17, 9, 5, body)
+    m.block(-0.07, 0.42, 0.44, 0.07, 0.49, 0.62, col(0.8, 0.2, 0.01))
+    for s in 0..2 {
+        let x: f32 = if s == 0 { -0.11 } else { 0.11 }
+        ball(mut m, v(x, 0.53, 0.42), 0.035, 0.035, 0.035, 6, 4, dark())
+    }
+    m
+}
+
+/// A friendly neighbour, arms apart from the body so they can wave.
+pub fn person_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let coat = col(0.05, 0.2, 0.55)
+    m.block(-0.2, 0.0, -0.1, -0.04, 0.7, 0.1, col(0.05, 0.05, 0.08))
+    m.block(0.04, 0.0, -0.1, 0.2, 0.7, 0.1, col(0.05, 0.05, 0.08))
+    ball(mut m, v(0.0, 1.05, 0.0), 0.3, 0.45, 0.2, 10, 6, coat)
+    ball(mut m, v(0.0, 1.68, 0.0), 0.24, 0.25, 0.24, 10, 7, col(0.55, 0.28, 0.14))
+    ball(mut m, v(0.0, 1.83, -0.03), 0.25, 0.16, 0.25, 10, 5, col(0.08, 0.035, 0.015))
+    for s in 0..2 {
+        let x: f32 = if s == 0 { -0.09 } else { 0.09 }
+        ball(mut m, v(x, 1.7, 0.22), 0.035, 0.04, 0.03, 6, 4, dark())
+    }
+    rod(mut m, v(-0.25, 1.3, 0.0), v(-0.55, 0.9, 0.0), 0.07, coat)
+    m
+}
+
+/// The waving arm, from the shoulder at the origin.
+pub fn arm_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    rod(mut m, v(0.0, 0.0, 0.0), v(0.2, 0.55, 0.0), 0.07, col(0.05, 0.2, 0.55))
+    ball(mut m, v(0.24, 0.66, 0.0), 0.11, 0.11, 0.08, 8, 5, col(0.55, 0.28, 0.14))
+    m
+}
+
+/// A loaf of bread, a cat, and other small thank-yous.
+pub fn bread_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    ball(mut m, v(0.0, 0.0, 0.0), 0.8, 0.45, 0.45, 12, 7, col(0.62, 0.3, 0.05))
+    for k in 0..3 {
+        let x = -0.35 + k.to_f32() * 0.35
+        rod(mut m, v(x - 0.1, 0.43, -0.25), v(x + 0.1, 0.43, 0.25), 0.04, col(0.82, 0.58, 0.2))
+    }
+    m
+}
+
+pub fn cat_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let fur = col(0.7, 0.25, 0.02)
+    ball(mut m, v(0.0, 0.3, 0.0), 0.25, 0.3, 0.42, 10, 6, fur)
+    ball(mut m, v(0.0, 0.72, 0.3), 0.23, 0.21, 0.2, 10, 6, fur)
+    for s in 0..2 {
+        let x: f32 = if s == 0 { -0.13 } else { 0.13 }
+        m.cylinder(v(x, 0.86, 0.3), 0.08, 0.0, 0.18, 6, fur)
+        ball(mut m, v(x * 0.7, 0.76, 0.48), 0.035, 0.045, 0.03, 6, 4, lamp(0.1, 0.6, 0.15, 0.5))
+    }
+    rod(mut m, v(0.0, 0.3, -0.38), v(0.1, 0.9, -0.6), 0.06, fur)
+    m
+}
+
+/// A round soft puff, one across.
+pub fn puff_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    ball(mut m, v(0.0, 0.0, 0.0), 1.0, 1.0, 1.0, 14, 10, simkit.paint(1.0, 1.0, 1.0))
+    m
+}
+
+/// A drop of water: a sharp diamond one long along z.
+pub fn drop_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    ball(mut m, v(0.0, 0.0, 0.0), 1.0, 1.0, 0.5, 5, 2, simkit.paint(1.0, 1.0, 1.0))
+    m
+}
+
+/// A flat ring on the ground.
+pub fn ring_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.paint(1.0, 1.0, 1.0)
+    for i in 0..32 {
+        let a = i.to_u32().to_f32() / 32.0 * simkit.TAU
+        let b = (i.to_u32() + 1).to_f32() / 32.0 * simkit.TAU
+        let p = v(std.f32.sin(a), 0.0, std.f32.cos(a))
+        let q = v(std.f32.sin(b), 0.0, std.f32.cos(b))
+        m.quad(p.scale(0.72), p, q, q.scale(0.72), w)
+    }
+    m
+}
+
+/// A half circle of colour, standing up, one across.
+pub fn rainbow_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let bands: Vec<simkit.V3> = []
+    bands.push(v(0.9, 0.04, 0.04))
+    bands.push(v(0.95, 0.3, 0.02))
+    bands.push(v(0.95, 0.75, 0.03))
+    bands.push(v(0.1, 0.6, 0.1))
+    bands.push(v(0.05, 0.3, 0.85))
+    bands.push(v(0.35, 0.08, 0.7))
+    for k in 0..6 {
+        let out = 1.0 - k.to_f32() * 0.05
+        let inner = out - 0.05
+        let c = bands[k]
+        let paint = lamp(c.x, c.y, c.z, 0.55)
+        for i in 0..28 {
+            let a = i.to_u32().to_f32() / 28.0 * simkit.PI
+            let b = (i.to_u32() + 1).to_f32() / 28.0 * simkit.PI
+            let p = v(std.f32.cos(a), std.f32.sin(a), 0.0)
+            let q = v(std.f32.cos(b), std.f32.sin(b), 0.0)
+            m.quad(p.scale(inner), p.scale(out), q.scale(out), q.scale(inner), paint)
+        }
+    }
+    m
+}
+
+pub fn confetti_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.paint(1.0, 1.0, 1.0)
+    m.quad(v(-0.5, -0.3, 0.0), v(0.5, -0.3, 0.0), v(0.5, 0.3, 0.0), v(-0.5, 0.3, 0.0), w)
+    m
+}
+
+/// A fat five-pointed gold star, standing up.
+pub fn star_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let face = lamp(1.0, 0.7, 0.05, 0.45)
+    for i in 0..10 {
+        let a = i.to_u32().to_f32() / 10.0 * simkit.TAU
+        let b = (i.to_u32() + 1).to_f32() / 10.0 * simkit.TAU
+        let ra: f32 = if i % 2 == 0 { 1.0 } else { 0.45 }
+        let rb: f32 = if i % 2 == 0 { 0.45 } else { 1.0 }
+        let p = v(std.f32.sin(a) * ra, std.f32.cos(a) * ra, 0.0)
+        let q = v(std.f32.sin(b) * rb, std.f32.cos(b) * rb, 0.0)
+        m.tri(v(0.0, 0.0, 0.28), q, p, face)
+        m.tri(v(0.0, 0.0, -0.28), p, q, face)
+    }
+    m
+}
+
+/// A striped windsock along +z from its pole top.
+pub fn sock_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for k in 0..4 {
+        let z = k.to_f32() * 0.5
+        let r = 0.34 - k.to_f32() * 0.06
+        let c: simkit.Mat = if k % 2 == 0 { col(0.85, 0.2, 0.01) } else { white() }
+        rod(mut m, v(0.0, 0.0, z), v(0.0, 0.0, z + 0.5), r * 0.6, c)
+    }
+    m
+}

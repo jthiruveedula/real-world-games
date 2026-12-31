@@ -1,0 +1,134 @@
+namespace simkit
+
+// Sounds made sample by sample: no audio files.
+// The host copies each buffer once, then only changes how loud and how fast it plays.
+
+pub const SOUND_RATE: u32 = 22050
+
+const PEAK: f32 = 0.8
+
+pub fn seconds(n: f32) -> u64 { (n * SOUND_RATE.to_f32()).to_u32_sat().to_u64() }
+
+pub fn time_of(i: u64) -> f32 { i.to_u32().to_f32() / SOUND_RATE.to_f32() }
+
+pub fn wave(hz: f32, t: f32) -> f32 { std.f32.sin(std.f32.rem_euclid(hz * t, 1.0) * TAU) }
+
+pub fn normalise(mut v: Vec<f32>) {
+    let top: f32 = 0.000001
+    for s in v {
+        top = std.f32.max(top, std.f32.abs(s))
+    }
+    let k = PEAK / top
+    for i in 0..v.len() {
+        v[i] = v[i] * k
+    }
+}
+
+/// Fold the last `fade` samples back over the first, so the loop has no seam.
+pub fn seamless(long: Vec<f32>, fade: u64) -> Vec<f32> {
+    let n = long.len() - fade
+    let out: Vec<f32> = []
+    for i in 0..n {
+        if i < fade {
+            let a = i.to_u32().to_f32() / fade.to_u32().to_f32()
+            out.push(long[i] * std.f32.sqrt(a) + long[n + i] * std.f32.sqrt(1.0 - a))
+        } else {
+            out.push(long[i])
+        }
+    }
+    out
+}
+
+/// A four-stroke burble: whole cycles fit the second, so it repeats cleanly.
+pub fn engine_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..seconds(1.0) {
+        let t = time_of(i)
+        let sum: f32 = 0.0
+        for h in 1..13 {
+            let n = h.to_u32().to_f32()
+            sum += wave(44.0 * n, t + 0.0013 * n * n) / (0.6 + n * 0.55)
+        }
+        let lump = 1.0 + 0.45 * wave(22.0, t) + 0.2 * wave(11.0, t)
+        let x = sum * lump
+        v.push(x / (1.0 + std.f32.abs(x) * 0.7))
+    }
+    v
+}
+
+/// White noise through a low-pass and then a high-pass; `low` and `high` are the
+/// share of each new sample the two filters let in.
+pub fn hiss(length: f32, low: f32, high: f32, seed: u32) -> Vec<f32> {
+    let fade = seconds(0.1)
+    let rng = rng_seed(seed)
+    let a: f32 = 0.0
+    let b: f32 = 0.0
+    let v: Vec<f32> = []
+    for _ in 0..seconds(length) + fade {
+        a += (rng.range(-1.0, 1.0) - a) * low
+        b += (a - b) * high
+        v.push(a - b)
+    }
+    seamless(v, fade)
+}
+
+/// Tyres letting go: noise rung at a high, narrow note.
+pub fn squeal_voice() -> Vec<f32> {
+    let fade = seconds(0.1)
+    let rng = rng_seed(31)
+    let w = TAU * 950.0 / SOUND_RATE.to_f32()
+    let keep: f32 = 0.985
+    let one: f32 = 0.0
+    let two: f32 = 0.0
+    let v: Vec<f32> = []
+    for _ in 0..seconds(1.0) + fade {
+        let y = 2.0 * keep * std.f32.cos(w) * one - keep * keep * two + rng.range(-0.1, 0.1)
+        two = one
+        one = y
+        v.push(y)
+    }
+    seamless(v, fade)
+}
+
+/// A soft hiss with single drops ticking through it.
+pub fn rain_voice() -> Vec<f32> {
+    let v = hiss(3.0, 0.55, 0.2, 57)
+    let rng = rng_seed(58)
+    for _ in 0..420 {
+        let at = (rng.unit() * (v.len().to_u32() - 600).to_f32()).to_u32_sat().to_u64()
+        let loud = rng.range(0.1, 0.55)
+        let pitch = rng.range(1400.0, 4200.0)
+        for i in 0..500 {
+            let t = time_of(i)
+            v[at + i] = v[at + i] + wave(pitch, t) * loud * std.f32.exp(-t * 420.0)
+        }
+    }
+    v
+}
+
+/// Slow swell: one and two whole waves in six seconds.
+pub fn sea_voice() -> Vec<f32> {
+    let v = hiss(6.0, 0.09, 0.004, 71)
+    for i in 0..v.len() {
+        let t = time_of(i)
+        let swell = 0.55 + 0.3 * wave(1.0 / 6.0, t) + 0.15 * wave(2.0 / 6.0, t + 1.1)
+        v[i] = v[i] * swell
+    }
+    v
+}
+
+/// Two bell notes, the second a fifth up.
+pub fn chime_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..seconds(1.1) {
+        let t = time_of(i)
+        let x = wave(880.0, t) * std.f32.exp(-t * 5.0)
+        let later = t - 0.14
+        if later > 0.0 {
+            x += (wave(1320.0, later) + 0.3 * wave(2640.0, later)) * std.f32.exp(-later * 4.0)
+        }
+        // A few milliseconds of rise, so it does not click.
+        v.push(x * std.f32.min(t * 200.0, 1.0))
+    }
+    v
+}

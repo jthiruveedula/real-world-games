@@ -1,0 +1,58 @@
+namespace fire
+
+fn fits_everywhere(screen: u32, stage: u32, ready: bool) {
+    let widths: [f32] = [375.0, 667.0, 768.0, 1280.0]
+    let heights: [f32] = [667.0, 375.0, 1024.0, 720.0]
+    for s in 0..4 {
+        assert(simkit.pads_fit(pads_for(screen, stage, ready), widths[s], heights[s]))
+    }
+}
+
+test "the menu buttons fit phones, tablets and laptops" {
+    fits_everywhere(MENU, 0, false)
+}
+
+test "the driving buttons fit at every age" {
+    for stage in 0..3 {
+        fits_everywhere(DRIVE, stage.to_u32(), false)
+        fits_everywhere(DRIVE, stage.to_u32(), true)
+    }
+}
+
+test "the ladder, water and cheer buttons fit at every age" {
+    for stage in 0..3 {
+        fits_everywhere(PARK, stage.to_u32(), false)
+        fits_everywhere(SPRAY, stage.to_u32(), false)
+        fits_everywhere(CHEER, stage.to_u32(), false)
+    }
+}
+
+fn spot_of(at: Vec<simkit.Button>, id: u32) -> (f32, f32) {
+    for i in 0..at.len() {
+        if at[i].id == id {
+            return (at[i].x, at[i].y)
+        }
+    }
+    (-1.0, -1.0)
+}
+
+/// Buttons with ids from `first` run left to right, then top to bottom.
+fn reads_in_order(at: Vec<simkit.Button>, first: u32, count: u32) {
+    for i in 1..count {
+        let (ax, ay) = spot_of(at, first + i - 1)
+        let (bx, by) = spot_of(at, first + i)
+        assert(by > ay + 1.0 || (std.f32.abs(by - ay) <= 1.0 && bx > ax))
+    }
+}
+
+test "the menu ages and calls read in order on every screen" {
+    let w: [f32; 4] = [375.0, 667.0, 768.0, 1280.0]
+    let h: [f32; 4] = [667.0, 375.0, 1024.0, 720.0]
+    for k in 0..4 {
+        let pads = menu_pads(w[k], h[k])
+        assert(simkit.pads_fit(pads, w[k], h[k]))
+        let at = simkit.pad_layout(pads, w[k], h[k])
+        reads_in_order(at, PAD_STAGE, 3)
+        reads_in_order(at, PAD_LEVEL, 10)
+    }
+}

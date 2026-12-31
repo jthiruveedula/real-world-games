@@ -1,0 +1,45 @@
+namespace simkit
+
+fn has(text: str, part: str) -> bool { std.text.replace(text, part, "") != text }
+
+test "numbers are written as GLSL reads them" {
+    assert(glsl_num(0.0021) == "0.002100")
+    assert(glsl_num(-12.5) == "-12.500000")
+    assert(glsl_num(1.0) == "1.000000")
+}
+
+test "every number of a look reaches the shaders" {
+    let l = day()
+    l.clouds = 0.5
+    l.focus_x = 0.4
+    let lit = shader_source_with(PROG_LIT, 1, NO_ROOM, l)
+    let sky = shader_source_with(PROG_SKY, 1, NO_ROOM, l)
+    let post = shader_source_with(PROG_POST, 1, NO_ROOM, l)
+    assert(has(lit, glsl_vec3(l.sunlight)) && !has(lit, "vec3(2.6, 1.55, 0.85)"))
+    assert(has(lit, glsl_vec3(l.zenith)) && has(lit, glsl_vec3(l.mid)) && has(lit, glsl_vec3(l.horizon)))
+    assert(has(lit, glsl_vec3(l.sunward)) && has(lit, glsl_vec3(l.halo)))
+    assert(!has(lit, "0.0021 +") && !has(lit, "c *= 0.82;"))
+    assert(has(sky, glsl_vec3(l.cloud)) && has(sky, glsl_vec3(l.cloud_sunlit)) && has(sky, glsl_vec3(l.disc)))
+    assert(!has(sky, "cover * 0.75"))
+    assert(!has(post, "vec2(0.5, 0.48)") && !has(post, "0.55 * (1.0 - c)") && !has(post, "c), 0.16)"))
+    assert(!has(post, "c, 1.06)") && !has(post, "1.0 - 0.26 *"))
+}
+
+test "the evening look is the kit's own light" {
+    assert(shader_source_with(PROG_HUD, 1, NO_ROOM, day()) == shader_source(PROG_HUD, 1, NO_ROOM))
+    let d = v3(0.3, 0.4, 0.5).norm()
+    let a = env_radiance(d)
+    let b = env_radiance_with(evening(), d)
+    assert(a.x == b.x && a.y == b.y && a.z == b.z)
+}
+
+test "the uniform count matches the list" {
+    let names: u32 = 1
+    let bytes = UNIFORMS
+    for i in 0..bytes.len() {
+        if bytes.byte(i) == 32 {
+            names += 1
+        }
+    }
+    assert(names == UNIFORM_COUNT)
+}

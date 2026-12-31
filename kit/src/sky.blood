@@ -1,0 +1,33 @@
+namespace simkit
+
+// Evening sky shared by the sky dome, the water and the fog.
+
+pub fn sun_dir() -> V3 { v3(-0.52, 0.27, 0.81).norm() }
+
+pub const SKY_GLSL: str = """
+    uniform float uWet;
+    vec3 skyColour(vec3 d, vec3 sun) {
+      float up = clamp(d.y, 0.0, 1.0);
+      float toSun = max(dot(d, sun), 0.0);
+      vec3 zenith = vec3(0.10, 0.17, 0.42);
+      vec3 mid = vec3(0.42, 0.34, 0.60);
+      vec3 horizon = mix(vec3(0.62, 0.44, 0.52), vec3(1.25, 0.56, 0.20), pow(toSun, 2.0));
+      vec3 c = mix(horizon, mid, smoothstep(0.0, 0.20, up));
+      c = mix(c, zenith, smoothstep(0.16, 0.75, up));
+      c += vec3(1.3, 0.55, 0.18) * pow(toSun, 24.0) * 0.55;
+      float grey = dot(c, vec3(0.3, 0.5, 0.2));
+      return mix(c, vec3(0.55, 0.60, 0.80) * grey * 0.75, uWet * 0.7);
+    }
+    vec3 fogMix(vec3 colour, vec3 toPoint, vec3 sun) {
+      float dist = length(toPoint);
+      vec3 d = toPoint / max(dist, 0.001);
+      float f = 1.0 - exp(-pow(dist * (0.0021 + 0.0016 * uWet), 1.6));
+      vec3 air = skyColour(normalize(vec3(d.x, 0.03, d.z)), sun);
+      return mix(colour, air, clamp(f, 0.0, 1.0));
+    }
+    vec3 finish(vec3 c) {
+      c *= 0.82;
+      c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+      return pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2));
+    }
+    """
