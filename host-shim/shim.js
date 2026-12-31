@@ -53,6 +53,22 @@
   }
   gl.bindVertexArray(null);
 
+  // The sky map Blood prefiltered, one mip level per roughness step, on unit 1.
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+  let levels = 0;
+  for (let len; (len = x.hr_env(levels, scratch, 0)); levels++) {
+    const at = alloc(len * 4);
+    x.hr_env(levels, at, len);
+    const w = Math.sqrt(len * 2 / 3);
+    gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
+    x.blood_free(at, len * 4, 16);
+  }
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.activeTexture(gl.TEXTURE0);
+
   const keys = new Set();
   const pointers = new Map();
   let touch = matchMedia('(pointer: coarse)').matches;

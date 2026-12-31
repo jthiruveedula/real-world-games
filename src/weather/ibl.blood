@@ -1,0 +1,129 @@
+namespace harbour
+
+// Image-based sunset lighting. The same sky the shaders draw is evaluated here to
+// build nine spherical-harmonic irradiance terms and a GGX-prefiltered map per
+// roughness level. The sun disc is left out: it is the one direct light.
+
+pub const ENV_WIDTH: u32 = 128
+pub const ENV_LEVELS: u32 = 5
+const SAMPLES: u32 = 48
+
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = clampf((x - a) / (b - a), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn blend(a: V3, b: V3, t: f32) -> V3 { a.add(b.sub(a).scale(t)) }
+
+/// Light arriving from direction `d`: `skyColour` above the horizon, warm ground below.
+pub fn env_radiance(d: V3) -> V3 {
+    let sun = sun_dir()
+    let up = clampf(d.y, 0.0, 1.0)
+    let to_sun = std.f32.max(d.dot(sun), 0.0)
+    let horizon = blend(v3(0.62, 0.44, 0.52), v3(1.25, 0.56, 0.20), to_sun * to_sun)
+    let c = blend(horizon, v3(0.42, 0.34, 0.60), smooth(0.0, 0.20, up))
+    c = blend(c, v3(0.10, 0.17, 0.42), smooth(0.16, 0.75, up))
+    c = c.add(v3(1.3, 0.55, 0.18).scale(std.f32.pow(to_sun, 24.0) * 0.55))
+    blend(c, v3(0.22, 0.15, 0.13), smooth(0.0, 0.25, -d.y))
+}
+
+/// Irradiance divided by pi, as nine terms ready to multiply by 1, y, z, x,
+/// xy, yz, 3z²-1, xz and x²-y².
+pub fn sky_harmonics() -> Vec<V3> {
+    let sum: Vec<V3> = []
+    for _ in 0..9 {
+        sum.push(v3(0.0, 0.0, 0.0))
+    }
+    let rows: u32 = 32
+    let cols: u32 = 64
+    for row in 0..rows {
+        let theta = (row.to_f32() + 0.5) / rows.to_f32() * PI
+        let area = std.f32.sin(theta) * (PI / rows.to_f32()) * (TAU / cols.to_f32())
+        for col in 0..cols {
+            let phi = (col.to_f32() + 0.5) / cols.to_f32() * TAU
+            let d = v3(std.f32.sin(theta) * std.f32.sin(phi), std.f32.cos(theta), std.f32.sin(theta) * std.f32.cos(phi))
+            let light = env_radiance(d).scale(area)
+            let basis: [f32; 9] = [1.0, d.y, d.z, d.x, d.x * d.y, d.y * d.z, 3.0 * d.z * d.z - 1.0, d.x * d.z, d.x * d.x - d.y * d.y]
+            for i in 0..9 {
+                sum[i] = sum[i].add(light.scale(basis[i]))
+            }
+        }
+    }
+    // Basis constant squared, times the cosine lobe over pi for each band.
+    let weight: [f32; 9] = [0.079577, 0.159155, 0.159155, 0.159155, 0.298416, 0.298416, 0.024868, 0.298416, 0.074604]
+    for i in 0..9 {
+        sum[i] = sum[i].scale(weight[i])
+    }
+    sum
+}
+
+/// Direction of an equirectangular texel; row 0 looks straight up.
+fn texel_dir(x: u32, y: u32, width: u32, height: u32) -> V3 {
+    let phi = ((x.to_f32() + 0.5) / width.to_f32() - 0.5) * TAU
+    let theta = (y.to_f32() + 0.5) / height.to_f32() * PI
+    v3(std.f32.sin(theta) * std.f32.sin(phi), std.f32.cos(theta), std.f32.sin(theta) * std.f32.cos(phi))
+}
+
+fn radical_inverse(i: u32) -> f32 {
+    let n = i
+    let f: f32 = 0.5
+    let r: f32 = 0.0
+    while n > 0 {
+        r += f * (n % 2).to_f32()
+        n /= 2
+        f *= 0.5
+    }
+    r
+}
+
+/// GGX importance sampling with the view along the normal.
+fn prefilter(n: V3, rough: f32) -> V3 {
+    let side = if std.f32.abs(n.y) < 0.99 { v3(0.0, 1.0, 0.0) } else { v3(1.0, 0.0, 0.0) }
+    let tx = side.cross(n).norm()
+    let ty = n.cross(tx)
+    let a2 = rough * rough * rough * rough
+    let total = v3(0.0, 0.0, 0.0)
+    let weight: f32 = 0.0
+    for i in 0..SAMPLES {
+        let phi = i.to_f32() / SAMPLES.to_f32() * TAU
+        let xi = radical_inverse(i)
+        let cos2 = (1.0 - xi) / (1.0 + (a2 - 1.0) * xi)
+        let ct = std.f32.sqrt(cos2)
+        let st = std.f32.sqrt(std.f32.max(1.0 - cos2, 0.0))
+        let h = tx.scale(st * std.f32.cos(phi)).add(ty.scale(st * std.f32.sin(phi))).add(n.scale(ct))
+        let l = h.scale(2.0 * n.dot(h)).sub(n)
+        let nl = n.dot(l)
+        if nl > 0.0 {
+            total = total.add(env_radiance(l).scale(nl))
+            weight += nl
+        }
+    }
+    total.scale(1.0 / std.f32.max(weight, 0.001))
+}
+
+/// Writes one mip level as RGB floats when it fits and returns the float count.
+/// Level 0 is the mirror image; roughness rises to 1 at the last level.
+pub fn env_level(level: u32, mut out: [f32]) -> u32 {
+    if level >= ENV_LEVELS {
+        return 0
+    }
+    let width = ENV_WIDTH >> level
+    let height = width / 2
+    let count = width * height * 3
+    if count.to_u64() > out.len() {
+        return count
+    }
+    let rough = level.to_f32() / (ENV_LEVELS - 1).to_f32()
+    let at: u64 = 0
+    for y in 0..height {
+        for x in 0..width {
+            let d = texel_dir(x, y, width, height)
+            let c = if level == 0 { env_radiance(d) } else { prefilter(d, rough) }
+            out[at] = c.x
+            out[at + 1] = c.y
+            out[at + 2] = c.z
+            at += 3
+        }
+    }
+    count
+}

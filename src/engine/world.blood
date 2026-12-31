@@ -31,6 +31,7 @@ pub struct World {
     drawn: u64
     compact: bool
     traffic: Traffic
+    harmonics: Vec<V3>
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -53,7 +54,7 @@ pub fn world_new(seed: u32) -> World {
     extra.push(parcel_mesh())
     traffic_meshes(mut extra)
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new() }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics() }
 }
 
 fn water_mesh() -> Mesh {
@@ -197,6 +198,8 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, U_VP, vp)
     d.matrix(mut out, U_SHADOW_MAT, light)
     d.sampler(mut out, U_SHADOW, 0)
+    d.sampler(mut out, U_ENV, 1)
+    d.vec3s(mut out, U_SH, w.harmonics)
     d.matrix(mut out, U_MODEL, m4_identity())
     d.vec3(mut out, U_CAM, cam.eye)
     d.vec3(mut out, U_SUN, sun_dir())

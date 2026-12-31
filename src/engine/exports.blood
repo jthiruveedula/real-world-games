@@ -84,3 +84,7 @@ pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
     std.hot.box_put(h, move w)
     copy_text(text, mut out)
 }
+
+/// One mip level of the prefiltered sky; returns its float count, 0 past the last.
+@export("hr_env")
+pub fn export_env(level: u32, mut out: [f32]) -> u32 { env_level(level, mut out) }
