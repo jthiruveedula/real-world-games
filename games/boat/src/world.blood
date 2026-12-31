@@ -189,12 +189,15 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         c = no_cmd()
     }
 
-    w.steps.add(inp.dt)
-    while w.steps.next() {
-        w.old_boat = w.game.boat
-        w.old_ship = w.game.ship
-        w.game.step(c)
-        w.trail()
+    // Choosing a level holds the tug where it is.
+    if !w.picker {
+        w.steps.add(inp.dt)
+        while w.steps.next() {
+            w.old_boat = w.game.boat
+            w.old_ship = w.game.ship
+            w.game.step(c)
+            w.trail()
+        }
     }
     w.aim_left = std.f32.max(w.aim_left - dt, 0.0)
     w.aim_camera(dt, inp.calm)

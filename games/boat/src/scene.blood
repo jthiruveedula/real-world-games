@@ -205,7 +205,7 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
             let x = p.x + std.f32.sin(k * 2.4) * (3.0 + k * 0.8)
             let z = p.z + std.f32.cos(k * 2.4) * (3.0 + k * 0.6)
             let y = 1.0 + g.t * (2.2 + std.f32.rem_euclid(k * 0.7, 1.4))
-            put(mut d, mut out, stretched(at(x + 0.4 * std.f32.sin(g.t * 2.0 + k), y, z), k, 0.9, 0.9, 0.9), M_BALLOON)
+            put(mut d, mut out, stretched(at(x + 0.4 * std.f32.sin(g.t * 2.0 + k), y, z), k, 0.9, 0.9, 0.9), if i % 3 == 0 { M_BALLOON } else if i % 3 == 1 { M_BALLOON_GOLD } else { M_BALLOON_TEAL })
         }
         if g.towed {
             // Water jets from the tug, and a rainbow over the dock.
@@ -234,7 +234,12 @@ fn World.overlay(w: World, inp: simkit.Input, cam: simkit.Camera, mut d: simkit.
         let look_yaw = std.f32.atan2(cam.target.x - cam.eye.x, cam.target.z - cam.eye.z)
         let bearing = simkit.wrap_angle(look_yaw - std.f32.atan2(dx, dz))
         if std.f32.abs(bearing) > 0.45 && dx * dx + dz * dz > 400.0 {
-            simkit.draw_pointer(mut d, mut out, inp, bearing, M_DISC, M_ARROW)
+            // Below the text panel, which spans the top of a narrow phone.
+            let top: f32 = if inp.width < 700.0 { if inp.height > inp.width { 215.0 } else { 118.0 } } else { 70.0 }
+            d.vec4(mut out, simkit.U_TINT, 0.10, 0.05, 0.14, 0.55)
+            simkit.mark(mut d, mut out, inp, M_DISC, inp.width * 0.5, top, 25.0, 0.0)
+            d.vec4(mut out, simkit.U_TINT, 0.25, 1.0, 0.82, 1.0)
+            simkit.mark(mut d, mut out, inp, M_ARROW, inp.width * 0.5, top, 18.0, -bearing)
         }
     }
     if g.stage == 3 && !w.picker {

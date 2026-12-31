@@ -28,8 +28,11 @@ pub fn pads_for(stage: u32, towing: bool, picker: bool) -> Vec<simkit.Pad> {
         return all
     }
     all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
-    if stage > 1 {
+    // At age 8+ the wheel and lever own the bottom of the screen.
+    if stage == 2 {
         all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 32))
+    } else if stage == 3 {
+        all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 32))
     }
     if stage == 3 && towing {
         all.push(simkit.pad(PAD_UNHOOK, "Unhook", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 72))
@@ -39,7 +42,7 @@ pub fn pads_for(stage: u32, towing: bool, picker: bool) -> Vec<simkit.Pad> {
 
 /// Where the stage 3 wheel sits: bottom left.
 pub fn wheel_at(width: f32, height: f32) -> simkit.V3 {
-    simkit.v3(WHEEL_R + 18.0, height - WHEEL_R - 34.0, 0.0)
+    simkit.v3(WHEEL_R + 18.0, height - WHEEL_R - 64.0, 0.0)
 }
 
 /// The middle of the stage 3 lever: bottom right.
