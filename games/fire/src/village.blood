@@ -364,6 +364,7 @@ pub fn village_mesh() -> simkit.Mesh {
     // The barn whose tall roof call nine reaches over.
     m.block(39.4, 0.0, -20.0, 42.6, 6.0, -10.0, col(0.36, 0.06, 0.03))
     roof_z(mut m, 39.4, -20.0, 42.6, -10.0, 6.0, 9.0, col(0.16, 0.09, 0.05), col(0.36, 0.06, 0.03))
+    barn_trim(mut m)
     station(mut m)
     clock_tower(mut m)
     pond(mut m, mut rng)
@@ -425,4 +426,32 @@ pub fn bay_mesh() -> simkit.Mesh {
         m.tri(v(1.2, 0.07, z), v(0.0, 0.07, z + 0.5), v(0.0, 0.07, z + 1.2), y)
     }
     m
+}
+
+/// Boards, windows, a braced door and white edges so the barn reads as a barn.
+fn barn_trim(mut m: simkit.Mesh) {
+    for side in 0..2 {
+        let x0: f32 = if side == 0 { 39.3 } else { 42.6 }
+        for k in 0..11 {
+            let z = -20.0 + k.to_u32().to_f32()
+            m.block(x0, 0.0, z - 0.06, x0 + 0.1, 6.0, z + 0.06, col(0.5, 0.11, 0.06))
+        }
+        m.block(x0 - 0.04, 5.7, -20.15, x0 + 0.14, 6.05, -9.85, white())
+        m.block(x0 - 0.04, 0.0, -20.15, x0 + 0.14, 0.45, -9.85, col(0.22, 0.2, 0.18))
+        for k in 0..2 {
+            let z: f32 = if k == 0 { -18.0 } else { -12.0 }
+            m.block(x0 - 0.08, 2.4, z - 0.9, x0 + 0.18, 4.2, z + 0.9, white())
+            m.block(x0 - 0.12, 2.6, z - 0.7, x0 + 0.22, 4.0, z + 0.7, col(0.04, 0.09, 0.16))
+            m.block(x0 - 0.16, 2.6, z - 0.06, x0 + 0.26, 4.0, z + 0.06, white())
+        }
+        m.block(x0 - 0.1, 0.0, -16.7, x0 + 0.2, 3.9, -13.3, white())
+        m.block(x0 - 0.14, 0.0, -16.45, x0 + 0.24, 3.65, -13.55, col(0.2, 0.09, 0.04))
+        m.block(x0 - 0.18, 0.0, -15.08, x0 + 0.28, 3.65, -14.92, white())
+        m.block(x0 - 0.18, 1.75, -16.45, x0 + 0.28, 1.95, -13.55, white())
+    }
+    for k in 0..2 {
+        let x: f32 = if k == 0 { 39.3 } else { 42.45 }
+        m.block(x, 0.0, -20.12, x + 0.25, 6.0, -19.9, white())
+        m.block(x, 0.0, -10.1, x + 0.25, 6.0, -9.88, white())
+    }
 }

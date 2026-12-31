@@ -263,8 +263,11 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
                 let z = s.p.z + std.f32.cos(u * 5.0 + i.to_f32()) * u * 1.2
                 let size = (0.55 + 2.0 * u) * (0.45 + 0.55 * s.s)
                 let tone: f32 = 0.10 + 0.16 * u
-                paint(mut d, mut out, tone, tone * 0.92, tone * 1.08, (1.0 - u) * simkit.clampf(u * 8.0, 0.0, 1.0) * (0.45 + 0.5 * s.s))
-                w.one(mut d, mut out, M_PUFF, placed(simkit.v3(x, y, z), i.to_f32(), size))
+                // Puffs close to the camera thin out so they never wall off the view.
+                let at = simkit.v3(x, y, z)
+                let near = simkit.clampf((at.sub(eye).len() - size - 5.0) / 12.0, 0.0, 1.0)
+                paint(mut d, mut out, tone, tone * 0.92, tone * 1.08, (1.0 - u) * simkit.clampf(u * 8.0, 0.0, 1.0) * (0.45 + 0.5 * s.s) * near)
+                w.one(mut d, mut out, M_PUFF, placed(at, i.to_f32(), size))
             }
         }
     }
