@@ -1,0 +1,452 @@
+namespace train
+
+// The state of the game and what happens each frame. Drawing is in draw.blood.
+
+const PUFFS: u64 = 40
+
+@derive(Copy)
+pub struct Puff { x: f32, y: f32, z: f32, age: f32, life: f32 }
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    harmonics: Vec<simkit.V3>
+    line: Vec<simkit.V3>
+    /// Ground height under each cow and goat, found once.
+    herd: Vec<simkit.V3>
+    play: Play
+    stage: u32
+    level: u32
+    seed: u32
+    menu: bool
+    down: u32
+    pressing: bool
+    throttle_was: bool
+    time: f32
+    steps: simkit.Steps
+    /// Presses waiting for the next tick, with the buttons held now.
+    cmd: Cmd
+    drop_wait: f32
+    eye: simkit.V3
+    target: simkit.V3
+    fov: f32
+    snap: bool
+    view: u32
+    wheel: f32
+    puffs: Vec<Puff>
+    next_puff: u64
+    puff_due: f32
+    /// When each wagon's load started to hop off; negative is not yet.
+    drops: Vec<f32>
+    won_at: f32
+    toot_at: f32
+    chuff_due: f32
+    clack_due: f32
+    drawn: u64
+    mix: simkit.Mixer
+}
+
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(-0.48, 0.58, 0.66)
+    l.sunlight = simkit.v3(2.45, 2.15, 1.75)
+    l.haze = 0.0019
+    l.saturation = 1.12
+    l.shadow_half = 45.0
+    l
+}
+
+pub fn world_new(seed: u32) -> World {
+    let line = line_points()
+    let meshes: Vec<simkit.Mesh> = []
+    meshes.push(terrain_mesh(line))
+    meshes.push(track_mesh())
+    meshes.push(scenery_mesh(line))
+    meshes.push(simkit.screen_mesh())
+    meshes.push(simkit.disc_mesh())
+    meshes.push(simkit.arrow_mesh())
+    meshes.push(loco_mesh())
+    meshes.push(wheel_mesh())
+    meshes.push(rod_mesh())
+    meshes.push(wagon_mesh())
+    meshes.push(stripe_mesh())
+    for i in 0..5 {
+        meshes.push(cargo_mesh(i.to_u32()))
+    }
+    meshes.push(person_mesh(col(0.75, 0.05, 0.04)))
+    meshes.push(person_mesh(col(0.03, 0.20, 0.65)))
+    meshes.push(person_mesh(col(0.80, 0.55, 0.02)))
+    meshes.push(arm_mesh())
+    meshes.push(cow_mesh())
+    meshes.push(cow_head_mesh())
+    meshes.push(goat_mesh())
+    meshes.push(balloon_mesh())
+    meshes.push(air_balloon_mesh())
+    meshes.push(eagle_mesh())
+    meshes.push(marker_mesh())
+    meshes.push(puff_mesh())
+    meshes.push(link_mesh())
+    meshes.push(lever_mesh())
+    let herd: Vec<simkit.V3> = []
+    for p in herd_places() {
+        herd.push(simkit.v3(p.0, ground_at(line, p.0, p.1), p.1))
+    }
+    let puffs: Vec<Puff> = []
+    for _ in 0..PUFFS {
+        puffs.push(Puff { x: 0.0, y: 0.0, z: 0.0, age: 9.0, life: 1.0 })
+    }
+    let drops: Vec<f32> = []
+    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()) }
+    w.load(SNAIL, 1)
+    w
+}
+
+/// Six cows by the low fields, then four goats up the slope.
+fn herd_places() -> Vec<(f32, f32)> {
+    let all: Vec<(f32, f32)> = [(58.0, 68.0), (66.0, 64.0), (-120.0, 66.0), (-110.0, -66.0), (-96.0, -63.0), (70.0, -67.0), (-6.0, -60.0), (6.0, -57.0), (40.0, -58.0), (-40.0, 58.0)]
+    all
+}
+
+pub fn World.load(mut w: World, stage: u32, level: u32) {
+    w.stage = stage
+    w.level = level
+    w.play = play_new(stage, level, w.seed)
+    let drops: Vec<f32> = []
+    for _ in 0..w.play.sim.cars.len() {
+        drops.push(-1.0)
+    }
+    w.drops = move drops
+    w.cmd = no_cmd()
+    w.drop_wait = 0.0
+    w.won_at = -1.0
+    w.menu = false
+    w.snap = true
+    for i in 0..PUFFS {
+        w.puffs[i] = Puff { x: 0.0, y: 0.0, z: 0.0, age: 9.0, life: 1.0 }
+    }
+}
+
+fn World.next_level(mut w: World) {
+    if w.level >= LEVELS {
+        w.seed += 1
+        w.load(w.stage, 1)
+    } else {
+        w.visit(w.level + 1)
+    }
+}
+
+fn pressed(bits: u32, id: u32) -> bool { (bits & (1 << id)) != 0 }
+
+/// The buttons for this moment.
+pub fn World.pads(w: World) -> Vec<simkit.Pad> {
+    let s = w.play.sim.cars[0].s
+    let g = w.play.guide
+    let wanted: u32 = if !w.play.won && g.what == WAY_POINTS { g.point } else { 0 }
+    let near1 = std.f32.abs(gap_s(s, S_P1)) < POINTS_REACH || wanted == 1
+    let near2 = std.f32.abs(gap_s(s, S_P2)) < POINTS_REACH || wanted == 2
+    let near3 = std.f32.abs(gap_s(s, S_P3)) < POINTS_REACH || wanted == 3
+    pads_for(w.stage, w.menu, w.play.won, near1, near2, near3)
+}
+
+/// A tile or key in the picker.
+fn World.choose(mut w: World, id: u32) {
+    if id < 3 {
+        w.stage = id
+    } else {
+        w.visit(id - 9)
+    }
+}
+
+/// Starts a trip from the menu or from the one before. The puzzle is new each visit,
+/// shuffled by how long the child has been playing; Again keeps the same one.
+fn World.visit(mut w: World, level: u32) {
+    if level == LEVELS {
+        w.seed += 1 + (w.time * 60.0).to_u32_sat()
+    }
+    w.load(w.stage, level)
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    let dt = inp.dt
+    w.time += dt
+    let all = w.pads()
+    let touch = simkit.read_pads(all, inp, w.down)
+    w.down = touch.down
+    let new_press = inp.px.len() > 0 && !w.pressing
+    w.pressing = inp.px.len() > 0
+    let throttle_new = inp.keys.throttle && !w.throttle_was
+    w.throttle_was = inp.keys.throttle
+    w.mix.key(inp.mute_key)
+
+    if pressed(touch.pressed, PAD_MENU) {
+        w.menu = !w.menu
+    } else if w.menu {
+        if new_press {
+            for b in picker(inp.width, inp.height) {
+                let dx = inp.px[0] - b.x
+                let dy = inp.py[0] - b.y
+                if dx * dx + dy * dy <= b.r * b.r * 1.1 {
+                    w.choose(b.id)
+                    break
+                }
+            }
+        }
+        for code in inp.codes {
+            if code >= 49 && code <= 57 {
+                w.visit(code - 48)
+            } else if code == 48 {
+                w.visit(10)
+            } else if code == 90 {
+                w.stage = SNAIL
+            } else if code == 88 {
+                w.stage = GOAT
+            } else if code == 86 {
+                w.stage = EAGLE
+            }
+        }
+    } else if pressed(touch.pressed, PAD_NEXT) {
+        w.next_level()
+    } else if pressed(touch.pressed, PAD_AGAIN) {
+        w.load(w.stage, w.level)
+    }
+    if pressed(touch.pressed, PAD_VIEW) {
+        w.view = (w.view + 1) % 3
+    }
+    let toot = pressed(touch.pressed, PAD_HORN)
+    if toot {
+        w.toot_at = w.time
+    }
+
+    if !w.menu {
+        let go = pressed(touch.pressed, PAD_GO) || throttle_new
+        // The youngest may press anywhere to set off.
+        let world_tap = w.stage == SNAIL && new_press && touch.free != simkit.NO_POINTER
+        let tap = (go || world_tap) && !w.play.won
+        if tap && w.stage == SNAIL && !w.play.running {
+            w.toot_at = w.time
+        }
+        w.cmd.go = pressed(touch.held, PAD_GO) || inp.keys.throttle
+        w.cmd.stop = pressed(touch.held, PAD_STOP) || inp.keys.back
+        w.cmd.tap = w.cmd.tap || tap
+        w.cmd.back = w.cmd.back || pressed(touch.pressed, PAD_BACK)
+        w.cmd.p1 = w.cmd.p1 || pressed(touch.pressed, PAD_P1)
+        w.cmd.p2 = w.cmd.p2 || pressed(touch.pressed, PAD_P2)
+        w.cmd.p3 = w.cmd.p3 || pressed(touch.pressed, PAD_P3)
+        if pressed(touch.pressed, PAD_DROP) {
+            w.drop_wait = 1.5
+        }
+        w.steps.add(dt)
+        while w.steps.next() {
+            let now = w.cmd
+            now.drop = w.drop_wait > 0.0
+            w.play.tick(now)
+            w.cmd.tap = false
+            w.cmd.back = false
+            w.cmd.p1 = false
+            w.cmd.p2 = false
+            w.cmd.p3 = false
+            if w.drop_wait > 0.0 {
+                w.drop_wait -= DT
+            }
+        }
+    }
+
+    let events = w.play.events
+    w.play.events = 0
+    if (events & EV_DROP) != 0 {
+        w.drop_wait = 0.0
+        for i in 0..w.play.sim.cars.len() {
+            let c = w.play.sim.cars[i]
+            if c.turn == 99 && c.dest != ST_NONE && w.drops[i] < 0.0 {
+                w.drops[i] = w.time
+            }
+        }
+    }
+    if (events & EV_WIN) != 0 {
+        w.won_at = w.time
+    }
+    let v = w.play.sim.cars[0].v
+    w.wheel = simkit.wrap_angle(w.wheel + v * dt / WHEEL_R)
+    w.smoke(dt, inp.calm)
+    w.follow(dt, inp)
+    w.sounds(dt, events, toot, inp)
+}
+
+/// Steam from the chimney: more of it when the engine works harder.
+fn World.smoke(mut w: World, dt: f32, calm: bool) {
+    for i in 0..PUFFS {
+        let p = w.puffs[i]
+        p.age += dt
+        p.y += (2.6 - std.f32.min(p.age, 2.0)) * dt
+        p.x += 0.7 * dt
+        w.puffs[i] = p
+    }
+    let c = w.play.sim.cars[0]
+    let rate = 0.9 + std.f32.abs(c.v) * 0.4 + w.play.sim.steam * 2.0
+    let gentle: f32 = if calm { 0.5 } else { 1.0 }
+    w.puff_due += dt * rate * gentle
+    if w.puff_due >= 1.0 {
+        w.puff_due = 0.0
+        let at = car_pose(c.path, c.s, 0.0)
+        let top = at.centre.add(at.fwd.scale(2.75)).add(at.up.scale(4.1))
+        w.puffs[w.next_puff] = Puff { x: top.x, y: top.y, z: top.z, age: 0.0, life: 2.6 }
+        w.next_puff = (w.next_puff + 1) % PUFFS
+    }
+}
+
+/// Where a car stands: its middle at rail height and the way it faces.
+@derive(Copy)
+pub struct Pose { centre: simkit.V3, fwd: simkit.V3, up: simkit.V3, side: simkit.V3 }
+
+/// `lean` tips the top of the car away from the middle of the line.
+pub fn car_pose(path: u32, s: f32, lean: f32) -> Pose {
+    let a = track_point(path, wrap_s(s - 2.0))
+    let b = track_point(path, wrap_s(s + 2.0))
+    let mid = a.add(b).scale(0.5)
+    let fwd = b.sub(a).norm()
+    let out = simkit.v3(mid.x, 0.0, mid.z).norm()
+    let tipped = simkit.v3(out.x * lean, 1.0, out.z * lean)
+    let side = tipped.cross(fwd).norm()
+    Pose { centre: mid, fwd: fwd, up: fwd.cross(side).norm(), side: side }
+}
+
+/// A point so far along the car, up from the rail and to its left.
+pub fn Pose.at(p: Pose, x: f32, y: f32, z: f32) -> simkit.V3 { p.centre.add(p.side.scale(x)).add(p.up.scale(y)).add(p.fwd.scale(z)) }
+
+pub fn Pose.matrix(p: Pose) -> simkit.M4 { simkit.m4_basis(p.side, p.up, p.fwd, p.centre) }
+
+/// Where a car is between the two newest ticks.
+pub fn World.shown(w: World, i: u64) -> f32 {
+    let c = w.play.sim.cars[i]
+    wrap_s(c.was + gap_s(c.s, c.was) * w.steps.blend())
+}
+
+/// The camera trails the engine on the outside of the line, the mountain behind it.
+fn World.follow(mut w: World, dt: f32, inp: simkit.Input) {
+    let tall = inp.height > inp.width
+    let s = w.shown(0)
+    let loco = car_pose(w.play.sim.cars[0].path, s, 0.0)
+    let f = simkit.v3(loco.fwd.x, 0.0, loco.fwd.z).norm()
+    let out = simkit.v3(-f.z, 0.0, f.x)
+    let n = w.play.sim.n
+    let long = (n - 1).to_u32().to_f32() * 6.5
+    let mid = loco.centre.sub(f.scale(long * 0.5))
+    let m = w.play.now()
+    let shunting = m.kind == MOVE_COUPLE && !w.play.won
+    let back: f32 = if tall { 17.0 } else { 9.0 }
+    let side: f32 = if tall { 8.0 } else { 12.0 }
+    let high: f32 = if tall { 9.0 } else { 6.0 }
+    if shunting {
+        back = 6.0
+        side = if tall { 22.0 } else { 18.0 }
+        high = if tall { 21.0 } else { 14.0 }
+    }
+    let eye = loco.centre.sub(f.scale(back + long * 0.35)).add(out.scale(side + long * 0.2)).add(simkit.v3(0.0, high + long * 0.1, 0.0))
+    // On a phone on its side the buttons reach up the screen: look lower, so the
+    // engine sits higher and clear of them.
+    let squat = !tall && inp.height < 500.0
+    let target = loco.centre.sub(f.scale(long * 0.33 - 1.0)).add(simkit.v3(0.0, if squat { 1.0 } else { 2.6 }, 0.0))
+    let fov: f32 = 0.84
+    if w.view == 1 {
+        eye = mid.add(out.scale(if tall { 40.0 } else { 24.0 } + long * 0.4)).add(simkit.v3(0.0, 6.0, 0.0))
+        target = mid.add(simkit.v3(0.0, 2.5, 0.0))
+    } else if w.view == 2 {
+        eye = mid.add(out.scale(14.0)).add(simkit.v3(0.0, if tall { 100.0 } else { 70.0 }, 0.0))
+        target = mid
+    }
+    if w.snap {
+        w.eye = eye
+        w.target = target
+        w.fov = fov
+        w.snap = false
+        return
+    }
+    let rate: f32 = if inp.calm { 2.0 } else { 3.2 }
+    w.eye = simkit.v3(simkit.smooth_to(w.eye.x, eye.x, rate, dt), simkit.smooth_to(w.eye.y, eye.y, rate, dt), simkit.smooth_to(w.eye.z, eye.z, rate, dt))
+    w.target = simkit.v3(simkit.smooth_to(w.target.x, target.x, rate * 1.5, dt), simkit.smooth_to(w.target.y, target.y, rate * 1.5, dt), simkit.smooth_to(w.target.z, target.z, rate * 1.5, dt))
+    w.fov = simkit.smooth_to(w.fov, fov, rate, dt)
+}
+
+/// The one thing to do next, in a few words.
+pub fn World.hint(w: World, touch: bool) -> str {
+    let p = w.play.sim.stopped()
+    let s = ""
+    s.push(stage_name(w.stage))
+    s.push(" · Trip ${w.level} of ${LEVELS}\n")
+    if w.menu {
+        s.push("Choose who drives and which trip")
+        return s
+    }
+    if w.play.won {
+        s.push("Well done! Everything has arrived")
+        return s
+    }
+    let m = w.play.now()
+    if w.stage == SNAIL {
+        if w.play.running {
+            s.push("Chuff chuff! Off we go")
+        } else {
+            s.push(if touch { "Press Go" } else { "Press Go, or the Up key" })
+        }
+        return s
+    }
+    if w.play.refused > 0.0 {
+        s.push("A wagon is on the points. Move clear first")
+        return s
+    }
+    let way = w.play.guide
+    if way.what == WAY_POINTS {
+        s.push("Stop and set the points: ")
+        s.push(if way.point == 1 { "Yard" } else if way.point == 2 { "Far" } else { "Loop" })
+        return s
+    }
+    if way.what == WAY_CLEAR {
+        let turned = w.play.sim.dir == way.dir
+        if w.stage == GOAT {
+            s.push("Hold Go to ")
+        } else if !turned {
+            s.push("Stop, press Back, then ")
+        }
+        // A capital only when these words start the sentence.
+        let first = w.stage == EAGLE && turned
+        if way.dir > 0.0 {
+            s.push(if first { "Pull" } else { "pull" })
+            s.push(" ahead past the points")
+        } else {
+            s.push(if first { "Back" } else { "back" })
+            s.push(" up past the points")
+        }
+        return s
+    }
+    let want: f32 = if m.kind == MOVE_COUPLE { -1.0 } else { 1.0 }
+    if m.kind == MOVE_COUPLE {
+        if w.play.sim.dir != want {
+            s.push("Stop, then press Back")
+        } else {
+            s.push("Go back gently to the wagons")
+        }
+        return s
+    }
+    if m.kind == MOVE_CLEAR {
+        s.push(if w.play.sim.dir != want { "Stop, then press Back to go ahead" } else { "Pull ahead past the points" })
+        return s
+    }
+    let d = w.play.distance()
+    if std.f32.abs(d) <= tolerance(w.stage) {
+        s.push(if w.stage == EAGLE && w.play.total > 0 { "Stand still and press Drop" } else { "Stop here" })
+    } else if d < 0.0 {
+        s.push(if w.stage != EAGLE { "Just past. Wait, it eases back" } else if w.play.sim.dir > 0.0 { "Just past. Press Back and ease up" } else { "Ease back gently" })
+    } else if w.stage == EAGLE && w.play.sim.dir < 0.0 {
+        s.push("Stop, then press Back to go ahead")
+    } else {
+        let v = std.f32.abs(w.play.sim.speed())
+        if w.stage == EAGLE && v > 1.0 && d < v * 1.2 + v * v / 2.4 {
+            s.push("Brake now")
+            return s
+        }
+        s.push("${station_name(m.station)}: ${d.to_u32_sat()} m")
+        if p {
+            s.push(". Hold Go")
+        }
+    }
+    s
+}

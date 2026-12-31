@@ -1,0 +1,49 @@
+namespace train
+
+// Colours and the few shapes the kit does not have.
+
+/// A colour given as it should look in linear light; the lit shader squares vertex colour.
+pub fn col(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.paint(std.f32.sqrt(r), std.f32.sqrt(g), std.f32.sqrt(b)) }
+
+pub fn shiny(r: f32, g: f32, b: f32, rough: f32, metal: f32) -> simkit.Mat { simkit.surface(std.f32.sqrt(r), std.f32.sqrt(g), std.f32.sqrt(b), rough, metal) }
+
+pub fn box_at(mut m: simkit.Mesh, x: f32, y: f32, z: f32, hx: f32, hy: f32, hz: f32, c: simkit.Mat) {
+    m.block(x - hx, y - hy, z - hz, x + hx, y + hy, z + hz, c)
+}
+
+/// A round tube lying along z, closed at both ends.
+pub fn tube_z(mut m: simkit.Mesh, c: simkit.V3, r: f32, half: f32, sides: u32, mat: simkit.Mat) {
+    for i in 0..sides {
+        let a = i.to_f32() / sides.to_f32() * simkit.TAU
+        let b = (i + 1).to_f32() / sides.to_f32() * simkit.TAU
+        let p = c.add(simkit.v3(std.f32.cos(a) * r, std.f32.sin(a) * r, 0.0))
+        let q = c.add(simkit.v3(std.f32.cos(b) * r, std.f32.sin(b) * r, 0.0))
+        let back = simkit.v3(0.0, 0.0, -half)
+        let front = simkit.v3(0.0, 0.0, half)
+        m.quad(p.add(back), q.add(back), q.add(front), p.add(front), mat)
+        m.tri(c.add(front), p.add(front), q.add(front), mat)
+        m.tri(c.add(back), q.add(back), p.add(back), mat)
+    }
+}
+
+/// A lumpy ball: rings of quads.
+pub fn ball(mut m: simkit.Mesh, c: simkit.V3, rx: f32, ry: f32, rz: f32, sides: u32, rings: u32, mat: simkit.Mat) {
+    for j in 0..rings {
+        let t0 = j.to_f32() / rings.to_f32() * simkit.PI - simkit.PI * 0.5
+        let t1 = (j + 1).to_f32() / rings.to_f32() * simkit.PI - simkit.PI * 0.5
+        for i in 0..sides {
+            let a = i.to_f32() / sides.to_f32() * simkit.TAU
+            let b = (i + 1).to_f32() / sides.to_f32() * simkit.TAU
+            let p = c.add(simkit.v3(std.f32.sin(a) * std.f32.cos(t0) * rx, std.f32.sin(t0) * ry, std.f32.cos(a) * std.f32.cos(t0) * rz))
+            let q = c.add(simkit.v3(std.f32.sin(b) * std.f32.cos(t0) * rx, std.f32.sin(t0) * ry, std.f32.cos(b) * std.f32.cos(t0) * rz))
+            let u = c.add(simkit.v3(std.f32.sin(b) * std.f32.cos(t1) * rx, std.f32.sin(t1) * ry, std.f32.cos(b) * std.f32.cos(t1) * rz))
+            let v = c.add(simkit.v3(std.f32.sin(a) * std.f32.cos(t1) * rx, std.f32.sin(t1) * ry, std.f32.cos(a) * std.f32.cos(t1) * rz))
+            if j > 0 {
+                m.tri(p, q, u, mat)
+            }
+            if j + 1 < rings {
+                m.tri(p, u, v, mat)
+            }
+        }
+    }
+}
