@@ -1,0 +1,36 @@
+namespace harbour
+
+// Which of the kit's voices the harbour plays.
+
+pub const SOUND_ENGINE: u32 = 0
+pub const SOUND_ROAD: u32 = 1
+pub const SOUND_SKID: u32 = 2
+pub const SOUND_WET: u32 = 3
+pub const SOUND_RAIN: u32 = 4
+pub const SOUND_SEA: u32 = 5
+pub const SOUND_CHIME: u32 = 6
+pub const SOUND_COUNT: u32 = 7
+
+/// Every voice but the chime runs round and round.
+pub fn sound_loops(id: u32) -> bool { id != SOUND_CHIME }
+
+/// The samples of one voice, between -1 and 1.
+pub fn sound_samples(id: u32) -> Vec<f32> {
+    let v = if id == SOUND_ENGINE {
+        simkit.engine_voice()
+    } else if id == SOUND_ROAD {
+        simkit.hiss(2.0, 0.07, 0.01, 11)
+    } else if id == SOUND_SKID {
+        simkit.squeal_voice()
+    } else if id == SOUND_WET {
+        simkit.hiss(2.0, 0.7, 0.25, 43)
+    } else if id == SOUND_RAIN {
+        simkit.rain_voice()
+    } else if id == SOUND_SEA {
+        simkit.sea_voice()
+    } else {
+        simkit.chime_voice()
+    }
+    simkit.normalise(mut v)
+    v
+}

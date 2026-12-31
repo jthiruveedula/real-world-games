@@ -1,0 +1,108 @@
+namespace harbour
+
+// Marina pontoons with moored boats, breakwater, striped lighthouse and the far shore.
+
+/// Hull, deck and cabin of a small boat pointing along `yaw`; also used for moving boats.
+pub fn boat_mesh(mut m: simkit.Mesh, at: simkit.V3, yaw: f32, hull: simkit.Mat, mast: bool) {
+    let t = simkit.m4_yaw(at, yaw)
+    let ax = simkit.v3(t.a0, t.a1, t.a2)
+    let az = simkit.v3(t.c0, t.c1, t.c2)
+    let up = simkit.v3(0.0, 1.0, 0.0)
+    let white = simkit.surface(0.95, 0.94, 0.90, 0.3, 0.1)
+    let stern_l = at.add(ax.scale(-1.3)).add(az.scale(-3.2)).add(up.scale(0.9))
+    let stern_r = at.add(ax.scale(1.3)).add(az.scale(-3.2)).add(up.scale(0.9))
+    let mid_l = at.add(ax.scale(-1.6)).add(az.scale(1.0)).add(up.scale(0.9))
+    let mid_r = at.add(ax.scale(1.6)).add(az.scale(1.0)).add(up.scale(0.9))
+    let bow = at.add(az.scale(4.0)).add(up.scale(1.1))
+    let k_s = at.add(az.scale(-2.8)).add(up.scale(-0.2))
+    let k_m = at.add(az.scale(1.0)).add(up.scale(-0.3))
+    let k_b = at.add(az.scale(3.0))
+    m.quad(mid_r, stern_r, k_s, k_m, hull)
+    m.quad(stern_l, mid_l, k_m, k_s, hull)
+    m.tri(bow, mid_r, k_b, hull)
+    m.tri(mid_r, k_m, k_b, hull)
+    m.tri(mid_l, bow, k_b, hull)
+    m.tri(k_m, mid_l, k_b, hull)
+    m.tri(stern_r, stern_l, k_s, hull)
+    m.quad(stern_l, stern_r, mid_r, mid_l, white)
+    m.tri(mid_l, mid_r, bow, white)
+    m.obox(at.add(az.scale(-0.6)).add(up.scale(1.4)), 0.95, 0.5, 1.4, yaw, white)
+    m.obox(at.add(az.scale(-0.6)).add(up.scale(1.55)), 0.97, 0.16, 1.42, yaw, simkit.surface(0.16, 0.28, 0.40, 0.08, 0.8))
+    if mast {
+        m.cylinder(at.add(up.scale(1.9)), 0.08, 0.05, 6.0, 5, simkit.surface(0.8, 0.8, 0.82, 0.3, 0.7))
+        let low = at.add(up.scale(2.6))
+        let high = at.add(up.scale(7.7))
+        let out = at.add(az.scale(2.8)).add(up.scale(2.6))
+        let sail = simkit.paint(0.98, 0.93, 0.82)
+        m.tri(low, out, high, sail)
+        m.tri(out, low, high, sail)
+    }
+}
+
+fn pontoons(mut c: City, mut r: simkit.Rng) {
+    let wood = simkit.paint(0.55, 0.40, 0.28)
+    for i in 0..4 {
+        let x = 34.0 + i.to_f32() * 18.0
+        let k = chunk_of(x, 90.0)
+        c.chunks[k].block(x - 1.2, -1.2, 70.0, x + 1.2, -0.5, 100.0, wood)
+        for j in 0..4 {
+            let z = 74.0 + j.to_f32() * 8.5
+            c.chunks[k].cylinder(simkit.v3(x + 1.3, -2.0, z + 3.0), 0.25, 0.22, 2.2, 6, wood.tint(0.6))
+            for side in 0..2 {
+                if r.unit() < 0.72 {
+                    let bx = x + (side.to_f32() * 2.0 - 1.0) * 5.2
+                    let hull = if r.unit() < 0.5 { simkit.surface(0.95, 0.94, 0.90, 0.3, 0.1) } else { simkit.surface(0.16, 0.33, 0.52, 0.3, 0.2) }
+                    let yaw = if side == 0 { simkit.PI * 0.5 } else { -simkit.PI * 0.5 }
+                    boat_mesh(mut c.chunks[k], simkit.v3(bx, -1.1, z), yaw, hull, r.unit() < 0.6)
+                }
+            }
+        }
+    }
+}
+
+fn breakwater(mut c: City, mut r: simkit.Rng) {
+    let stone = simkit.paint(0.46, 0.43, 0.41)
+    let k = chunk_of(-92.0, 100.0)
+    c.chunks[k].block(-96.0, -4.0, 70.0, -88.0, -0.1, 116.0, stone)
+    for i in 0..60 {
+        let z = 71.0 + r.range(0.0, 45.0)
+        let x = if i % 2 == 0 { -96.0 } else { -88.0 }
+        c.chunks[k].obox(simkit.v3(x + r.range(-0.8, 0.8), -0.8, z), r.range(0.6, 1.4), r.range(0.5, 1.1), r.range(0.6, 1.4), r.range(0.0, 3.0), stone.tint(r.range(0.75, 1.15)))
+    }
+    let base = simkit.v3(-92.0, -0.1, 116.0)
+    c.chunks[k].cylinder(base, 7.0, 6.2, 1.2, 12, stone.tint(1.2))
+    let y: f32 = 1.0
+    for i in 0..7 {
+        let r0 = 3.8 - i.to_f32() * 0.24
+        let m = if i % 2 == 0 { simkit.paint(0.84, 0.16, 0.12) } else { simkit.paint(0.95, 0.93, 0.88) }
+        c.chunks[k].cylinder(simkit.v3(-92.0, y, 116.0), r0, r0 - 0.24, 3.0, 12, m)
+        y += 3.0
+    }
+    let iron = simkit.surface(0.14, 0.16, 0.20, 0.4, 0.6)
+    c.chunks[k].cylinder(simkit.v3(-92.0, y, 116.0), 3.1, 3.1, 0.4, 12, iron)
+    c.chunks[k].cylinder(simkit.v3(-92.0, y + 0.4, 116.0), 1.7, 1.7, 2.2, 10, simkit.glow(1.0, 0.86, 0.52, 3.0))
+    c.chunks[k].cylinder(simkit.v3(-92.0, y + 2.6, 116.0), 2.3, 0.0, 1.8, 10, simkit.paint(0.84, 0.16, 0.12))
+}
+
+fn far_shore(mut c: City, mut r: simkit.Rng) {
+    for i in 0..26 {
+        let x = -420.0 + i.to_f32() * 34.0 + r.range(-12.0, 12.0)
+        let z = -200.0 - r.range(0.0, 90.0)
+        let hue = r.range(0.85, 1.15)
+        c.base.cylinder(simkit.v3(x, -6.0, z), r.range(45.0, 75.0), 0.0, r.range(24.0, 62.0), 7, simkit.paint(0.33, 0.42, 0.34).tint(hue))
+    }
+    for i in 0..10 {
+        let side = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let z = -150.0 + (i / 2).to_f32() * 48.0
+        c.base.cylinder(simkit.v3(side * r.range(215.0, 260.0), -4.0, z), r.range(40.0, 60.0), 0.0, r.range(16.0, 34.0), 7, simkit.paint(0.36, 0.44, 0.34))
+    }
+    // Headland across the bay.
+    c.base.cylinder(simkit.v3(190.0, -4.0, 330.0), 90.0, 8.0, 30.0, 9, simkit.paint(0.42, 0.34, 0.34))
+    c.base.cylinder(simkit.v3(250.0, -4.0, 300.0), 60.0, 0.0, 44.0, 8, simkit.paint(0.38, 0.32, 0.34))
+}
+
+pub fn build_marina(mut c: City, mut r: simkit.Rng) {
+    pontoons(mut c, mut r)
+    breakwater(mut c, mut r)
+    far_shore(mut c, mut r)
+}

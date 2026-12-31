@@ -1,0 +1,133 @@
+namespace harbour
+
+fn open_ground() -> Vec<simkit.Box2> {
+    let none: Vec<simkit.Box2> = []
+    none
+}
+
+fn pedal(throttle: bool, back: bool) -> simkit.Controls { simkit.Controls { throttle: throttle, back: back, left: false, right: false, handbrake: false } }
+
+fn run(mut v: Vehicle, c: simkit.Controls, seconds: f32, boxes: Vec<simkit.Box2>) {
+    let ticks = (seconds / TICK).to_u32_sat()
+    for i in 0..ticks {
+        v.step(c, boxes)
+    }
+}
+
+test "stays exactly at rest with no input" {
+    let v = vehicle_at(3.0, 4.0, 0.7)
+    run(mut v, simkit.no_controls(), 10.0, open_ground())
+    assert v.x == 3.0 && v.z == 4.0
+    assert v.u == 0.0 && v.s == 0.0 && v.r == 0.0
+}
+
+test "accelerates forwards to a sensible speed" {
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, pedal(true, false), 5.0, open_ground())
+    assert v.u > 18.0 && v.u < 40.0
+    assert v.z > 40.0
+    assert std.f32.abs(v.x) < 0.01
+}
+
+test "stops when braking and does not creep backwards at once" {
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, pedal(true, false), 4.0, open_ground())
+    let from = v.z
+    let fastest = v.u
+    let ticks: u32 = 0
+    while v.u > 0.5 {
+        v.step(pedal(false, true), open_ground())
+        ticks += 1
+        assert ticks < 600
+    }
+    let distance = v.z - from
+    assert distance < fastest * fastest / 8.0
+    run(mut v, simkit.no_controls(), 3.0, open_ground())
+    assert v.u == 0.0
+}
+
+test "reverses when back is held from rest" {
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, pedal(false, true), 4.0, open_ground())
+    assert v.u < -4.0 && v.u > -10.0
+    assert v.z < -8.0
+}
+
+test "right steering turns clockwise, left the other way" {
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, pedal(true, false), 2.0, open_ground())
+    let c = pedal(true, false)
+    c.right = true
+    run(mut v, c, 0.6, open_ground())
+    assert v.yaw < -0.2
+    let w = vehicle_at(0.0, 0.0, 0.0)
+    run(mut w, pedal(true, false), 2.0, open_ground())
+    let l = pedal(true, false)
+    l.left = true
+    run(mut w, l, 0.6, open_ground())
+    assert w.yaw > 0.2
+}
+
+test "handbrake lets the tail slide further than gripping" {
+    let grip = vehicle_at(0.0, 0.0, 0.0)
+    run(mut grip, pedal(true, false), 3.0, open_ground())
+    let drift = grip
+    let c = pedal(true, false)
+    c.right = true
+    let d = c
+    d.handbrake = true
+    let most_grip: f32 = 0.0
+    let most_drift: f32 = 0.0
+    for i in 0..120 {
+        grip.step(c, open_ground())
+        drift.step(d, open_ground())
+        most_grip = std.f32.max(most_grip, std.f32.abs(grip.s))
+        most_drift = std.f32.max(most_drift, std.f32.abs(drift.s))
+    }
+    assert most_drift > most_grip * 1.5
+}
+
+test "braking shifts weight forward and dips the nose" {
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, pedal(true, false), 4.0, open_ground())
+    run(mut v, pedal(false, true), 0.4, open_ground())
+    assert v.ax < -5.0
+    assert v.pitch > 0.02
+}
+
+test "never passes through a thin wall at full speed" {
+    let walls: Vec<simkit.Box2> = []
+    walls.push(simkit.Box2 { x0: -40.0, z0: 200.0, x1: 40.0, z1: 201.0 })
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    let ticks = (14.0 / TICK).to_u32_sat()
+    for i in 0..ticks {
+        v.step(pedal(true, false), walls)
+        assert v.z < 200.0
+    }
+    assert v.z > 195.0
+}
+
+test "cannot be driven through a wall at an angle" {
+    let walls: Vec<simkit.Box2> = []
+    walls.push(simkit.Box2 { x0: -400.0, z0: 60.0, x1: 400.0, z1: 61.0 })
+    let v = vehicle_at(0.0, 0.0, 0.9)
+    let ticks = (9.0 / TICK).to_u32_sat()
+    for i in 0..ticks {
+        v.step(pedal(true, false), walls)
+        assert v.z < 60.0
+    }
+}
+
+test "steering alone rolls a parked truck gently and turns it" {
+    let turn = simkit.Controls { throttle: false, back: false, left: true, right: false, handbrake: false }
+    let v = vehicle_at(0.0, 0.0, 0.0)
+    run(mut v, turn, 3.0, open_ground())
+    assert v.u > 2.0 && v.u < 5.0
+    let left_yaw = v.yaw
+    turn.left = false
+    turn.right = true
+    let w = vehicle_at(0.0, 0.0, 0.0)
+    run(mut w, turn, 3.0, open_ground())
+    assert std.f32.abs(left_yaw) > 0.3 && std.f32.abs(w.yaw) > 0.3
+    assert left_yaw * w.yaw < 0.0
+}

@@ -1,0 +1,87 @@
+namespace simkit
+
+// Light that spills: halos round lamps and pools of light under them. Drawn additively.
+// The tint is (forward-facing gain, backward-facing gain, all-round gain, 1).
+
+/// Halo kinds, carried in the metalness channel.
+pub const HALO: f32 = 0.0
+pub const POOL: f32 = 1.0
+pub const PULSE: f32 = 2.0
+
+/// One quad: position is the light, normal holds the corner and radius.
+/// `face` is 0 for all round, 1 for forwards only and -1 for backwards only.
+pub fn glow_quad(mut m: Mesh, at: V3, radius: f32, ink: V3, strength: f32, kind: f32, face: f32) {
+    let look = Mat { r: ink.x, g: ink.y, b: ink.z, rough: strength, metal: kind, glow: face }
+    let a = v3(-1.0, -1.0, radius)
+    let b = v3(1.0, -1.0, radius)
+    let c = v3(1.0, 1.0, radius)
+    let d = v3(-1.0, 1.0, radius)
+    m.vert(at, a, look)
+    m.vert(at, b, look)
+    m.vert(at, c, look)
+    m.vert(at, a, look)
+    m.vert(at, c, look)
+    m.vert(at, d, look)
+}
+
+/// Lamps matter more once the light goes: rain makes them stronger.
+pub fn lamp_gain(wet: f32) -> f32 { 1.0 + 0.45 * wet }
+
+pub const GLOW_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aCorner;
+    layout(location=2) in vec3 aColour;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    uniform vec3 uCam;
+    uniform float uTime;
+    uniform vec4 uTint;
+    out vec2 vCorner;
+    out vec4 vInk;
+    out float vHeight;
+    out float vPool;
+    void main() {
+      vec3 centre = (uModel * vec4(aPos, 1.0)).xyz;
+      vec3 look = normalize(uCam - centre);
+      float radius = aCorner.z;
+      vec3 world;
+      vPool = aMat.y > 0.5 && aMat.y < 1.5 ? 1.0 : 0.0;
+      if (vPool > 0.5) {
+        world = centre + vec3(aCorner.x, 0.0, aCorner.y) * radius;
+      } else {
+        vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), look));
+        vec3 up = cross(look, right);
+        // Pulled towards the eye so the lamp itself does not cut the halo in half.
+        world = centre + (right * aCorner.x + up * aCorner.y) * radius + look * min(radius * 0.6, 3.0);
+      }
+      float strength = aMat.x * exp(-distance(uCam, centre) * 0.004);
+      if (aMat.z > 0.5) {
+        strength *= uTint.x * smoothstep(-0.1, 0.6, dot(normalize(mat3(uModel) * vec3(0.0, 0.0, 1.0)), look));
+      } else if (aMat.z < -0.5) {
+        strength *= uTint.y * smoothstep(-0.1, 0.6, dot(normalize(mat3(uModel) * vec3(0.0, 0.0, -1.0)), look));
+      } else {
+        strength *= uTint.z;
+      }
+      if (aMat.y > 1.5) strength *= 0.75 + 0.25 * sin(uTime * 2.1);
+      vCorner = aCorner.xy;
+      vInk = vec4(aColour, strength);
+      vHeight = world.y;
+      gl_Position = uVP * vec4(world, 1.0);
+    }
+    """
+
+pub const GLOW_FS: str = """
+    uniform float uClip;
+    in vec2 vCorner;
+    in vec4 vInk;
+    in float vHeight;
+    in float vPool;
+    out vec4 outColour;
+    void main() {
+      // The mirror pass keeps only what stands above the road.
+      if (vHeight < uClip || (vPool > 0.5 && uClip > 0.0)) discard;
+      float fall = max(1.0 - length(vCorner), 0.0);
+      outColour = vec4(vInk.rgb, clamp(vInk.a * fall * fall, 0.0, 1.0));
+    }
+    """

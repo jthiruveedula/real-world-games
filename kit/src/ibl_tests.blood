@@ -1,0 +1,16 @@
+namespace simkit
+
+test "irradiance from above is bluer than from below" {
+    let sh = sky_harmonics()
+    let top = sh[0].add(sh[1]).sub(sh[6]).sub(sh[8])
+    let under = sh[0].sub(sh[1]).sub(sh[6]).sub(sh[8])
+    assert(top.z > under.z)
+    assert(under.x > 0.05)
+}
+
+test "env levels report their sizes" {
+    let none: [f32; 1] = [0.0]
+    assert(env_level(0, mut none) == 128 * 64 * 3)
+    assert(env_level(4, mut none) == 8 * 4 * 3)
+    assert(env_level(5, mut none) == 0)
+}

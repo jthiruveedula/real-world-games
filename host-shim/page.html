@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>Harbour Run</title>
+<title>@@TITLE@@</title>
 <link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1c3a; }
@@ -11,7 +11,7 @@
   canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
   #engine { position: fixed; left: 2px; right: 2px; bottom: max(4px, env(safe-area-inset-bottom)); width: fit-content; max-width: calc(100% - 16px); margin: 0 auto; text-align: center; padding: 2px 6px; border-radius: 9px; background: rgb(24 14 34 / .55); font-size: min(10px, 2.15vw); white-space: nowrap; font-weight: 500; pointer-events: none; }
   /* The speed panel and the sound button, stacked so they cannot cover each other. It stops short
-     of the two top-right buttons, sized as src/engine/hud.blood sizes them. */
+     of the two top-right buttons, sized as kit/src/hud.blood sizes them. */
   #panel { --r: min(clamp(28px, 11vmin, 52px), (100vw - 52px) / 7.9); position: fixed; left: 10px; top: max(10px, env(safe-area-inset-top)); max-width: calc(100% - var(--r) * 2.2 - 44px); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
   #hud { box-sizing: border-box; max-width: 100%; margin: 0; padding: 6px 11px; border-radius: 10px; background: rgb(24 14 34 / .55); font-size: 12px; white-space: pre-line; font-variant-numeric: tabular-nums; }
   #hud::first-line { font-size: 20px; }
@@ -22,7 +22,7 @@
 </style>
 </head>
 <body>
-<canvas id="view" aria-label="Harbour Run: drive with WASD or the arrow keys, or the on-screen buttons"></canvas>
+<canvas id="view" aria-label="@@HELP@@"></canvas>
 <div id="panel">
 <p id="hud" aria-live="off"></p>
 <button id="mute" type="button"></button>

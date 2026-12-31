@@ -1,4 +1,4 @@
-// Thin host: load the Blood module, hand it input, replay its draw list on WebGL 2.
+// Thin host, shared by every game: load the Blood module, hand it input, replay its draw list on WebGL 2.
 // No game rules, camera maths or physics live here.
 (async () => {
   const canvas = document.getElementById('view');
@@ -15,18 +15,18 @@
   const alloc = (n) => x.blood_alloc(n, 16) >>> 0;
   const scratch = alloc(65536);
   const text = (len) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, len));
-  const game = x.hr_init(2027);
+  const game = x.sim_init(2027);
 
   const compile = (prog, stage) => {
     const s = gl.createShader(stage ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
-    gl.shaderSource(s, text(x.hr_shader(prog, stage, scratch, 65536)).trim().replace(/^ +/gm, ''));
+    gl.shaderSource(s, text(x.sim_shader(prog, stage, scratch, 65536)).trim().replace(/^ +/gm, ''));
     gl.compileShader(s);
     if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('shader ' + prog + ':' + stage + ' ' + gl.getShaderInfoLog(s));
     return s;
   };
-  const names = text(x.hr_uniforms(scratch, 65536)).split(' ');
+  const names = text(x.sim_uniforms(scratch, 65536)).split(' ');
   const programs = [];
-  for (let i = 0; i < x.hr_program_count(); i++) {
+  for (let i = 0; i < x.sim_program_count(); i++) {
     const p = gl.createProgram();
     gl.attachShader(p, compile(i, 0));
     gl.attachShader(p, compile(i, 1));
@@ -36,10 +36,10 @@
   }
 
   const meshes = [];
-  for (let i = 0; i < x.hr_mesh_count(game); i++) {
-    const len = x.hr_mesh(game, i, scratch, 0);
+  for (let i = 0; i < x.sim_mesh_count(game); i++) {
+    const len = x.sim_mesh(game, i, scratch, 0);
     const at = alloc(len * 4 || 4);
-    x.hr_mesh(game, i, at, len);
+    x.sim_mesh(game, i, at, len);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -57,9 +57,9 @@
   gl.activeTexture(gl.TEXTURE1);
   gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
   let levels = 0;
-  for (let len; (len = x.hr_env(levels, scratch, 0)); levels++) {
+  for (let len; (len = x.sim_env(levels, scratch, 0)); levels++) {
     const at = alloc(len * 4);
-    x.hr_env(levels, at, len);
+    x.sim_env(levels, at, len);
     const w = Math.sqrt(len * 2 / 3);
     gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
     x.blood_free(at, len * 4, 16);
@@ -71,23 +71,23 @@
 
   // Sound: Blood makes the samples and the mix; the host only plays them.
   // Audio may not start until the player has done something, and stops while the tab is hidden.
-  const mute = document.getElementById('mute'), mixAt = alloc(64);
+  const mute = document.getElementById('mute'), mixAt = alloc(256);
   let audio = null, tapped = false;
   const wake = () => {
     if (audio) { if (!document.hidden && audio.ctx.state !== 'running') audio.ctx.resume(); return; }
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     const ctx = new Context();
-    x.hr_sound_info(scratch, 16);
-    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 16);
+    x.sim_sound_info(scratch, 64);
+    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
     const master = ctx.createGain();
     master.gain.value = 0;
     master.connect(ctx.destination);
     const voices = [];
     for (let id = 0; id < count; id++) {
-      const len = x.hr_sound(id, scratch, 0);
+      const len = x.sim_sound(id, scratch, 0);
       const at = alloc(len * 4);
-      x.hr_sound(id, at, len);
+      x.sim_sound(id, at, len);
       const buffer = ctx.createBuffer(1, len, rate);
       buffer.copyToChannel(new Float32Array(x.memory.buffer, at, len), 0);
       x.blood_free(at, len * 4, 16);
@@ -104,10 +104,10 @@
       }
       voices.push(voice);
     }
-    audio = window.harbour.audio = { ctx, master, voices };
+    audio = window.sim.audio = { ctx, master, voices };
   };
   const hear = () => {
-    const n = x.hr_mix(game, mixAt, 16);
+    const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
     const mix = new Float32Array(x.memory.buffer, mixAt, n), now = audio.ctx.currentTime;
     audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
@@ -256,7 +256,7 @@
   const hud = document.getElementById('hud'), textAt = alloc(256), decoder = new TextDecoder();
   let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
-  window.harbour = { stats, x, game };
+  window.sim = { stats, x, game };
   let last = 0, running = 0;
 
   const frame = (now) => {
@@ -283,7 +283,7 @@
     for (const [id, at] of [...pointers].slice(0, 5)) { input.set([id, at[0], at[1]], p); p += 3; }
     let used = 0;
     try {
-      used = x.hr_frame(game, inAt, INPUT, outAt, OUT);
+      used = x.sim_frame(game, inAt, INPUT, outAt, OUT);
     } catch (err) {
       cancelAnimationFrame(running);
       fail('The game stopped: ' + err.message);
@@ -295,16 +295,16 @@
     stats.frames++;
     if (now - hudAt >= 100) {
       hudAt = now;
-      const n = x.hr_hud(game, touch ? 1 : 0, textAt, 256);
+      const n = x.sim_hud(game, touch ? 1 : 0, textAt, 256);
       hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
-      const m = x.hr_sound_label(game, textAt, 256);
+      const m = x.sim_sound_label(game, textAt, 256);
       mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
       stats.frames = 0;
       stats.since = now;
-      x.hr_stats(game, scratch, 8);
+      x.sim_stats(game, scratch, 8);
       const s = new Float32Array(x.memory.buffer, scratch, 8);
       stats.tris = s[0];
       stats.drawn = s[1];

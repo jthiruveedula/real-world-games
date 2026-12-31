@@ -1,0 +1,5 @@
+namespace simkit
+
+/// An upright box on the ground plane: what bodies bump into and cameras stay out of.
+@derive(Copy)
+pub struct Box2 { x0: f32, z0: f32, x1: f32, z1: f32 }

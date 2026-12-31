@@ -1,0 +1,109 @@
+namespace harbour
+
+// The whole boundary with the host. State lives in a boxed `World` behind a handle.
+
+@export("sim_init")
+pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new(seed)) }
+
+/// The page's title and the canvas's description; the build writes both into the page.
+@export("sim_title")
+pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Run", mut out) }
+
+@export("sim_help")
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Run: drive with WASD or the arrow keys, or the on-screen buttons", mut out) }
+
+@export("sim_program_count")
+pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
+
+@export("sim_shader")
+pub fn export_shader(prog: u32, stage: u32, mut out: [u8]) -> u32 { simkit.copy_text(shader_source(prog, stage), mut out) }
+
+@export("sim_uniforms")
+pub fn export_uniforms(mut out: [u8]) -> u32 { simkit.copy_text(simkit.UNIFORMS, mut out) }
+
+@export("sim_mesh_count")
+pub fn export_mesh_count(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.mesh_count()
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Copy a mesh's vertices into `out` when they fit; always returns the float count.
+@export("sim_mesh")
+pub fn export_mesh(h: u64, id: u32, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = if id == MESH_BASE {
+        simkit.copy_floats(w.city.base.v, mut out)
+    } else if id < MESH_EXTRA {
+        simkit.copy_floats(w.city.chunks[(id - MESH_CHUNK).to_u64()].v, mut out)
+    } else {
+        simkit.copy_floats(w.extra[(id - MESH_EXTRA).to_u64()].v, mut out)
+    }
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Advance the game by one displayed frame and write its draw list.
+@export("sim_frame")
+pub fn export_frame(h: u64, raw: [f32], mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let inp = simkit.read_input(raw)
+    w.update(inp)
+    let n = w.render(inp, mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// [triangles in the city, triangles drawn last frame]
+@export("sim_stats")
+pub fn export_stats(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    out[0] = w.city.triangles().to_f32()
+    out[1] = w.drawn.to_f32()
+    std.hot.box_put(h, move w)
+    2
+}
+
+@export("sim_hud")
+pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.hud_text(touch > 0)
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+/// One mip level of the prefiltered sky; returns its float count, 0 past the last.
+@export("sim_env")
+pub fn export_env(level: u32, mut out: [f32]) -> u32 { simkit.env_level(level, mut out) }
+
+/// The sound button's text.
+@export("sim_sound_label")
+pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.sound.label()
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+@export("sim_mix")
+pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.sound.write(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Voices, samples a second, and which voices loop, as a bit per voice.
+@export("sim_sound_info")
+pub fn export_sound_info(mut out: [f32]) -> u32 {
+    let loops: Vec<bool> = []
+    for id in 0..SOUND_COUNT {
+        loops.push(sound_loops(id))
+    }
+    simkit.sound_info(loops, mut out)
+}
+
+/// Copy a voice's samples into `out` when they fit; always returns the sample count.
+@export("sim_sound")
+pub fn export_sound(id: u32, mut out: [f32]) -> u32 { simkit.copy_floats(sound_samples(id), mut out) }

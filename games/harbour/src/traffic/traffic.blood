@@ -1,0 +1,228 @@
+namespace harbour
+
+// Traffic cars in both lanes, pedestrians on the pavements and boats under way.
+// Cars follow with the intelligent driver model and treat the truck as a leader.
+
+pub const AI_RADIUS: f32 = 1.1
+
+@derive(Copy)
+pub struct AiCar { dist: f32, was: f32, speed: f32, cruise: f32, dir: f32, paint: u32 }
+
+@derive(Copy)
+pub struct Walker { dist: f32, dir: f32, side: f32, pace: f32, stride: f32, dodge_x: f32, dodge_z: f32, x: f32, z: f32, yaw: f32, coat: u32 }
+
+pub struct Traffic {
+    cars: Vec<AiCar>
+    walkers: Vec<Walker>
+}
+
+pub fn traffic_new() -> Traffic {
+    let t = Traffic { cars: [], walkers: [] }
+    for i in 0..4 {
+        let k = i.to_u32()
+        let d = 150.0 + k.to_f32() * 138.0
+        let cruise = 9.0 + (k % 3).to_f32() * 1.3
+        t.cars.push(AiCar { dist: d, was: d, speed: cruise, cruise: cruise, dir: 1.0, paint: k })
+        let e = 40.0 + k.to_f32() * 138.0
+        t.cars.push(AiCar { dist: e, was: e, speed: cruise, cruise: cruise, dir: -1.0, paint: (k + 2) % 4 })
+    }
+    for i in 0..18 {
+        let k = i.to_u32()
+        let dir: f32 = if k % 3 == 0 { -1.0 } else { 1.0 }
+        let side: f32 = if k % 2 == 0 { 7.4 } else { -7.8 }
+        let dist = 100.0 + k.to_f32() * 31.0
+        let p = loop_at(dist).beside(side, 0.0)
+        t.walkers.push(Walker { dist: dist, dir: dir, side: side, pace: 1.0 + (k % 5).to_f32() * 0.14, stride: k.to_f32(), dodge_x: 0.0, dodge_z: 0.0, x: p.x, z: p.z, yaw: 0.0, coat: k % 4 })
+    }
+    t
+}
+
+/// Where a car is in its lane: position and heading.
+pub fn lane_pose(dist: f32, dir: f32) -> Station {
+    let at = loop_at(dist)
+    let p = at.beside(3.0 * dir, 0.0)
+    let yaw = if dir > 0.0 { at.yaw } else { at.yaw + simkit.PI }
+    Station { x: p.x, z: p.z, yaw: yaw }
+}
+
+/// One fixed tick. `px`, `pz` is the truck and `vx`, `vz` its velocity.
+pub fn Traffic.step(mut t: Traffic, px: f32, pz: f32, vx: f32, vz: f32) {
+    let length = loop_length()
+    for i in 0..t.cars.len() {
+        let c = t.cars[i]
+        let pose = lane_pose(c.dist, c.dir)
+        let fx = std.f32.sin(pose.yaw)
+        let fz = std.f32.cos(pose.yaw)
+        let gap: f32 = 1000.0
+        let lead: f32 = c.cruise
+        for j in 0..t.cars.len() {
+            let o = t.cars[j]
+            if j != i && o.dir == c.dir {
+                let g = std.f32.rem_euclid((o.dist - c.dist) * c.dir, length) - 4.6
+                if g < gap {
+                    gap = g
+                    lead = o.speed
+                }
+            }
+        }
+        let ahead = (px - pose.x) * fx + (pz - pose.z) * fz
+        let aside = (px - pose.x) * fz - (pz - pose.z) * fx
+        if ahead > 0.0 && ahead < 40.0 && std.f32.abs(aside) < 2.7 && ahead - 5.0 < gap {
+            gap = ahead - 5.0
+            lead = std.f32.max(vx * fx + vz * fz, 0.0)
+        }
+        // Ease off before a bend.
+        let want = c.cruise
+        let bend = simkit.wrap_angle(loop_at(c.dist + c.dir * 10.0).yaw - loop_at(c.dist).yaw)
+        if std.f32.abs(bend) > 0.15 {
+            want = std.f32.min(want, 7.5)
+        }
+        let safe = 2.0 + std.f32.max(0.0, c.speed * 1.1 + c.speed * (c.speed - lead) / 5.9)
+        let ratio = c.speed / want
+        let near = safe / std.f32.max(gap, 0.5)
+        let accel = simkit.clampf(2.5 * (1.0 - ratio * ratio * ratio * ratio - near * near), -9.0, 2.5)
+        let speed = std.f32.max(c.speed + accel * TICK, 0.0)
+        t.cars[i].speed = speed
+        t.cars[i].was = c.dist
+        t.cars[i].dist = c.dist + c.dir * speed * TICK
+    }
+    for i in 0..t.walkers.len() {
+        let w = t.walkers[i]
+        let dist = w.dist + w.dir * w.pace * TICK
+        let at = loop_at(dist)
+        let base = at.beside(w.side, 0.0)
+        // Jump out of the way of the truck.
+        let dx = base.x - px
+        let dz = base.z - pz
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        let want_x: f32 = 0.0
+        let want_z: f32 = 0.0
+        if d < 5.0 && d > 0.01 {
+            want_x = dx / d * (5.0 - d)
+            want_z = dz / d * (5.0 - d)
+        }
+        let ox = simkit.lerpf(w.dodge_x, want_x, 0.07)
+        let oz = simkit.lerpf(w.dodge_z, want_z, 0.07)
+        let hurry = w.pace + std.f32.sqrt((want_x - ox) * (want_x - ox) + (want_z - oz) * (want_z - oz)) * 3.0
+        t.walkers[i].dist = dist
+        t.walkers[i].dodge_x = ox
+        t.walkers[i].dodge_z = oz
+        t.walkers[i].x = base.x + ox
+        t.walkers[i].z = base.z + oz
+        t.walkers[i].yaw = if w.dir > 0.0 { at.yaw } else { at.yaw + simkit.PI }
+        t.walkers[i].stride = std.f32.rem_euclid(w.stride + hurry * TICK * 4.2, simkit.TAU)
+    }
+}
+
+/// Meshes in draw order: four cars, four walkers, one leg, three boats.
+pub fn traffic_meshes(mut out: Vec<simkit.Mesh>) {
+    for i in 0..4 {
+        out.push(traffic_car_mesh(i.to_u32()))
+    }
+    for i in 0..4 {
+        out.push(walker_mesh(i.to_u32()))
+    }
+    out.push(leg_mesh())
+    for i in 0..3 {
+        out.push(cruiser_mesh(i.to_u32()))
+    }
+}
+
+fn coat(i: u32) -> simkit.Mat {
+    if i == 0 { simkit.paint(0.10, 0.45, 0.75) } else if i == 1 { simkit.paint(0.92, 0.90, 0.82) } else if i == 2 { simkit.paint(0.16, 0.58, 0.42) } else { simkit.paint(0.72, 0.14, 0.22) }
+}
+
+fn traffic_car_mesh(i: u32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let body = if i == 0 { simkit.surface(0.14, 0.42, 0.72, 0.28, 0.4) } else if i == 1 { simkit.surface(0.90, 0.90, 0.88, 0.3, 0.3) } else if i == 2 { simkit.surface(0.12, 0.52, 0.45, 0.28, 0.4) } else { simkit.surface(0.66, 0.10, 0.14, 0.28, 0.4) }
+    let dark = simkit.surface(0.10, 0.10, 0.11, 0.9, 0.0)
+    let glaze = simkit.surface(0.30, 0.42, 0.56, 0.08, 0.75)
+    let van = i == 1
+    m.block(-0.95, 0.38, -2.05, 0.95, 1.05, 2.05, body)
+    let back: f32 = if van { -2.0 } else { -1.15 }
+    let roof: f32 = if van { 2.15 } else { 1.68 }
+    // Cabin: glass band under a painted roof.
+    m.block(-0.88, 1.05, back, 0.88, roof - 0.14, 0.75, glaze)
+    m.block(-0.90, roof - 0.14, back - 0.02, 0.90, roof, 0.77, body)
+    m.block(-0.92, 1.05, back - 0.02, 0.92, roof, back + 0.14, body)
+    m.block(-0.99, 0.32, 1.95, 0.99, 0.6, 2.14, dark)
+    m.block(-0.99, 0.32, -2.14, 0.99, 0.6, -1.95, dark)
+    for k in 0..4 {
+        let j = k.to_u32()
+        let x: f32 = if j % 2 == 0 { 0.86 } else { -0.86 }
+        let z: f32 = if j < 2 { 1.35 } else { -1.35 }
+        m.axle_cylinder(simkit.v3(x, 0.40, z), 0.40, 0.15, 9, dark)
+        m.axle_cylinder(simkit.v3(x, 0.40, z), 0.20, 0.17, 7, simkit.surface(0.75, 0.75, 0.78, 0.3, 0.9))
+        let lx: f32 = if j % 2 == 0 { 0.62 } else { -0.62 }
+        if j < 2 {
+            m.block(lx - 0.17, 0.72, 2.04, lx + 0.17, 0.92, 2.09, simkit.glow(1.0, 0.90, 0.65, 1.6))
+        } else {
+            m.block(lx - 0.17, 0.72, -2.09, lx + 0.17, 0.92, -2.04, simkit.glow(0.95, 0.10, 0.06, 1.2))
+        }
+    }
+    m
+}
+
+fn walker_mesh(i: u32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let skin = simkit.paint(0.82, 0.60, 0.45)
+    m.block(-0.24, 0.78, -0.14, 0.24, 1.42, 0.14, coat(i))
+    m.block(-0.36, 0.82, -0.08, -0.25, 1.38, 0.08, coat(i).tint(0.8))
+    m.block(0.25, 0.82, -0.08, 0.36, 1.38, 0.08, coat(i).tint(0.8))
+    m.block(-0.15, 1.45, -0.15, 0.15, 1.76, 0.15, skin)
+    m.block(-0.17, 1.68, -0.18, 0.17, 1.82, 0.14, simkit.paint(0.22, 0.13, 0.08))
+    m
+}
+
+/// A leg hanging from the hip at the origin.
+fn leg_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-0.09, -0.80, -0.10, 0.09, 0.0, 0.10, simkit.paint(0.18, 0.20, 0.28))
+    m.block(-0.10, -0.80, -0.10, 0.10, -0.70, 0.18, simkit.paint(0.10, 0.08, 0.07))
+    m
+}
+
+fn cruiser_mesh(i: u32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let hull = if i == 0 { simkit.paint(0.88, 0.32, 0.20) } else if i == 1 { simkit.paint(0.93, 0.93, 0.90) } else { simkit.paint(0.10, 0.30, 0.55) }
+    boat_mesh(mut m, simkit.v3(0.0, 0.0, 0.0), 0.0, hull, i == 1)
+    // Wake spreading astern.
+    let foam = simkit.paint(0.92, 0.94, 0.96)
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        m.tri(simkit.v3(s * 1.2, 0.12, -3.2), simkit.v3(s * 3.4, 0.12, -13.0), simkit.v3(s * 2.4, 0.12, -13.0), foam)
+        m.tri(simkit.v3(s * 1.2, 0.12, -3.2), simkit.v3(s * 2.4, 0.12, -13.0), simkit.v3(s * 3.4, 0.12, -13.0), foam)
+    }
+    m
+}
+
+/// Draws everyone, blending the cars between ticks. `first` is the id of the first mesh.
+pub fn Traffic.draw(t: Traffic, mut d: simkit.Draw, mut out: [f32], first: u32, blend: f32, time: f32) {
+    for c in t.cars {
+        let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+        d.mesh(mut out, first + c.paint)
+    }
+    for w in t.walkers {
+        let frame = simkit.m4_yaw(simkit.v3(w.x, std.f32.abs(std.f32.sin(w.stride)) * 0.05, w.z), w.yaw)
+        d.matrix(mut out, simkit.U_MODEL, frame)
+        d.mesh(mut out, first + 4 + w.coat)
+        for side in 0..2 {
+            let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+            let hip = simkit.m4_yaw(simkit.v3(s * 0.12, 0.80, 0.0), 0.0)
+            let swing = simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), std.f32.sin(w.stride) * 0.55 * s)
+            d.matrix(mut out, simkit.U_MODEL, frame.mul(hip.mul(swing)))
+            d.mesh(mut out, first + 8)
+        }
+    }
+    for i in 0..3 {
+        let k = i.to_u32()
+        let dir: f32 = if k == 1 { -1.0 } else { 1.0 }
+        let x = std.f32.rem_euclid(k.to_f32() * 127.0 + time * (3.2 + k.to_f32()) * dir, 380.0) - 190.0
+        let z = 132.0 + k.to_f32() * 21.0
+        let bob = std.f32.sin(time * 1.3 + k.to_f32() * 2.0) * 0.14
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(x, SEA_Y + 0.25 + bob, z), dir * simkit.PI * 0.5))
+        d.mesh(mut out, first + 9 + k)
+    }
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+}

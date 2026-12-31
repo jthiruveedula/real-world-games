@@ -1,0 +1,36 @@
+namespace simkit
+
+// Helpers for a game's exports. Each returns the full size needed, and writes only when it fits.
+
+pub fn copy_text(text: str, mut out: [u8]) -> u32 {
+    let b = std.bytes.of_str(text)
+    if b.len() <= out.len() {
+        for i in 0..b.len() {
+            out[i] = b[i]
+        }
+    }
+    b.len().to_u32()
+}
+
+pub fn copy_floats(v: Vec<f32>, mut out: [f32]) -> u32 {
+    if v.len() <= out.len() {
+        for i in 0..v.len() {
+            out[i] = v[i]
+        }
+    }
+    v.len().to_u32()
+}
+
+/// [voices, samples a second, 1 or 0 for each voice that loops].
+pub fn sound_info(loops: Vec<bool>, mut out: [f32]) -> u32 {
+    let n = loops.len() + 2
+    if out.len() < n {
+        return 0
+    }
+    out[0] = loops.len().to_u32().to_f32()
+    out[1] = SOUND_RATE.to_f32()
+    for id in 0..loops.len() {
+        out[2 + id] = if loops[id] { 1.0 } else { 0.0 }
+    }
+    n.to_u32()
+}

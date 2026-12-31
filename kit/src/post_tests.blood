@@ -1,0 +1,14 @@
+namespace simkit
+
+test "the smear is off when parked and when less motion is asked for" {
+    let parked = smear(0.0, 1.0, false)
+    assert(parked.out == 0.0 && parked.side == 0.0)
+    let calm = smear(30.0, 2.0, true)
+    assert(calm.out == 0.0 && calm.side == 0.0)
+}
+
+test "the smear stays mild however fast the truck goes" {
+    let flat = smear(200.0, 50.0, false)
+    assert(flat.out > 0.0 && flat.out <= 0.028)
+    assert(flat.side <= 0.012)
+}

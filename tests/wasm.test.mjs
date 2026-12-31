@@ -14,8 +14,8 @@ async function boot() {
   const alloc = (n) => x.blood_alloc(n, 16) >>> 0;
   const scratch = alloc(65536), inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const text = (n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, n));
-  const game = x.hr_init(2027);
-  const hud = () => text(x.hr_hud(game, 0, scratch, 256));
+  const game = x.sim_init(2027);
+  const hud = () => text(x.sim_hud(game, 0, scratch, 256));
   // One animation frame with the given key codes and pointers.
   const frame = ({ keys = [], pointers = [], width = 1280, height = 720, touch = 0 } = {}) => {
     const input = new Float32Array(x.memory.buffer, inAt, INPUT);
@@ -23,7 +23,7 @@ async function boot() {
     input.set([1 / 60, width, height, touch, keys.length, ...keys]);
     input[14] = pointers.length;
     pointers.forEach((p, i) => input.set([i + 1, ...p], 15 + i * 3));
-    const used = x.hr_frame(game, inAt, INPUT, outAt, OUT);
+    const used = x.sim_frame(game, inAt, INPUT, outAt, OUT);
     return new Float32Array(x.memory.buffer, outAt, used);
   };
   const play = (frames, inputs) => { let list; for (let i = 0; i < frames; i++) list = frame(inputs); return list; };
@@ -57,19 +57,19 @@ test('module stays under the 300 KB budget and imports nothing', () => {
 
 test('shaders, meshes and the sky map come out of the module', async () => {
   const { x, scratch, text, game } = await boot();
-  for (let p = 0; p < x.hr_program_count(); p++) {
-    for (const stage of [0, 1]) assert.match(text(x.hr_shader(p, stage, scratch, 65536)), /#version 300 es/);
+  for (let p = 0; p < x.sim_program_count(); p++) {
+    for (const stage of [0, 1]) assert.match(text(x.sim_shader(p, stage, scratch, 65536)), /#version 300 es/);
   }
   let triangles = 0;
-  for (let i = 0; i < x.hr_mesh_count(game); i++) {
-    const floats = x.hr_mesh(game, i, scratch, 0);
+  for (let i = 0; i < x.sim_mesh_count(game); i++) {
+    const floats = x.sim_mesh(game, i, scratch, 0);
     assert.equal(floats % 36, 0);
     triangles += floats / 36;
   }
   assert.ok(triangles > 20000, `${triangles} triangles`);
   console.log(`# unique mesh triangles: ${triangles}`);
   const sizes = [];
-  for (let level = 0, n; (n = x.hr_env(level, scratch, 0)); level++) sizes.push(n);
+  for (let level = 0, n; (n = x.sim_env(level, scratch, 0)); level++) sizes.push(n);
   assert.deepEqual(sizes, [24576, 6144, 1536, 384, 96]);
 });
 
@@ -101,14 +101,14 @@ test('driving to the first drop counts a delivery', async () => {
 
 test('sound samples and the mix come out of the module', async () => {
   const { x, scratch, game, frame } = await boot();
-  x.hr_sound_info(scratch, 16);
+  x.sim_sound_info(scratch, 16);
   const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 9);
   assert.deepEqual([count, rate, loops.join('')], [7, 22050, '1111110']);
   for (let id = 0; id < count; id++) {
-    const len = x.hr_sound(id, scratch, 0);
+    const len = x.sim_sound(id, scratch, 0);
     assert.ok(len > rate / 2 && len <= rate * 6, `voice ${id}: ${len} samples`);
   }
-  const mix = () => { assert.equal(x.hr_mix(game, scratch, 16), 16); return [...new Float32Array(x.memory.buffer, scratch, 16)]; };
+  const mix = () => { assert.equal(x.sim_mix(game, scratch, 16), 16); return [...new Float32Array(x.memory.buffer, scratch, 16)]; };
   frame();
   const idle = mix();
   for (let i = 0; i < 120; i++) frame({ keys: [87] });
