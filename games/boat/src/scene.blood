@@ -303,14 +303,15 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     simkit.shadow_pass(mut d, mut out, light)
     w.solid_things(mut d, mut out, inp.calm)
 
-    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, 0.0)
-    simkit.scene_pass(mut d, mut out, inp, 0.0)
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, w.wet)
+    simkit.scene_pass(mut d, mut out, inp, w.wet)
     d.matrix(mut out, simkit.U_VP, vp)
     d.vec3(mut out, simkit.U_CAM, cam.eye)
     w.solid_things(mut d, mut out, inp.calm)
     w.extras(mut d, mut out, inp.calm)
 
     simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.float(mut out, simkit.U_WET, w.wet)
     let e = w.game.env
     d.vec4(mut out, U_WAVE, e.ph0, e.ph1, e.ph2, e.k)
     let isle: Vec<simkit.V3> = [at(90.0, 96.0, 20.0), at(10.0, 14.0, 16.0), at(-30.0, 60.0, 11.0), at(140.0, -40.0, 28.0), at(-250.0, 40.0, 50.0), at(60.0, 250.0, 62.0), at(250.0, 130.0, 39.0), at(-120.0, -235.0, 45.0)]
@@ -327,7 +328,11 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     put(mut d, mut out, under, M_SEA)
     put(mut d, mut out, under, M_SKIRT)
 
-    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, 0.0, M_SCREEN)
+    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, w.wet, M_SCREEN)
+    // With reduced motion the shower shows as grey sky and wet decks, with no falling drops.
+    if w.wet > 0.001 && !inp.calm {
+        simkit.draw_rain(mut d, mut out, vp, cam.eye, w.time, w.wet, M_RAIN)
+    }
     simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(std.f32.abs(b.u) * 2.0, 0.0, inp.calm), M_SCREEN)
     w.overlay(inp, cam, mut d, mut out)
     d.end(mut out)

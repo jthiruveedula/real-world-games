@@ -45,6 +45,8 @@ pub struct World {
     gull_wait: f32
     /// A phone lying on its side: the text panel says less there.
     short: bool
+    /// How wet the shower on level 9 has made things, 0 to 1.
+    wet: f32
     /// Triangles sent to the screen and shadow map last frame.
     drawn: u64
 }
@@ -59,7 +61,7 @@ pub fn world_new() -> World {
     }
     let boat = game.boat
     let ship = game.ship
-    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, drawn: 0 }
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0 }
     w.aim_camera(0.0, true)
     w
 }
@@ -212,9 +214,28 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             w.trail()
         }
     }
+    w.wet = simkit.wetness(w.wet, w.showery(), dt)
     w.aim_left = std.f32.max(w.aim_left - dt, 0.0)
     w.aim_camera(dt, inp.calm)
     w.sound(inp, horn)
+}
+
+/// The shower comes just before it turns the wind, and then stays for the rest of level 9.
+fn World.showery(w: World) -> bool { w.game.level == 9 && (w.wet > 0.0 || w.game.t > SHOWER_TIME - 2.0) }
+
+/// The age stage in the hundreds, the level in the units.
+pub fn World.progress(w: World) -> u32 { w.game.stage * 100 + w.game.level }
+
+/// Carry on from a kept `progress`; a number that never came from there changes nothing.
+pub fn World.restore(mut w: World, saved: u32) {
+    let stage = saved / 100
+    let level = saved % 100
+    if stage >= 1 && stage <= 3 && level >= 1 && level <= TOP_LEVEL {
+        w.choose(stage)
+        w.game.pick_level(level)
+        w.jump()
+        w.aim_camera(0.0, true)
+    }
 }
 
 /// After the tug is moved, forget where it was.

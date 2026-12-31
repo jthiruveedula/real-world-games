@@ -47,7 +47,7 @@ async function boot() {
     x.sim_stats(game, scratch, 2);
     return Array.from(new Float32Array(x.memory.buffer, scratch, 2));
   };
-  return { frame, hud, stats, tug: () => tug.slice() };
+  return { x, game, frame, hud, stats, tug: () => tug.slice() };
 }
 
 test('the module stays under 300 KB', () => {
@@ -100,4 +100,17 @@ test('the drawn figure counts what a frame submits, shadows included', async () 
   g.frame();
   const [total, drawn] = g.stats();
   assert.ok(total > 0 && drawn > 0 && drawn !== total, `${total} ${drawn}`);
+});
+
+test('a kept level comes back in a new visit, and a bad number is ignored', async () => {
+  const first = await boot();
+  first.x.sim_restore(first.game, 209);
+  const saved = first.x.sim_progress(first.game);
+  assert.equal(saved, 209);
+  const next = await boot();
+  next.x.sim_restore(next.game, saved);
+  next.x.sim_restore(next.game, 987654);
+  next.frame();
+  assert.equal(next.x.sim_progress(next.game), 209);
+  assert.match(next.hud(), /Level 9/);
 });

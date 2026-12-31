@@ -249,7 +249,7 @@ const SKY_FS: str = """
         float n = noise(p) * 0.55 + noise(p * 2.3) * 0.3 + noise(p * 5.1) * 0.15;
         float cover = smoothstep(0.54, 0.80, n) * smoothstep(0.02, 0.10, d.y) * (1.0 - smoothstep(0.35, 0.6, d.y));
         vec3 cloud = mix(vec3(0.42, 0.24, 0.40), vec3(1.35, 0.55, 0.30), pow(max(dot(d, uSun), 0.0), 3.0));
-        c = mix(c, mix(cloud, vec3(0.16, 0.17, 0.24), uWet), mix(cover * 0.75, max(cover, 0.45), uWet));
+        c = mix(c, mix(cloud, vec3(0.16, 0.17, 0.24), uWet), mix(cover * 0.75, max(cover, 0.45 * smoothstep(0.01, 0.22, d.y)), uWet));
       }
       c += vec3(9.0, 5.2, 2.2) * smoothstep(0.99945, 0.99965, dot(d, uSun)) * (1.0 - uWet);
       outColour = vec4(finish(c), 1.0);
