@@ -1,0 +1,253 @@
+namespace tractor
+
+// The numbers the design asks of the tractor, run headless.
+
+fn hard() -> Ground { Ground { mu: 0.10, soft: 0.0, vmax: 4.0, cap: 1.0, plough: false, no_clamp: false } }
+
+fn near(a: f32, b: f32, within: f32) -> bool { std.f32.abs(a - b) <= within }
+
+/// Metres and seconds to stop from 4 m/s on stubble.
+fn stopping(brake: bool) -> (f32, f32) {
+    let t = truck_at(0.0, 0.0, 0.0)
+    t.v = 4.0
+    let secs: f32 = 0.0
+    while t.v > 0.001 && secs < 20.0 {
+        t.step(Drive { go: 0.0, steer: 0.0, brake: brake }, ground_flat())
+        secs += TICK
+    }
+    (t.z, secs)
+}
+
+test "letting go stops in about 3.2 metres" {
+    let r = stopping(false)
+    assert(near(r.0, 3.2, 0.2))
+    assert(near(r.1, 1.6, 0.15))
+}
+
+test "braking stops in about 2 metres" {
+    assert(near(stopping(true).0, 2.0, 0.15))
+}
+
+fn to_full_speed(load: f32) -> f32 {
+    let t = truck_at(0.0, 0.0, 0.0)
+    t.load = load
+    let secs: f32 = 0.0
+    while t.v < 3.999 && secs < 20.0 {
+        t.step(Drive { go: 1.0, steer: 0.0, brake: false }, hard())
+        secs += TICK
+    }
+    secs
+}
+
+test "a loaded trailer takes longer to reach full speed" {
+    assert(near(to_full_speed(0.0), 2.67, 0.1))
+    assert(near(to_full_speed(1.0), 4.0, 0.15))
+}
+
+test "full lock settles on the expected circles" {
+    let t = truck_at(0.0, 0.0, 0.0)
+    for _ in 0..3600 {
+        t.step(Drive { go: 0.5, steer: STEER_MAX, brake: false }, hard())
+    }
+    let turn = t.v * std.f32.tan(t.steer) / WHEELBASE
+    assert(near(t.v / turn, 3.43, 0.05))
+    // The centre of the turn is on the tractor's right.
+    let c = t.rear().add(side(t.yaw).scale(t.v / turn))
+    assert(near(t.trailer_axle().sub(c).len(), 2.46, 0.08))
+    assert(near(std.f32.abs(t.jack()), 1.0, 0.03))
+}
+
+test "driving forward straightens the trailer" {
+    let t = truck_at(0.0, 0.0, 0.0)
+    t.trail = -0.8
+    t.v = 1.0
+    while t.z < 6.0 {
+        t.step(Drive { go: 0.3, steer: 0.0, brake: false }, hard())
+    }
+    assert(std.f32.abs(t.jack()) < 0.08)
+}
+
+/// Metres reversed before a slightly crooked trailer folds with nothing holding it.
+fn folds_after(speed: f32) -> f32 {
+    let t = truck_at(0.0, 0.0, 0.0)
+    t.trail = -0.05
+    let g = hard()
+    g.no_clamp = true
+    let n: u32 = 0
+    while std.f32.abs(t.jack()) < JACK_LIMIT && n < 20000 {
+        t.step(Drive { go: -speed, steer: 0.0, brake: false }, g)
+        n += 1
+    }
+    -t.z
+}
+
+test "a reversing trailer is unstable at any speed" {
+    assert(near(folds_after(0.25), 7.9, 0.2))
+    assert(near(folds_after(0.375), 7.9, 0.2))
+}
+
+/// Seconds for the assist to take the trailer angle to nothing while reversing.
+fn straightens(j: f32) -> f32 {
+    let t = truck_at(0.0, 0.0, 0.0)
+    t.trail = -j
+    // From a standstill, as the design measured it.
+    let secs: f32 = 0.0
+    while std.f32.abs(t.jack()) > 0.05 && secs < 20.0 {
+        t.step(Drive { go: -1.0, steer: assist_steer(t, 0.0), brake: false }, hard())
+        secs += TICK
+    }
+    secs
+}
+
+test "reverse assist straightens the trailer" {
+    assert(straightens(0.5) < 2.4)
+    assert(straightens(-0.8) < 4.5)
+}
+
+/// Back into the barn from `out` metres with a sideways offset and a heading error.
+/// Returns the trailer's distance off line at the door and four metres inside.
+fn dock(out: f32, off: f32, head: f32) -> (f32, f32) {
+    let t = truck_at(BARN_X + off, BARN_DOOR_Z + out, head)
+    let at_door: f32 = 99.0
+    let inside: f32 = 99.0
+    for _ in 0..3600 {
+        t.step(Drive { go: -0.8, steer: assist_steer(t, dock_angle(t, BARN_X)), brake: false }, hard())
+        let a = t.trailer_axle()
+        if at_door > 98.0 && a.z <= BARN_DOOR_Z {
+            at_door = std.f32.abs(a.x - BARN_X)
+        }
+        if a.z <= BARN_DOOR_Z - 4.0 {
+            inside = std.f32.abs(a.x - BARN_X)
+            break
+        }
+    }
+    (at_door, inside)
+}
+
+test "the barn assist gets the trailer through the door" {
+    // From 12 m out. At 10 m, 4 m off and nose turned the wrong way, it misses.
+    let outs: [f32; 3] = [12.0, 13.0, 14.0]
+    let offs: [f32; 5] = [-4.0, -2.0, 0.0, 2.0, 4.0]
+    let heads: [f32; 3] = [-0.5, 0.0, 0.5]
+    let worst_door: f32 = 0.0
+    let worst_in: f32 = 0.0
+    for o in outs {
+        for x in offs {
+            for h in heads {
+                let r = dock(o, x, h)
+                worst_door = std.f32.max(worst_door, r.0)
+                worst_in = std.f32.max(worst_in, r.1)
+            }
+        }
+    }
+    assert(worst_door <= 1.25)
+    assert(worst_in <= 0.15)
+}
+
+test "the autopilot covers all eight rows" {
+    let f = field_new()
+    f.plot(0, 7, -15.0, 15.0, STUBBLE)
+    let order: Vec<u32> = [0, 3, 6, 1, 4, 7, 2, 5]
+    let p = path_new()
+    let t = truck_at(lane_x(0), -18.0, 0.0)
+    row_path(mut p, t.rear(), order, -15.0, 15.0)
+    let g = hard()
+    g.vmax = 3.0
+    let secs: f32 = 0.0
+    let worst: f32 = 0.0
+    while !p.done(t.rear()) && secs < 400.0 {
+        let aim = p.target(t.rear(), 3.0)
+        t.step(Drive { go: 1.0, steer: pursue(t, aim), brake: false }, g)
+        f.work(TOOL_PLOUGH, t.rear(), t.yaw)
+        worst = std.f32.max(worst, std.f32.abs(t.z))
+        secs += TICK
+    }
+    assert(f.share(PLOUGHED) >= 0.999)
+    assert(secs < 200.0)
+    assert(worst <= 27.0)
+}
+
+test "driving to a touched spot always arrives" {
+    let rng = simkit.rng_seed(11)
+    for _ in 0..200 {
+        let t = truck_at(0.0, 0.0, rng.range(-3.1, 3.1))
+        let d = rng.range(2.0, 15.0)
+        let a = rng.range(-3.1, 3.1)
+        let aim = p2(std.f32.sin(a) * d, std.f32.cos(a) * d)
+        let secs: f32 = 0.0
+        while !(aim.sub(t.rear()).len() < 1.6 && std.f32.abs(t.v) < 0.1) && secs < 20.0 {
+            t.step(drive_to(t, aim), hard())
+            secs += TICK
+        }
+        assert(secs < 20.0)
+    }
+}
+
+/// Ten minutes of a child mashing everything, at one of the three ages.
+fn mash(stage: u32, level: u32) -> bool {
+    let g = game_new(stage, level, 5)
+    let rng = simkit.rng_seed(level * 31 + stage)
+    let i = intent_none()
+    let still: f32 = 0.0
+    for n in 0..72000 {
+        if n % 90 == 0 {
+            i = intent_none()
+            let pick = rng.range(0.0, 1.0)
+            if stage == CHICK {
+                i.wake = pick < 0.6
+                i.nudge = rng.range(-1.0, 1.0)
+            } else if pick < 0.6 {
+                i.held = true
+                i.go = rng.range(-1.0, 1.0)
+                i.steer = rng.range(-1.0, 1.0)
+            } else if pick < 0.85 {
+                i.aim = true
+                i.at = p2(rng.range(-40.0, 40.0), rng.range(-38.0, 38.0))
+            }
+            i.tool = pick > 0.95
+        } else {
+            i.tool = false
+        }
+        g.tick(i)
+        if g.phase == PH_DONE {
+            g.next_level()
+        }
+        let t = g.truck
+        if !(std.f32.abs(t.x) < HALF_X && std.f32.abs(t.z) < HALF_Z && std.f32.abs(t.jack()) <= JACK_LIMIT + 0.001) {
+            return false
+        }
+    }
+    true
+}
+
+test "ten minutes of mashing stays on the farm for a chick" {
+    assert(mash(CHICK, 1))
+    assert(mash(CHICK, 10))
+}
+
+test "ten minutes of mashing stays on the farm for a dog" {
+    assert(mash(DOG, 3))
+    assert(mash(DOG, 8))
+}
+
+test "ten minutes of mashing stays on the farm for a horse" {
+    assert(mash(HORSE, 5))
+    assert(mash(HORSE, 6))
+}
+
+test "a driver who pushes into the hedge can always get out" {
+    let g = game_new(DOG, 1, 2)
+    let i = intent_none()
+    i.held = true
+    i.go = 1.0
+    for _ in 0..7200 {
+        g.tick(i)
+    }
+    // Backing away is free.
+    let at = g.truck.rear()
+    i.go = -1.0
+    for _ in 0..360 {
+        g.tick(i)
+    }
+    assert(g.truck.rear().sub(at).len() > 0.5)
+}

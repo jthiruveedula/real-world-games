@@ -16,7 +16,7 @@
   #panel { --r: min(clamp(28px, 11vmin, 52px), (100vw - 52px) / 7.9); position: fixed; left: 10px; top: max(10px, env(safe-area-inset-top)); max-width: min(calc(100% - var(--r) * 2.2 - 44px), calc(50% - 36px)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
   #hud { box-sizing: border-box; max-width: 100%; margin: 0; padding: 6px 11px; border-radius: 10px; background: rgb(24 14 34 / .55); font-size: 16px; white-space: pre-line; font-variant-numeric: tabular-nums; }
   #hud::first-line { font-size: 20px; }
-  #mute { pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; touch-action: manipulation; cursor: pointer; }
+  #mute { white-space: nowrap; pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; touch-action: manipulation; cursor: pointer; }
   @media (max-width: 360px) { #hud { padding: 5px 8px; } #hud::first-line { font-size: 18px; } #mute { padding: 4px 8px; } }
   #labels { position: fixed; inset: 0; pointer-events: none; }
   #labels span { position: absolute; transform: translate(-50%, -50%); font-size: 16px; white-space: nowrap; text-shadow: 0 1px 3px #180e22; user-select: none; -webkit-user-select: none; }

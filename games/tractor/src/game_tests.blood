@@ -1,0 +1,111 @@
+namespace tractor
+
+fn run(mut g: Game, i: Intent, secs: f32) {
+    let n = (secs / TICK).to_u32()
+    for _ in 0..n {
+        g.tick(i)
+    }
+}
+
+/// Hold a chick's finger down until the job is done. Returns the seconds it took.
+/// Hold a chick's finger down until the job is done. Returns the seconds it took,
+/// or 900 if the tractor left the farm or jackknifed.
+fn play_chick(level: u32) -> f32 {
+    let g = game_new(CHICK, level, 1)
+    let i = intent_none()
+    i.wake = true
+    let t: f32 = 0.0
+    while g.phase != PH_DONE && t < 900.0 {
+        g.tick(i)
+        t += TICK
+        if std.f32.abs(g.truck.x) >= HALF_X || std.f32.abs(g.truck.z) >= HALF_Z || std.f32.abs(g.truck.jack()) > JACK_LIMIT + 0.001 {
+            return 900.0
+        }
+    }
+    t
+}
+
+test "a chick finishes job 1" {
+    assert(play_chick(1) < 900.0)
+}
+
+test "a chick finishes job 2" {
+    assert(play_chick(2) < 900.0)
+}
+
+test "a chick finishes job 3" {
+    assert(play_chick(3) < 900.0)
+}
+
+test "a chick finishes job 4" {
+    assert(play_chick(4) < 900.0)
+}
+
+test "a chick finishes job 5" {
+    assert(play_chick(5) < 900.0)
+}
+
+test "a chick finishes job 6" {
+    assert(play_chick(6) < 900.0)
+}
+
+test "a chick finishes job 7" {
+    assert(play_chick(7) < 900.0)
+}
+
+test "a chick finishes job 8" {
+    assert(play_chick(8) < 900.0)
+}
+
+test "a chick finishes job 9" {
+    assert(play_chick(9) < 900.0)
+}
+
+test "a chick finishes job 10" {
+    assert(play_chick(10) < 900.0)
+}
+
+test "the buttons fit phones, tablets and desktops" {
+    let sizes: [f32; 8] = [375.0, 667.0, 667.0, 375.0, 768.0, 1024.0, 1280.0, 720.0]
+    for k in 0..4 {
+        let w = sizes[k * 2]
+        let h = sizes[k * 2 + 1]
+        for stage in 0..3 {
+            assert(simkit.pads_fit(pads_for(SCREEN_PLAY, stage.to_u32(), false), w, h))
+            assert(simkit.pads_fit(pads_for(SCREEN_PLAY, stage.to_u32(), true), w, h))
+        }
+        assert(menu_fits(w, h))
+    }
+}
+
+test "a frame stays under sixty thousand triangles" {
+    // Meshes before M_STRIP are each held once. A row shows at most two crop states,
+    // and only the field itself has crops, so take its two dearest.
+    let all = meshes()
+    let held: u64 = 0
+    let shadowed: u64 = 0
+    let first: u64 = 0
+    let second: u64 = 0
+    for i in 0..all.len() {
+        let n = all[i].triangles()
+        let id = i.to_u32()
+        if id >= M_STRIP {
+            if (id - M_STRIP) / 6 == 0 {
+                if n > first {
+                    second = first
+                    first = n
+                } else if n > second {
+                    second = n
+                }
+            }
+        } else {
+            held += n
+            if (id >= M_TRACTOR && id <= M_REEL) || (id >= M_BARN && id <= M_DUCK) {
+                shadowed += n
+            }
+        }
+    }
+    // One tool is on the tractor at a time, and it is drawn twice.
+    let spare = all[M_PLOUGH.to_u64()].triangles() + all[M_SEEDER.to_u64()].triangles()
+    assert(held + shadowed + (first + second) * 30 - spare * 2 <= 60000)
+}

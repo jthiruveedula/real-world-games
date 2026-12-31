@@ -1,0 +1,139 @@
+namespace tractor
+
+// The field's meshes. Every vertex carries its cell and the state it belongs to in the
+// third material number; state 7 marks the soil, which is recoloured instead.
+
+fn mark(c: u32, s: u32) -> simkit.Mat { simkit.Mat { r: 1.0, g: 1.0, b: 1.0, rough: 0.92, metal: 0.0, glow: (c * 8 + s).to_f32() } }
+
+fn col(c: u32, s: u32, r: f32, g: f32, b: f32) -> simkit.Mat {
+    let m = mark(c, s)
+    m.r = r
+    m.g = g
+    m.b = b
+    m
+}
+
+pub fn soil_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(11)
+    for c in 0..CELLS {
+        let x = cell_x(c)
+        let z = cell_z(c)
+        let k = rng.range(0.90, 1.10)
+        m.floor(x - 0.5, z - 0.5, x + 0.5, z + 0.5, 0.015, col(c, 7, k, k, k))
+    }
+    m
+}
+
+/// A ridge along z with a sunny and a shaded face.
+fn ridge(mut m: simkit.Mesh, x: f32, z: f32, h: f32, a: simkit.Mat) {
+    m.quad(v(x - 0.24, 0.02, z - 0.5), v(x - 0.24, 0.02, z + 0.5), v(x, h, z + 0.5), v(x, h, z - 0.5), a)
+    m.quad(v(x, h, z - 0.5), v(x, h, z + 0.5), v(x + 0.24, 0.02, z + 0.5), v(x + 0.24, 0.02, z - 0.5), a)
+}
+
+/// A sheaf flaring upwards from a point.
+fn sheaf(mut m: simkit.Mesh, x: f32, z: f32, r: f32, h: f32, side_mat: simkit.Mat, top: simkit.Mat) {
+    let foot = v(x, 0.0, z)
+    let a = v(x - r, h, z - r * 0.6)
+    let b = v(x + r, h * 1.06, z - r * 0.6)
+    let c = v(x, h * 0.96, z + r)
+    m.tri(foot, b, a, side_mat)
+    m.tri(foot, c, b, side_mat)
+    m.tri(foot, a, c, side_mat)
+    m.tri(a, b, c, top)
+}
+
+/// The things standing on one strip of 24 cells in one state.
+pub fn strip(j: u32, s: u32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(1000 + j * 7 + s)
+    for i in 0..COLS {
+        let c = i + j * COLS
+        let x = cell_x(c)
+        let z = cell_z(c)
+        let k = rng.range(0.85, 1.15)
+        if s == STUBBLE {
+            for n in 0..5 {
+                let px = x + rng.range(-0.4, 0.4)
+                let pz = z - 0.4 + n.to_f32() * 0.2
+                m.tri(v(px - 0.07, 0.0, pz), v(px + 0.02, rng.range(0.10, 0.20), pz), v(px + 0.07, 0.0, pz), col(c, s, 0.55 * k, 0.40 * k, 0.12 * k))
+            }
+        } else if s == PLOUGHED {
+            let brown = col(c, s, 0.105 * k, 0.044 * k, 0.020 * k)
+            ridge(mut m, x - 0.25, z, 0.17, brown)
+            ridge(mut m, x + 0.25, z, 0.17, brown)
+        } else if s == SOWN || s == SPROUT {
+            let brown = col(c, s, 0.14 * k, 0.068 * k, 0.032 * k)
+            ridge(mut m, x - 0.25, z, 0.10, brown)
+            ridge(mut m, x + 0.25, z, 0.10, brown)
+            if s == SOWN {
+                let seed = col(c, s, 0.75, 0.55, 0.20)
+                for n in 0..3 {
+                    let px = x + (if n == 1 { 0.25 } else { -0.25 })
+                    let pz = z - 0.3 + n.to_f32() * 0.3
+                    m.floor(px - 0.035, pz - 0.035, px + 0.035, pz + 0.035, 0.105, seed)
+                }
+            } else {
+                let green = col(c, s, 0.13 * k, 0.46 * k, 0.04 * k)
+                for n in 0..4 {
+                    let px = x + (if n % 2 == 0 { -0.25 } else { 0.25 })
+                    let pz = z + (if n < 2 { -0.25 } else { 0.25 }) + rng.range(-0.08, 0.08)
+                    m.tri(v(px - 0.11, 0.08, pz), v(px - 0.02, 0.30, pz), v(px + 0.02, 0.08, pz), green)
+                    m.tri(v(px - 0.02, 0.08, pz), v(px + 0.09, 0.26, pz + 0.05), v(px + 0.11, 0.08, pz), green)
+                }
+            }
+        } else if s == RIPE {
+            for n in 0..3 {
+                let px = x + (if n == 0 { -0.26 } else if n == 1 { 0.27 } else { -0.04 }) + rng.range(-0.08, 0.08)
+                let pz = z + (if n == 0 { -0.24 } else if n == 1 { -0.02 } else { 0.28 }) + rng.range(-0.08, 0.08)
+                let t = rng.range(0.88, 1.12)
+                sheaf(mut m, px, pz, 0.22, rng.range(0.60, 0.78), col(c, s, 0.66 * t, 0.40 * t, 0.04 * t), col(c, s, 0.90 * t, 0.62 * t, 0.08 * t))
+            }
+        } else {
+            for n in 0..3 {
+                let px = x + rng.range(-0.35, 0.35)
+                let pz = z - 0.33 + n.to_f32() * 0.33
+                m.tri(v(px - 0.09, 0.0, pz), v(px, 0.14, pz), v(px + 0.09, 0.0, pz), col(c, s, 0.62 * k, 0.47 * k, 0.17 * k))
+                m.floor(px - 0.16, pz - 0.04, px + 0.16, pz + 0.04, 0.03, col(c, s, 0.60 * k, 0.44 * k, 0.16 * k))
+            }
+        }
+    }
+    m
+}
+
+pub fn track_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..128 {
+        let t = simkit.Mat { r: 0.0, g: 0.0, b: 0.0, rough: 1.0, metal: 0.0, glow: i.to_u32().to_f32() }
+        m.floor(-0.22, -0.20, 0.22, 0.20, 0.04, t)
+    }
+    m
+}
+
+/// The states of 24 cells of a row, three bits each, as the three numbers of a uniform.
+pub fn packed_cells(f: Field) -> Vec<simkit.V3> {
+    let out: Vec<simkit.V3> = []
+    for j in 0..ROWS {
+        let a: u32 = 0
+        let b: u32 = 0
+        let c: u32 = 0
+        for i in 0..8 {
+            let k = i.to_u32()
+            a = a | (f.state[(j * COLS + k).to_u64()] << (k * 3))
+            b = b | (f.state[(j * COLS + 8 + k).to_u64()] << (k * 3))
+            c = c | (f.state[(j * COLS + 16 + k).to_u64()] << (k * 3))
+        }
+        out.push(v(a.to_f32(), b.to_f32(), c.to_f32()))
+    }
+    out
+}
+
+pub fn packed_tracks(t: Tracks, from: u32) -> Vec<simkit.V3> {
+    let out: Vec<simkit.V3> = []
+    for i in 0..128 {
+        let s = t.seg[(from + i.to_u32()).to_u64()]
+        let k = std.f32.floor(s.depth * 10.0 + 0.5)
+        out.push(v(s.x, s.z, s.yaw + 3.2 + 10.0 * k))
+    }
+    out
+}

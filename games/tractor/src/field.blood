@@ -1,0 +1,218 @@
+namespace tractor
+
+// The 24 by 30 field of one metre cells, what is on each, and the tyre tracks.
+
+pub const COLS: u32 = 24
+pub const ROWS: u32 = 30
+pub const CELLS: u32 = 720
+
+pub const STUBBLE: u32 = 0
+pub const PLOUGHED: u32 = 1
+pub const SOWN: u32 = 2
+pub const SPROUT: u32 = 3
+pub const RIPE: u32 = 4
+pub const CUT: u32 = 5
+pub const MEADOW: u32 = 6
+
+/// What the tool on the tractor does.
+pub const TOOL_PLOUGH: u32 = 0
+pub const TOOL_SEED: u32 = 1
+pub const TOOL_REAP: u32 = 2
+
+pub struct Field {
+    state: Vec<u32>
+    target: Vec<bool>
+    /// Cells that changed since the list was last read.
+    fresh: Vec<u32>
+}
+
+pub fn cell_x(c: u32) -> f32 { -11.5 + (c % COLS).to_f32() }
+pub fn cell_z(c: u32) -> f32 { -14.5 + (c / COLS).to_f32() }
+
+pub fn field_new() -> Field {
+    let state: Vec<u32> = []
+    let target: Vec<bool> = []
+    let fresh: Vec<u32> = []
+    for _ in 0..CELLS {
+        state.push(MEADOW)
+        target.push(false)
+    }
+    Field { state: move state, target: move target, fresh: move fresh }
+}
+
+/// Make the plot of lanes `lane0..lane1` between z0 and z1 the job, in the given state.
+pub fn Field.plot(mut f: Field, lane0: u32, lane1: u32, z0: f32, z1: f32, state: u32) {
+    for c in 0..CELLS {
+        let i = c % COLS
+        let z = cell_z(c)
+        let inside = i >= lane0 * 3 && i < (lane1 + 1) * 3 && z > z0 && z < z1
+        f.target[c.to_u64()] = inside
+        f.state[c.to_u64()] = if inside { state } else { MEADOW }
+    }
+    let fresh: Vec<u32> = []
+    f.fresh = move fresh
+}
+
+/// Where the tool touches the ground, ahead of the rear axle for the header, behind for the rest.
+pub fn tool_reach(tool: u32) -> f32 { if tool == TOOL_REAP { 2.8 } else { -1.4 } }
+
+fn tool_result(tool: u32, state: u32) -> u32 {
+    if tool == TOOL_PLOUGH && (state == STUBBLE || state == CUT) {
+        return PLOUGHED
+    }
+    if tool == TOOL_SEED && state == PLOUGHED {
+        return SOWN
+    }
+    if tool == TOOL_REAP && state == RIPE {
+        return CUT
+    }
+    state
+}
+
+/// Work every cell under the tool. Returns how many changed.
+pub fn Field.work(mut f: Field, tool: u32, at: P2, yaw: f32) -> u32 {
+    let ahead = fwd(yaw)
+    let across = side(yaw)
+    let mid = at.add(ahead.scale(tool_reach(tool)))
+    let i0 = simkit.clampf(std.f32.floor(mid.x + 12.0 - 2.0), 0.0, 23.0).to_u32()
+    let i1 = simkit.clampf(std.f32.floor(mid.x + 12.0 + 2.0), 0.0, 23.0).to_u32()
+    let j0 = simkit.clampf(std.f32.floor(mid.z + 15.0 - 2.0), 0.0, 29.0).to_u32()
+    let j1 = simkit.clampf(std.f32.floor(mid.z + 15.0 + 2.0), 0.0, 29.0).to_u32()
+    let n: u32 = 0
+    for j in j0..j1 + 1 {
+        for i in i0..i1 + 1 {
+            let c = i + j * COLS
+            if f.target[c.to_u64()] {
+                let d = p2(cell_x(c), cell_z(c)).sub(mid)
+                if std.f32.abs(d.dot(ahead)) <= 0.5 && std.f32.abs(d.dot(across)) <= 1.6 {
+                    let was = f.state[c.to_u64()]
+                    let next = tool_result(tool, was)
+                    if next != was {
+                        f.state[c.to_u64()] = next
+                        f.fresh.push(c)
+                        n += 1
+                    }
+                }
+            }
+        }
+    }
+    n
+}
+
+/// Share of the job's cells that have reached `state` or later.
+pub fn Field.share(f: Field, state: u32) -> f32 {
+    let all: u32 = 0
+    let done: u32 = 0
+    for c in 0..CELLS {
+        if f.target[c.to_u64()] {
+            all += 1
+            if f.state[c.to_u64()] == state {
+                done += 1
+            }
+        }
+    }
+    if all == 0 { 1.0 } else { done.to_f32() / all.to_f32() }
+}
+
+/// Move every job cell that is in `from` to `to`, between two z lines.
+pub fn Field.turn(mut f: Field, from: u32, to: u32, z0: f32, z1: f32) {
+    for c in 0..CELLS {
+        let z = cell_z(c)
+        if f.target[c.to_u64()] && f.state[c.to_u64()] == from && z >= z0 && z < z1 {
+            f.state[c.to_u64()] = to
+            f.fresh.push(c)
+        }
+    }
+}
+
+/// The cell holding a point, or CELLS when it is off the field.
+pub fn cell_of(at: P2) -> u32 {
+    if at.x < -12.0 || at.x >= 12.0 || at.z < -15.0 || at.z >= 15.0 {
+        return CELLS
+    }
+    std.f32.floor(at.x + 12.0).to_u32() + std.f32.floor(at.z + 15.0).to_u32() * COLS
+}
+
+pub const TRACKS: u32 = 1024
+
+@derive(Copy)
+pub struct Seg { x: f32, z: f32, yaw: f32, depth: f32, cell: u32 }
+
+/// A ring of the newest tyre marks, both wheels of one axle in one mark.
+pub struct Tracks {
+    seg: Vec<Seg>
+    next: u32
+    rear_run: f32
+    tail_run: f32
+}
+
+pub fn tracks_new() -> Tracks {
+    let seg: Vec<Seg> = []
+    for _ in 0..TRACKS {
+        seg.push(Seg { x: 0.0, z: 0.0, yaw: 0.0, depth: 0.0, cell: CELLS })
+    }
+    Tracks { seg: move seg, next: 0, rear_run: 0.0, tail_run: 0.0 }
+}
+
+pub fn Tracks.clear(mut t: Tracks) {
+    for i in 0..TRACKS {
+        t.seg[i.to_u64()] = Seg { x: 0.0, z: 0.0, yaw: 0.0, depth: 0.0, cell: CELLS }
+    }
+}
+
+fn Tracks.mark(mut t: Tracks, at: P2, yaw: f32, depth: f32) {
+    let across = side(yaw)
+    for k in 0..2 {
+        let w = if k == 0 { 0.85 } else { -0.85 }
+        let p = at.add(across.scale(w))
+        t.seg[t.next.to_u64()] = Seg { x: p.x, z: p.z, yaw: yaw, depth: depth, cell: cell_of(p) }
+        t.next = (t.next + 1) % TRACKS
+    }
+}
+
+pub const TRACK_STEP: f32 = 0.34
+
+/// Leave marks behind the rear and trailer wheels on soft ground.
+pub fn Tracks.roll(mut t: Tracks, truck: Truck, soft: f32) {
+    let run = std.f32.abs(truck.v) * TICK
+    t.rear_run += run
+    t.tail_run += run
+    if t.rear_run >= TRACK_STEP {
+        t.rear_run -= TRACK_STEP
+        if soft > 0.0 {
+            t.mark(truck.rear(), truck.yaw, soft)
+        }
+    }
+    if t.tail_run >= TRACK_STEP * 1.5 {
+        t.tail_run -= TRACK_STEP * 1.5
+        if soft > 0.0 {
+            t.mark(truck.trailer_axle(), truck.trail, soft * 0.8)
+        }
+    }
+}
+
+/// A cell that has just been worked loses the marks that were on it.
+pub fn Tracks.wipe(mut t: Tracks, cells: Vec<u32>) {
+    if cells.len() == 0 {
+        return
+    }
+    for i in 0..TRACKS {
+        let s = t.seg[i.to_u64()]
+        if s.depth > 0.0 && s.cell < CELLS {
+            for c in cells {
+                if c == s.cell {
+                    t.seg[i.to_u64()] = Seg { x: s.x, z: s.z, yaw: s.yaw, depth: 0.0, cell: CELLS }
+                }
+            }
+        }
+    }
+}
+
+/// Keep the states but narrow the job to some lanes.
+pub fn Field.narrow(mut f: Field, lane0: u32, lane1: u32) {
+    for c in 0..CELLS {
+        let i = c % COLS
+        let was = f.state[c.to_u64()]
+        f.target[c.to_u64()] = was != MEADOW && i >= lane0 * 3 && i < (lane1 + 1) * 3
+    }
+}

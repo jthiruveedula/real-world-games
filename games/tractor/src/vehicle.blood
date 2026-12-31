@@ -1,0 +1,183 @@
+namespace tractor
+
+// The tractor, its trailer and tools. Models face +z with the rear axle (or trailer
+// axle) at the origin and the ground at y = 0.
+
+fn blue() -> simkit.Mat { simkit.surface(0.015, 0.12, 0.60, 0.35, 0.1) }
+fn yellow() -> simkit.Mat { simkit.surface(0.85, 0.52, 0.02, 0.4, 0.1) }
+fn red() -> simkit.Mat { simkit.surface(0.55, 0.04, 0.02, 0.45, 0.1) }
+fn green() -> simkit.Mat { simkit.surface(0.03, 0.30, 0.12, 0.5, 0.1) }
+fn rubber() -> simkit.Mat { simkit.paint(0.015, 0.015, 0.018) }
+fn steel() -> simkit.Mat { simkit.surface(0.32, 0.34, 0.36, 0.35, 0.8) }
+fn dark() -> simkit.Mat { simkit.surface(0.04, 0.045, 0.05, 0.6, 0.4) }
+
+pub fn tractor_body() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    // Chassis and gearbox.
+    m.block(-0.42, 0.45, -0.45, 0.42, 0.85, 2.55, dark())
+    // Bonnet, sloping to the nose.
+    m.hexa(v(-0.46, 0.85, 0.75), v(-0.40, 0.85, 2.75), v(0.40, 0.85, 2.75), v(0.46, 0.85, 0.75), v(-0.42, 1.52, 0.75), v(-0.34, 1.34, 2.68), v(0.34, 1.34, 2.68), v(0.42, 1.52, 0.75), blue())
+    m.block(-0.12, 1.34, 1.0, 0.12, 1.50, 2.3, yellow())
+    // Grille and lamps.
+    m.block(-0.30, 0.90, 2.74, 0.30, 1.28, 2.79, steel())
+    for i in 0..4 {
+        let y = 0.95 + i.to_f32() * 0.085
+        m.block(-0.28, y, 2.785, 0.28, y + 0.03, 2.81, dark())
+    }
+    ball(mut m, v(-0.30, 1.38, 2.62), 0.11, 0.11, 0.11, 4, 8, simkit.glow(1.0, 0.92, 0.6, 0.5))
+    ball(mut m, v(0.30, 1.38, 2.62), 0.11, 0.11, 0.11, 4, 8, simkit.glow(1.0, 0.92, 0.6, 0.5))
+    // Exhaust with a cap.
+    m.cylinder(v(0.26, 1.4, 1.75), 0.07, 0.07, 1.0, 8, dark())
+    m.cylinder(v(0.26, 2.34, 1.75), 0.11, 0.11, 0.12, 8, dark())
+    // Cab floor, posts and roof.
+    m.block(-0.62, 0.85, -0.45, 0.62, 1.02, 0.78, blue())
+    for k in 0..2 {
+        let x: f32 = if k == 0 { -0.58 } else { 0.58 }
+        beam(mut m, v(x, 1.0, 0.72), v(x, 2.55, 0.62), 0.04, dark())
+        beam(mut m, v(x, 1.0, -0.40), v(x, 2.55, -0.40), 0.04, dark())
+    }
+    m.hexa(v(-0.78, 2.55, -0.60), v(-0.72, 2.55, 0.90), v(0.72, 2.55, 0.90), v(0.78, 2.55, -0.60), v(-0.66, 2.74, -0.48), v(-0.60, 2.74, 0.78), v(0.60, 2.74, 0.78), v(0.66, 2.74, -0.48), yellow())
+    ball(mut m, v(0.0, 2.82, 0.1), 0.12, 0.10, 0.12, 4, 8, simkit.glow(1.0, 0.45, 0.02, 0.6))
+    // Seat and steering wheel.
+    m.block(-0.26, 1.02, -0.38, 0.26, 1.22, -0.02, dark())
+    m.block(-0.26, 1.22, -0.42, 0.26, 1.72, -0.30, dark())
+    beam(mut m, v(0.0, 1.45, 0.72), v(0.0, 1.66, 0.40), 0.03, dark())
+    flat_ring(mut m, v(0.0, 1.68, 0.38), 0.14, 0.19, 10, dark())
+    // The farmer: overalls, shirt, head and straw hat.
+    m.block(-0.20, 1.20, -0.26, 0.20, 1.48, 0.06, simkit.paint(0.04, 0.08, 0.28))
+    ball(mut m, v(0.0, 1.66, -0.12), 0.23, 0.27, 0.18, 4, 8, simkit.paint(0.62, 0.05, 0.04))
+    beam(mut m, v(-0.2, 1.74, -0.06), v(-0.12, 1.66, 0.34), 0.05, simkit.paint(0.62, 0.05, 0.04))
+    beam(mut m, v(0.2, 1.74, -0.06), v(0.12, 1.66, 0.34), 0.05, simkit.paint(0.62, 0.05, 0.04))
+    ball(mut m, v(0.0, 2.05, -0.08), 0.17, 0.18, 0.17, 5, 10, simkit.paint(0.65, 0.36, 0.22))
+    ball(mut m, v(-0.06, 2.08, 0.07), 0.025, 0.03, 0.025, 3, 6, rubber())
+    ball(mut m, v(0.06, 2.08, 0.07), 0.025, 0.03, 0.025, 3, 6, rubber())
+    m.cylinder(v(0.0, 2.17, -0.08), 0.34, 0.33, 0.035, 14, simkit.paint(0.80, 0.55, 0.14))
+    m.cylinder(v(0.0, 2.20, -0.08), 0.18, 0.13, 0.15, 12, simkit.paint(0.80, 0.55, 0.14))
+    // Mudguards over the big wheels.
+    for k in 0..2 {
+        let x0: f32 = if k == 0 { -1.14 } else { 0.62 }
+        let x1 = x0 + 0.52
+        m.block(x0, 1.56, -0.42, x1, 1.68, 0.42, blue())
+        m.hexa(v(x0, 1.18, 0.66), v(x0, 1.30, 0.86), v(x1, 1.30, 0.86), v(x1, 1.18, 0.66), v(x0, 1.56, 0.34), v(x0, 1.68, 0.42), v(x1, 1.68, 0.42), v(x1, 1.56, 0.34), blue())
+        m.hexa(v(x0, 1.30, -0.86), v(x0, 1.18, -0.66), v(x1, 1.18, -0.66), v(x1, 1.30, -0.86), v(x0, 1.68, -0.42), v(x0, 1.56, -0.34), v(x1, 1.56, -0.34), v(x1, 1.68, -0.42), blue())
+        ball(mut m, v(x0 + 0.26, 1.50, -0.78), 0.08, 0.08, 0.06, 3, 6, simkit.glow(0.9, 0.05, 0.02, 0.4))
+    }
+    // Front axle and drawbar pin.
+    m.block(-0.68, 0.38, 2.30, 0.68, 0.52, 2.50, dark())
+    m.block(-0.10, 0.55, -0.82, 0.10, 0.66, -0.40, dark())
+    m
+}
+
+/// A wheel on an axle along x through the origin, with tread lugs and a hub.
+pub fn wheel(r: f32, half: f32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let zero = v(0.0, 0.0, 0.0)
+    m.axle_cylinder(zero, r * 0.93, half, 18, rubber())
+    for i in 0..11 {
+        let a = i.to_f32() / 11.0 * simkit.TAU
+        for k in 0..2 {
+            let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+            let a2 = a + 0.22
+            beam(mut m, v(0.0, std.f32.cos(a) * r * 0.95, std.f32.sin(a) * r * 0.95), v(s * half, std.f32.cos(a2) * r * 0.95, std.f32.sin(a2) * r * 0.95), r * 0.055, rubber())
+        }
+    }
+    m.axle_cylinder(zero, r * 0.56, half + 0.02, 14, yellow())
+    m.axle_cylinder(zero, r * 0.18, half + 0.07, 8, steel())
+    for i in 0..5 {
+        let a = i.to_f32() / 5.0 * simkit.TAU
+        m.axle_cylinder(v(0.0, std.f32.cos(a) * r * 0.36, std.f32.sin(a) * r * 0.36), r * 0.07, half + 0.045, 6, dark())
+    }
+    m
+}
+
+pub fn trailer_body() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-0.90, 0.62, -1.15, 0.90, 0.78, 1.0, dark())
+    for k in 0..2 {
+        let x: f32 = if k == 0 { -1.02 } else { 0.90 }
+        m.block(x, 0.78, -1.20, x + 0.12, 1.45, 1.05, green())
+        m.block(x - 0.02, 1.45, -1.22, x + 0.14, 1.55, 1.07, yellow())
+        for i in 0..4 {
+            let z = -1.1 + i.to_f32() * 0.66
+            m.block(x - 0.025, 0.78, z, x + 0.145, 1.45, z + 0.09, green().tint(0.7))
+        }
+    }
+    m.block(-0.90, 0.78, 0.93, 0.90, 1.45, 1.05, green())
+    m.block(-0.90, 0.78, -1.20, 0.90, 1.45, -1.08, green())
+    m.block(-0.90, 1.45, -1.22, 0.90, 1.55, -1.06, yellow())
+    m.block(-0.90, 1.45, 0.91, 0.90, 1.55, 1.07, yellow())
+    beam(mut m, v(-0.45, 0.68, 0.9), v(0.0, 0.62, 2.45), 0.06, dark())
+    beam(mut m, v(0.45, 0.68, 0.9), v(0.0, 0.62, 2.45), 0.06, dark())
+    ball(mut m, v(-0.72, 1.0, -1.22), 0.09, 0.09, 0.04, 3, 6, simkit.glow(0.9, 0.05, 0.02, 0.4))
+    ball(mut m, v(0.72, 1.0, -1.22), 0.09, 0.09, 0.04, 3, 6, simkit.glow(0.9, 0.05, 0.02, 0.4))
+    m
+}
+
+/// A heap of grain filling the trailer, one unit high when full.
+pub fn load_heap() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let gold = simkit.paint(0.80, 0.50, 0.05)
+    m.block(-0.90, 0.0, -1.08, 0.90, 0.55, 0.93, gold)
+    ball(mut m, v(0.0, 0.55, -0.45), 0.82, 0.42, 0.62, 4, 10, gold)
+    ball(mut m, v(0.0, 0.55, 0.30), 0.78, 0.50, 0.60, 4, 10, gold.tint(1.1))
+    m
+}
+
+/// A toolbar with three curved blades, its middle at the origin.
+pub fn plough() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-1.5, 0.52, -0.08, 1.5, 0.66, 0.08, red())
+    beam(mut m, v(0.0, 0.60, 0.0), v(0.0, 0.62, 0.95), 0.06, red())
+    for i in 0..5 {
+        let x = -1.3 + i.to_f32() * 0.65
+        beam(mut m, v(x, 0.6, 0.0), v(x, 0.18, -0.12), 0.05, red())
+        m.hexa(v(x - 0.05, -0.06, 0.04), v(x + 0.20, 0.0, -0.30), v(x + 0.28, 0.0, -0.30), v(x + 0.06, -0.06, 0.06), v(x - 0.08, 0.30, -0.12), v(x + 0.14, 0.34, -0.44), v(x + 0.22, 0.34, -0.44), v(x + 0.02, 0.30, -0.10), steel())
+    }
+    m
+}
+
+/// A seed drill: a hopper over thin tubes.
+pub fn seeder() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.hexa(v(-1.3, 0.55, -0.20), v(-1.3, 0.55, 0.15), v(1.3, 0.55, 0.15), v(1.3, 0.55, -0.20), v(-1.45, 0.98, -0.32), v(-1.45, 0.98, 0.25), v(1.45, 0.98, 0.25), v(1.45, 0.98, -0.32), simkit.surface(0.75, 0.30, 0.03, 0.45, 0.1))
+    m.block(-1.46, 0.98, -0.34, 1.46, 1.05, 0.27, dark())
+    beam(mut m, v(0.0, 0.60, 0.0), v(0.0, 0.62, 0.95), 0.06, dark())
+    for i in 0..6 {
+        let x = -1.25 + i.to_f32() * 0.5
+        beam(mut m, v(x, 0.56, 0.0), v(x, 0.10, -0.22), 0.03, steel())
+        m.axle_cylinder(v(x, 0.14, -0.30), 0.14, 0.03, 8, dark())
+    }
+    m
+}
+
+/// The frame of the harvest header, centred on where it cuts; the reel is separate.
+pub fn header() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-1.6, 0.18, -0.55, 1.6, 0.34, 0.35, red())
+    m.block(-1.6, 0.18, -0.62, 1.6, 0.80, -0.48, red())
+    for k in 0..2 {
+        let x: f32 = if k == 0 { -1.70 } else { 1.58 }
+        m.hexa(v(x, 0.15, -0.62), v(x, 0.15, 0.62), v(x + 0.12, 0.15, 0.62), v(x + 0.12, 0.15, -0.62), v(x, 0.85, -0.62), v(x, 0.40, 0.62), v(x + 0.12, 0.40, 0.62), v(x + 0.12, 0.85, -0.62), yellow())
+    }
+    for i in 0..16 {
+        let x = -1.5 + i.to_f32() * 0.2
+        m.tri(v(x - 0.05, 0.22, 0.35), v(x, 0.22, 0.55), v(x + 0.05, 0.22, 0.35), steel())
+    }
+    beam(mut m, v(0.0, 0.5, -0.6), v(0.0, 0.75, -1.3), 0.08, dark())
+    m
+}
+
+/// The turning reel of the header, on an axle along x.
+pub fn reel() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.axle_cylinder(v(0.0, 0.0, 0.0), 0.07, 1.55, 6, dark())
+    for i in 0..5 {
+        let a = i.to_f32() / 5.0 * simkit.TAU
+        let y = std.f32.cos(a) * 0.38
+        let z = std.f32.sin(a) * 0.38
+        beam(mut m, v(-1.5, y, z), v(1.5, y, z), 0.035, yellow())
+        beam(mut m, v(-1.5, 0.0, 0.0), v(-1.5, y, z), 0.03, dark())
+        beam(mut m, v(1.5, 0.0, 0.0), v(1.5, y, z), 0.03, dark())
+    }
+    m
+}
