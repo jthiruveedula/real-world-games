@@ -1,4 +1,11 @@
-# Harbour Run
+# Real World Games
+
+Six gentle driving, sailing and flying games for children, playable at
+<https://jthiruveedula.github.io/real-world-games/>. Every push to `main` is tested,
+built and put online by `.github/workflows/deploy.yml`; `./site.sh` builds the same
+files into `_site/`. The first game, and the source of the shared kit, is Harbour Run.
+
+## Harbour Run
 
 A small delivery-driving game for the browser. Take the orange pickup round a
 harbour city at sunset and drive to each glowing drop point. Traffic, rain,
@@ -40,7 +47,7 @@ Needs:
 - Node.js (tested with 26)
 
 ```sh
-git clone <this repository> harbour-run && cd harbour-run
+git clone https://github.com/jthiruveedula/real-world-games && cd real-world-games
 BLOOD_WASM_LD=/path/to/wasm-ld ./build.sh          # ./build.sh sample builds the sample
 python3 -m http.server 4193 --bind 127.0.0.1 -d build
 ```
