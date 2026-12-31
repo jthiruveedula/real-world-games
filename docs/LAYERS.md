@@ -72,6 +72,18 @@ There is no screen-space bloom; layer 12 is where that belongs.
 Files: `src/weather/glow.blood`, `src/weather/glow_tests.blood`,
 `src/city/props.blood`, `src/engine/shaders.blood`, `src/engine/world.blood`.
 
+## Layer 10: rooms behind the windows
+
+Added: interior mapping. Each pane stays one flat quad; the fragment shader
+traces the view ray into a box behind it, so walls, shelves, a cupboard, a
+ceiling lamp and, in some rooms, a person shift as you drive past. Every window
+has its own seed: wall colour, depth, lamp warmth, curtains and whether the light
+is on (under half are lit, a few by a screen's blue). Frames and glazing bars are
+drawn on the pane, and the glass mirrors the sky. No new triangles.
+
+Files: `src/city/interior.blood`, `src/city/interior_tests.blood`,
+`src/city/buildings.blood`, `src/engine/shaders.blood`.
+
 ## Frame rate after layer 9
 
 Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over

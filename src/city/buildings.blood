@@ -24,34 +24,34 @@ fn pastel(i: u32) -> Mat {
     paint(0.55, 0.63, 0.75)
 }
 
-fn window_mat(mut r: Rng) -> Mat {
-    if r.unit() < 0.22 {
-        return glow(1.0, 0.74, 0.40, 1.1)
-    }
-    surface(0.20, 0.30, 0.42, 0.08, 0.85)
-}
-
 fn windows(mut m: Mesh, b: Box2, y0: f32, y1: f32, mut r: Rng) {
     let floors = std.f32.floor((y1 - y0 - 0.6) / 3.2).to_u32_sat()
     let across = std.f32.floor((b.x1 - b.x0 - 1.0) / 2.6).to_u32_sat()
     let deep = std.f32.floor((b.z1 - b.z0 - 1.0) / 2.6).to_u32_sat()
     for f in 0..floors {
         let lo = y0 + 1.1 + f.to_f32() * 3.2
-        let hi = lo + 1.7
+        let hi = lo + WINDOW_HEIGHT
+        let floor = lo - ROOM_SILL
         for i in 0..across {
             let a = b.x0 + 0.5 + (b.x1 - b.x0 - 1.0) * (i.to_f32() + 0.2) / across.to_f32()
-            let e = a + (b.x1 - b.x0 - 1.0) * 0.6 / across.to_f32()
-            let south = window_mat(mut r)
+            let cell = (b.x1 - b.x0 - 1.0) / across.to_f32()
+            let e = a + cell * 0.6
+            let centre = a + cell * 0.3
+            let half = cell * 0.5
+            let south = window_mat(mut r, centre, floor, half)
             m.quad(v3(a, lo, b.z1 + 0.04), v3(e, lo, b.z1 + 0.04), v3(e, hi, b.z1 + 0.04), v3(a, hi, b.z1 + 0.04), south)
-            let north = window_mat(mut r)
+            let north = window_mat(mut r, centre, floor, half)
             m.quad(v3(e, lo, b.z0 - 0.04), v3(a, lo, b.z0 - 0.04), v3(a, hi, b.z0 - 0.04), v3(e, hi, b.z0 - 0.04), north)
         }
         for i in 0..deep {
             let a = b.z0 + 0.5 + (b.z1 - b.z0 - 1.0) * (i.to_f32() + 0.2) / deep.to_f32()
-            let e = a + (b.z1 - b.z0 - 1.0) * 0.6 / deep.to_f32()
-            let east = window_mat(mut r)
+            let cell = (b.z1 - b.z0 - 1.0) / deep.to_f32()
+            let e = a + cell * 0.6
+            let centre = a + cell * 0.3
+            let half = cell * 0.5
+            let east = window_mat(mut r, centre, floor, half)
             m.quad(v3(b.x1 + 0.04, lo, e), v3(b.x1 + 0.04, lo, a), v3(b.x1 + 0.04, hi, a), v3(b.x1 + 0.04, hi, e), east)
-            let west = window_mat(mut r)
+            let west = window_mat(mut r, centre, floor, half)
             m.quad(v3(b.x0 - 0.04, lo, a), v3(b.x0 - 0.04, lo, e), v3(b.x0 - 0.04, hi, e), v3(b.x0 - 0.04, hi, a), west)
         }
     }
