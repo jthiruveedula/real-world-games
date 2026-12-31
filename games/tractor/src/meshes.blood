@@ -73,7 +73,7 @@ fn hand_mesh() -> simkit.Mesh {
 }
 
 fn speck_mat(kind: u32) -> simkit.Mat {
-    if kind == SPECK_CLOD { simkit.paint(0.09, 0.04, 0.018) } else if kind == SPECK_GRAIN { simkit.glow(0.95, 0.62, 0.05, 0.25) } else if kind == SPECK_SMOKE { simkit.paint(0.35, 0.35, 0.37) } else if kind == SPECK_RED { simkit.glow(0.9, 0.08, 0.05, 0.4) } else if kind == SPECK_YELLOW { simkit.glow(1.0, 0.75, 0.04, 0.4) } else if kind == SPECK_BLUE { simkit.glow(0.05, 0.35, 0.95, 0.4) } else if kind == SPECK_SPRAY { simkit.paint(0.35, 0.45, 0.55) } else { simkit.glow(1.0, 0.95, 0.6, 2.0) }
+    if kind == SPECK_CLOD { simkit.paint(0.09, 0.04, 0.018) } else if kind == SPECK_GRAIN { simkit.glow(0.95, 0.62, 0.05, 0.25) } else if kind == SPECK_SMOKE { simkit.glow(0.8, 0.8, 0.82, 0.12) } else if kind == SPECK_RED { simkit.glow(0.9, 0.08, 0.05, 0.4) } else if kind == SPECK_YELLOW { simkit.glow(1.0, 0.75, 0.04, 0.4) } else if kind == SPECK_BLUE { simkit.glow(0.05, 0.35, 0.95, 0.4) } else if kind == SPECK_SPRAY { simkit.paint(0.35, 0.45, 0.55) } else { simkit.glow(1.0, 0.95, 0.6, 2.0) }
 }
 
 pub fn meshes() -> Vec<simkit.Mesh> {

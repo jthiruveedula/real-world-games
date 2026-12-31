@@ -51,7 +51,7 @@ pub fn ground() -> simkit.Mesh {
 
 pub fn mud(r: f32) -> simkit.Mesh {
     let m = simkit.mesh_new()
-    let brown = simkit.surface(0.09, 0.045, 0.02, 0.18, 0.0)
+    let brown = simkit.surface(0.085, 0.038, 0.012, 0.75, 0.0)
     flat_ring(mut m, v(0.0, 0.05, 0.0), 0.0, r, 20, brown)
     let rng = simkit.rng_seed(31)
     for _ in 0..7 {
@@ -237,14 +237,14 @@ pub fn greenery() -> simkit.Mesh {
         ball(mut m, v(HALF_X + 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 5, leaf(rng.range(0.7, 1.0)))
         ball(mut m, v(-HALF_X - 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 5, leaf(rng.range(0.7, 1.0)))
     }
-    // A post and rail fence either side of the field's long edges.
+    // A low flower verge either side of the field's long edges: nothing to drive through.
     for k in 0..2 {
         let x: f32 = if k == 0 { -14.6 } else { 14.6 }
-        for i in 0..11 {
-            let z = -9.0 + i.to_f32() * 2.0
-            m.block(x - 0.08, 0.0, z - 0.08, x + 0.08, 0.85, z + 0.08, wood())
+        for i in 0..21 {
+            let z = -9.0 + i.to_f32()
+            let tone = if i % 3 == 0 { simkit.paint(0.75, 0.55, 0.05) } else { simkit.paint(0.72, 0.72, 0.68) }
+            m.block(x - 0.12, 0.0, z - 0.12, x + 0.12, 0.14, z + 0.12, tone)
         }
-        m.block(x - 0.04, 0.55, -9.0, x + 0.04, 0.68, 11.0, wood().tint(1.4))
     }
     m
 }

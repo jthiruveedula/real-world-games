@@ -87,7 +87,7 @@ pub fn strip(j: u32, s: u32) -> simkit.Mesh {
                 let px = x + (if n == 0 { -0.26 } else if n == 1 { 0.27 } else { -0.04 }) + rng.range(-0.08, 0.08)
                 let pz = z + (if n == 0 { -0.24 } else if n == 1 { -0.02 } else { 0.28 }) + rng.range(-0.08, 0.08)
                 let t = rng.range(0.88, 1.12)
-                sheaf(mut m, px, pz, 0.29, rng.range(0.55, 0.72), col(c, s, 0.66 * t, 0.40 * t, 0.04 * t), col(c, s, 0.90 * t, 0.62 * t, 0.08 * t))
+                sheaf(mut m, px, pz, 0.22, rng.range(0.60, 0.78), col(c, s, 0.66 * t, 0.40 * t, 0.04 * t), col(c, s, 0.90 * t, 0.62 * t, 0.08 * t))
             }
         } else {
             for n in 0..3 {

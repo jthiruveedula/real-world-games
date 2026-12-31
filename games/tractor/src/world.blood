@@ -98,9 +98,9 @@ fn has_code(codes: Vec<u32>, code: u32) -> bool {
 pub fn World.camera(w: World, inp: simkit.Input) -> simkit.Camera {
     let tall = inp.width < inp.height
     let yaw = w.cam_yaw
-    let pitch: f32 = 0.50
-    let dist: f32 = if tall { 22.0 } else { 16.0 }
-    let ahead: f32 = 3.0
+    let pitch: f32 = if tall { 0.66 } else { 0.56 }
+    let dist: f32 = if tall { 19.0 } else { 16.0 }
+    let ahead: f32 = 1.0
     if inp.calm {
         yaw = 0.0
         pitch = 0.87
@@ -115,7 +115,30 @@ pub fn World.camera(w: World, inp: simkit.Input) -> simkit.Camera {
         pitch = 0.26
         dist = if tall { 13.0 } else { 9.5 }
     }
-    let at = w.cam_at.add(fwd(yaw).scale(ahead))
+    let side_on = !inp.calm && w.view == 0
+    let at = w.cam_at.add(fwd(w.cam_yaw).scale(if ahead > 0.0 { 1.0 } else { 0.0 }))
+    if w.game.phase == PH_BARN_IN {
+        // High and behind, over the roof, with left still left.
+        yaw = 0.0
+        pitch = 1.08
+        dist = if tall { 34.0 } else { 24.0 }
+        at = w.cam_at.add(p2(0.0, 2.0))
+    } else if w.game.phase == PH_DONE && (w.game.level == 6 || w.game.level == 10) {
+        // Home: look in through the open doors.
+        yaw = simkit.PI + 0.45
+        pitch = 0.36
+        dist = if tall { 30.0 } else { 20.0 }
+        at = p2(BARN_X, BARN_DOOR_Z + 1.0)
+    } else if w.game.phase == PH_DONE && w.game.truck.rear().x < -12.0 && w.game.truck.rear().z < 0.0 {
+        // Finished in the yard: seen from the field side, so no roof is in the way.
+        yaw = simkit.PI + 0.3
+        pitch = 0.62
+        dist = if tall { 28.0 } else { 19.0 }
+        at = w.game.truck.rear()
+    } else if side_on {
+        // Seen from a little to one side, so the trailer never hides the work.
+        yaw += 0.55
+    }
     let target = v(at.x, 1.0, at.z)
     let back = fwd(yaw).scale(dist * std.f32.cos(pitch))
     simkit.Camera { eye: v(at.x - back.x, 1.0 + dist * std.f32.sin(pitch), at.z - back.z), target: target, fov: 0.92 }
@@ -331,9 +354,9 @@ fn World.settle(mut w: World, dt: f32, calm: bool) {
     }
     w.puff_in -= dt
     if w.puff_in < 0.0 {
-        w.puff_in = if std.f32.abs(t.v) > 0.5 { 0.09 } else { 0.35 }
+        w.puff_in = if std.f32.abs(t.v) > 0.5 { 0.14 } else { 0.45 }
         let pipe = t.rear().add(fwd(t.yaw).scale(1.75)).add(side(t.yaw).scale(0.3))
-        w.game.life.puff(SPECK_SMOKE, v(pipe.x, 2.75, pipe.z), 0.25, 1.3, 0.14, 1.1)
+        w.game.life.puff(SPECK_SMOKE, v(pipe.x, 2.75, pipe.z), 0.2, 1.1, 0.09, 0.9)
         if w.game.level == 9 && std.f32.abs(t.v) > 0.6 {
             for s in 0..4 {
                 let off: f32 = if s % 2 == 0 { 0.95 } else { -0.95 }
