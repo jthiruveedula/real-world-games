@@ -220,33 +220,33 @@ fn roads(mut m: simkit.Mesh) {
 
 fn station(mut m: simkit.Mesh) {
     let brick = col(0.42, 0.11, 0.06)
-    m.block(-7.0, 0.0, -55.0, 7.0, 5.0, -46.0, brick)
-    roof_x(mut m, -7.0, -55.0, 7.0, -46.0, 5.0, 7.2, col(0.07, 0.09, 0.15), brick)
+    m.block(-7.0, 0.0, -69.00, 7.0, 5.0, -60.00, brick)
+    roof_x(mut m, -7.0, -69.00, 7.0, -60.00, 5.0, 7.2, col(0.07, 0.09, 0.15), brick)
     // Two big doors, open and dark inside, with cream frames.
     for s in 0..2 {
         let x: f32 = if s == 0 { -3.4 } else { 3.4 }
-        m.block(x - 2.5, 0.0, -46.0, x + 2.5, 3.9, -45.9, white())
-        m.block(x - 2.2, 0.0, -45.9, x + 2.2, 3.6, -45.85, red())
+        m.block(x - 2.5, 0.0, -60.00, x + 2.5, 3.9, -59.90, white())
+        m.block(x - 2.2, 0.0, -59.90, x + 2.2, 3.6, -59.85, red())
         for r in 0..3 {
             let y = 0.9 + r.to_f32() * 0.9
-            m.block(x - 2.2, y, -45.85, x + 2.2, y + 0.07, -45.83, gloss(0.3, 0.01, 0.006, 0.4, 0.0))
+            m.block(x - 2.2, y, -59.85, x + 2.2, y + 0.07, -59.83, gloss(0.3, 0.01, 0.006, 0.4, 0.0))
         }
         for w in 0..3 {
             let wx = x - 1.45 + w.to_f32() * 1.45
-            m.block(wx - 0.5, 2.85, -45.85, wx + 0.5, 3.4, -45.82, glass())
+            m.block(wx - 0.5, 2.85, -59.85, wx + 0.5, 3.4, -59.82, glass())
         }
     }
     // Bell tower with a gold bell.
-    m.block(-9.6, 0.0, -53.0, -7.0, 9.0, -50.0, brick)
+    m.block(-9.6, 0.0, -67.00, -7.0, 9.0, -64.00, brick)
     for s in 0..4 {
         let x: f32 = if s % 2 == 0 { -9.55 } else { -7.05 }
-        let z: f32 = if s < 2 { -52.95 } else { -50.05 }
+        let z: f32 = if s < 2 { -66.95 } else { -64.05 }
         m.block(x - 0.15, 9.0, z - 0.15, x + 0.15, 10.8, z + 0.15, white())
     }
-    ball(mut m, v(-8.3, 10.0, -51.5), 0.6, 0.65, 0.6, 12, 7, gold())
-    m.cylinder(v(-8.3, 10.8, -51.5), 2.1, 0.0, 1.8, 4, col(0.3, 0.07, 0.03))
+    ball(mut m, v(-8.3, 10.0, -65.50), 0.6, 0.65, 0.6, 12, 7, gold())
+    m.cylinder(v(-8.3, 10.8, -65.50), 2.1, 0.0, 1.8, 4, col(0.3, 0.07, 0.03))
     // A yard.
-    m.floor(-9.0, -46.0, 9.0, -41.0, 0.02, col(0.2, 0.18, 0.16))
+    m.floor(-9.0, -60.00, 9.0, -41.0, 0.02, col(0.2, 0.18, 0.16))
 }
 
 fn clock_tower(mut m: simkit.Mesh) {
@@ -370,13 +370,13 @@ pub fn village_mesh() -> simkit.Mesh {
     stall(mut m, -13.0, 4.0, col(0.8, 0.04, 0.03))
     stall(mut m, -10.0, -10.0, col(0.03, 0.3, 0.75))
     stall(mut m, 10.0, 2.0, col(0.9, 0.55, 0.02))
-    bunting(mut m, v(-6.0, 6.0, -20.0), v(6.0, 6.0, -20.0))
-    bunting(mut m, v(-6.0, 6.0, 4.0), v(6.0, 6.0, 4.0))
-    bunting(mut m, v(-6.0, 6.0, 22.0), v(6.0, 6.0, 22.0))
+    bunting(mut m, v(-6.0, 9.6, -20.0), v(6.0, 9.6, -20.0))
+    bunting(mut m, v(-6.0, 9.6, 4.0), v(6.0, 9.6, 4.0))
+    bunting(mut m, v(-6.0, 9.6, 22.0), v(6.0, 9.6, 22.0))
     for s in 0..6 {
         let x: f32 = if s % 2 == 0 { -6.0 } else { 6.0 }
         let z: f32 = if s < 2 { -20.0 } else if s < 4 { 4.0 } else { 22.0 }
-        m.cylinder(v(x, 0.0, z), 0.1, 0.08, 6.1, 6, white())
+        m.cylinder(v(x, 0.0, z), 0.12, 0.08, 9.7, 6, white())
     }
     // Trees wherever there is room.
     let solid = solids(0)

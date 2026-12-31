@@ -186,14 +186,14 @@ fn World.life_items(w: World, mut all: Vec<Item>, calm: bool) {
             let kind = (g.call.to_u64() + i) % 3
             let hop = std.f32.abs(std.f32.sin(s.gone * 3.0)) * 0.4 * still
             let p = simkit.v3(s.p.x, s.p.y - 0.4 + hop, s.p.z)
-            item(mut all, if kind == 0 { M_BREAD } else if kind == 1 { M_CAT } else { M_DUCK }, placed(p, face, 0.3 + 1.3 * grow))
+            item(mut all, if kind == 0 { M_BREAD } else if kind == 1 { M_CAT } else { M_DUCK }, placed(p, face, 0.3 + 1.6 * grow))
         }
     }
     if g.screen == CHEER {
         let at = g.engine.point(2.6)
         let size = simkit.clampf(g.clock * 2.0, 0.0, 1.0)
         let face = std.f32.atan2(cam.x - at.x, cam.z - at.z)
-        item(mut all, M_STAR, placed(simkit.v3(at.x, 6.6 + std.f32.sin(t * 2.0) * 0.25 * still, at.z), face + std.f32.sin(t * 1.5) * 0.4 * still, 1.5 * size))
+        item(mut all, M_STAR, placed(simkit.v3(at.x, 6.6 + std.f32.sin(t * 2.0) * 0.25 * still, at.z), face + std.f32.sin(t * 1.5) * 0.4 * still, 1.2 * size))
     }
 }
 
@@ -225,14 +225,14 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         }
     }
     // The bay glows for the youngest, and a marker shows where water will fall.
-    if w.game.screen == DRIVE || w.game.screen == PARK {
+    if w.game.screen == DRIVE {
         let beat: f32 = if calm { 0.0 } else { std.f32.sin(t * 3.5) }
         d.state(mut out, true, false, 1, 0)
         paint(mut d, mut out, 0.25, 1.0, 0.45, 0.5 + 0.2 * beat)
         let at = simkit.v3(w.game.lvl.bx, 0.12, w.game.lvl.bz)
         w.one(mut d, mut out, M_RING, placed(at, 0.0, 3.4 + 0.3 * beat))
         paint(mut d, mut out, 1.0, 0.75, 0.05, 0.85)
-        w.one(mut d, mut out, M_DROP, placed(simkit.v3(at.x, 4.6 + 0.4 * beat, at.z), t, 0.7).mul(rot_x(simkit.PI * 0.5)))
+        w.one(mut d, mut out, M_DROP, placed(simkit.v3(at.x, 4.6 + 0.4 * beat, at.z), t, 0.5).mul(rot_x(simkit.PI * 0.5)))
     }
     d.state(mut out, true, false, 1, 0)
     if w.game.screen == SPRAY && w.game.stage == 2 {
@@ -279,15 +279,15 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         }
     }
     d.float(mut out, U_KIND, 1.0)
-    paint(mut d, mut out, 0.42, 0.72, 1.0, 0.85)
+    paint(mut d, mut out, 0.16, 0.52, 1.0, 0.92)
     for i in 0..DROPS {
         let drop = w.game.water.drops[i]
         if drop.live {
             let z = drop.v.norm()
             let x = simkit.v3(0.0, 1.0, 0.0).cross(z).norm()
             let y = z.cross(x)
-            let thick = 0.07 + drop.age * 0.07
-            w.one(mut d, mut out, M_DROP, simkit.m4_basis(x.scale(thick), y.scale(thick), z.scale(0.42), drop.p))
+            let thick = 0.13 + drop.age * 0.12
+            w.one(mut d, mut out, M_DROP, simkit.m4_basis(x.scale(thick), y.scale(thick), z.scale(0.72), drop.p))
         }
     }
 }

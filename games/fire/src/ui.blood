@@ -39,9 +39,9 @@ pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
     let medium = simkit.PAD_MEDIUM
     let small = simkit.PAD_SMALL
     if screen == MENU {
-        add(mut all, PAD_STAGE, "2-4", top, small, false, 90)
-        add(mut all, PAD_STAGE + 1, "5-8", top, small, false, 88)
         add(mut all, PAD_STAGE + 2, "9+", top, small, false, 67)
+        add(mut all, PAD_STAGE + 1, "5-8", top, small, false, 88)
+        add(mut all, PAD_STAGE, "2-4", top, small, false, 90)
         add(mut all, PAD_LEVEL, "1", mid, small, false, 49)
         add(mut all, PAD_LEVEL + 1, "2", mid, small, false, 50)
         add(mut all, PAD_LEVEL + 2, "3", mid, small, false, 51)
@@ -100,21 +100,21 @@ pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
 }
 
 /// Two short lines above the buttons.
-pub fn words(screen: u32, stage: u32, call: u32, touch: bool, waved: bool, high: bool) -> str {
+pub fn words(screen: u32, stage: u32, call: u32, touch: bool, waved: bool, high: bool, nudge: u32) -> str {
     let s = ""
     if screen == MENU {
         s.push("Rescue Day\n")
         s.push("Pick an age and a call, then Go")
     } else if screen == DRIVE {
         s.push("Call ${call}\n")
-        if waved {
-            s.push("A neighbour waves you round")
+        if waved && nudge == 0 {
+            s.push("A neighbour waves you back")
         } else if stage == 0 {
             s.push(if touch { "Off we go. Tap to toot" } else { "Off we go. Space toots" })
         } else if stage == 1 {
             s.push(if touch { "Hold Go to the yellow box" } else { "Hold Up to the yellow box" })
         } else {
-            s.push("Park in the yellow box")
+            s.push(if nudge == 1 { "Back a little to the box" } else if nudge == 2 { "Forward a little to the box" } else if nudge == 3 { "Steer into the yellow box" } else { "Park in the yellow box" })
         }
     } else if screen == PARK {
         s.push("We are here\n")
