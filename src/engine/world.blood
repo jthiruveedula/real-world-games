@@ -32,6 +32,10 @@ pub struct World {
     compact: bool
     traffic: Traffic
     harmonics: Vec<V3>
+    raining: bool
+    wet: f32
+    was_rain: bool
+    rain_id: u32
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -53,8 +57,10 @@ pub fn world_new(seed: u32) -> World {
     extra.push(beacon_mesh())
     extra.push(parcel_mesh())
     traffic_meshes(mut extra)
+    let rain_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(rain_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics() }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id }
 }
 
 fn water_mesh() -> Mesh {
@@ -103,6 +109,12 @@ pub fn World.update(mut w: World, inp: Input) {
         w.rig.toggle()
     }
     w.was_camera = camera
+    let rain = inp.rain_key || (down & (1 << BTN_RAIN)) != 0
+    if rain && !w.was_rain {
+        w.raining = !w.raining
+    }
+    w.was_rain = rain
+    w.wet = wetness(w.wet, w.raining, inp.dt)
     let reset = inp.reset_key || (down & (1 << BTN_RESET)) != 0
     if reset && !w.was_reset {
         // Put the truck back on the road without losing the round.
@@ -159,53 +171,18 @@ pub fn World.hud_text(w: World, touch: bool) -> str {
     s.push("$kmh km/h  $gear")
     s.push("\nNext drop $metres m  ·  $n delivered")
     if !touch && !w.compact && w.time < 14.0 {
-        s.push("\nWASD or arrows drive · Space drift · C camera · R reset")
+        s.push("\nWASD or arrows drive · Space drift · C camera · T rain · R reset")
     }
     s
 }
 
-pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
-    let cam = w.camera()
-    let aspect = inp.width / std.f32.max(inp.height, 1.0)
-    // Widen the view on tall phones so the road stays in frame.
-    let fovy = if aspect < 1.0 { 2.0 * std.f32.atan(std.f32.tan(cam.fov * 0.5) / std.f32.max(aspect, 0.6)) } else { cam.fov }
-    let view = look_at(cam.eye, cam.target)
-    let vp = perspective(fovy, aspect, 0.5, 1400.0).mul(view)
-    let d = Draw { n: 0 }
-    let drawn: u64 = 0
-    // Shadow map first: everything that can cast, seen from the sun.
-    let flat = cam.target.sub(cam.eye)
-    let ahead = v3(flat.x, 0.0, flat.z).norm()
-    let light = shadow_matrix(w.car.pos.add(ahead.scale(32.0)))
-    d.pass(mut out, 1, SHADOW_SIZE)
-    d.state(mut out, true, true, 0, 0)
-    d.program(mut out, PROG_DEPTH)
-    d.matrix(mut out, U_SHADOW_MAT, light)
-    d.matrix(mut out, U_MODEL, m4_identity())
-    d.mesh(mut out, MESH_BASE)
-    for i in 0..w.city.chunks.len() {
-        let m = w.city.chunks[i]
-        if m.v.len() > 0 && sphere_visible(light, v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
-            d.mesh(mut out, MESH_CHUNK + i.to_u32())
-        }
-    }
-    draw_car(mut d, mut out, w.car)
-    let blend = w.backlog / TICK
-    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
-    d.pass(mut out, 0, 0)
-    d.state(mut out, true, true, 0, 1)
-    d.program(mut out, PROG_LIT)
+/// Everything opaque and lit, as seen through `vp`. Returns the triangles sent.
+fn World.draw_solid(w: World, mut d: Draw, mut out: [f32], vp: M4, eye: V3, blend: f32) -> u64 {
     d.matrix(mut out, U_VP, vp)
-    d.matrix(mut out, U_SHADOW_MAT, light)
-    d.sampler(mut out, U_SHADOW, 0)
-    d.sampler(mut out, U_ENV, 1)
-    d.vec3s(mut out, U_SH, w.harmonics)
+    d.vec3(mut out, U_CAM, eye)
     d.matrix(mut out, U_MODEL, m4_identity())
-    d.vec3(mut out, U_CAM, cam.eye)
-    d.vec3(mut out, U_SUN, sun_dir())
-    d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
     d.mesh(mut out, MESH_BASE)
-    drawn += w.city.base.triangles()
+    let drawn = w.city.base.triangles()
     for i in 0..w.city.chunks.len() {
         let m = w.city.chunks[i]
         if m.v.len() > 0 && sphere_visible(vp, v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
@@ -222,12 +199,68 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     for one in w.traffic.walkers {
         drawn += w.extra[12 + one.coat.to_u64()].triangles() + w.extra[16].triangles() * 2
     }
-    drawn += w.extra[17].triangles() + w.extra[18].triangles() + w.extra[19].triangles()
+    drawn + w.extra[17].triangles() + w.extra[18].triangles() + w.extra[19].triangles()
+}
+
+pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
+    let cam = w.camera()
+    let aspect = inp.width / std.f32.max(inp.height, 1.0)
+    // Widen the view on tall phones so the road stays in frame.
+    let fovy = if aspect < 1.0 { 2.0 * std.f32.atan(std.f32.tan(cam.fov * 0.5) / std.f32.max(aspect, 0.6)) } else { cam.fov }
+    let view = look_at(cam.eye, cam.target)
+    let vp = perspective(fovy, aspect, 0.5, 1400.0).mul(view)
+    let d = Draw { n: 0 }
+    let drawn: u64 = 0
+    // Shadow map first: everything that can cast, seen from the sun.
+    let flat = cam.target.sub(cam.eye)
+    let ahead = v3(flat.x, 0.0, flat.z).norm()
+    let light = shadow_matrix(w.car.pos.add(ahead.scale(32.0)))
+    d.pass(mut out, 1, SHADOW_SIZE, SHADOW_SIZE)
+    d.state(mut out, true, true, 0, 0)
+    d.program(mut out, PROG_DEPTH)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.matrix(mut out, U_MODEL, m4_identity())
+    d.mesh(mut out, MESH_BASE)
+    for i in 0..w.city.chunks.len() {
+        let m = w.city.chunks[i]
+        if m.v.len() > 0 && sphere_visible(light, v3(w.city.chunks[i].cx, 0.0, w.city.chunks[i].cz), w.city.chunks[i].radius) {
+            d.mesh(mut out, MESH_CHUNK + i.to_u32())
+        }
+    }
+    draw_car(mut d, mut out, w.car)
+    let blend = w.backlog / TICK
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    d.program(mut out, PROG_LIT)
+    d.matrix(mut out, U_SHADOW_MAT, light)
+    d.sampler(mut out, U_SHADOW, 0)
+    d.sampler(mut out, U_ENV, 1)
+    d.vec3s(mut out, U_SH, w.harmonics)
+    d.vec3(mut out, U_SUN, sun_dir())
+    d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
+    d.float(mut out, U_TIME, w.time)
+    d.float(mut out, U_WET, w.wet)
+    if w.wet > 0.001 {
+        // The city again, upside down below the road, for the wet-road mirror.
+        let shrink = std.f32.min(1.0, MIRROR_MAX / std.f32.max(inp.width, inp.height))
+        let flipped = vp.mul(mirror_matrix())
+        // The picture must not be read while it is being drawn: point the sampler elsewhere.
+        d.sampler(mut out, U_REFL, 1)
+        d.float(mut out, U_CLIP, MIRROR_CLIP)
+        d.pass(mut out, 2, (inp.width * shrink).to_u32_sat(), (inp.height * shrink).to_u32_sat())
+        d.state(mut out, true, true, 0, 2)
+        w.draw_solid(mut d, mut out, flipped, mirrored(cam.eye), blend)
+    }
+    d.sampler(mut out, U_REFL, if w.wet > 0.001 { 2 } else { 1 })
+    d.float(mut out, U_CLIP, -1000.0)
+    d.pass(mut out, 0, 0, 0)
+    d.state(mut out, true, true, 0, 1)
+    drawn += w.draw_solid(mut d, mut out, vp, cam.eye, blend)
     d.program(mut out, PROG_WATER)
     d.matrix(mut out, U_VP, vp)
     d.vec3(mut out, U_CAM, cam.eye)
     d.vec3(mut out, U_SUN, sun_dir())
     d.float(mut out, U_TIME, w.time)
+    d.float(mut out, U_WET, w.wet)
     d.mesh(mut out, MESH_WATER)
     drawn += w.extra[0].triangles()
     // Sky last so covered pixels are skipped.
@@ -242,6 +275,7 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.vec3(mut out, U_FWD, back.scale(-1.0))
     d.vec3(mut out, U_SUN, sun_dir())
     d.float(mut out, U_TIME, w.time)
+    d.float(mut out, U_WET, w.wet)
     d.mesh(mut out, MESH_SKY)
     // The drop point: a parcel turning inside a column of light.
     let stop = w.drops.target()
@@ -254,6 +288,16 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, U_MODEL, m4_yaw(stop, w.time * 0.6))
     d.mesh(mut out, MESH_BEACON)
     d.matrix(mut out, U_MODEL, m4_identity())
+    if w.wet > 0.001 {
+        d.state(mut out, true, false, 1, 0)
+        d.program(mut out, PROG_RAIN)
+        d.matrix(mut out, U_VP, vp)
+        d.vec3(mut out, U_CAM, cam.eye)
+        d.float(mut out, U_TIME, std.f32.rem_euclid(w.time, 600.0))
+        d.float(mut out, U_WET, w.wet)
+        d.mesh(mut out, w.rain_id)
+        drawn += 1400
+    }
     draw_hud(mut d, mut out, inp, w.held, w.bearing())
     w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()
     d.end(mut out)

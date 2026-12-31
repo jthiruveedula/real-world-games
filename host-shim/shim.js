@@ -102,16 +102,42 @@
   };
   let shadow = null;
 
+  // Offscreen colour picture with depth, sampled on the texture unit of the same number.
+  const pictures = [];
+  const picture = (unit, w, h) => {
+    let t = pictures[unit];
+    if (t && t.w === w && t.h === h) return t.fb;
+    if (!t) t = pictures[unit] = { fb: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer() };
+    t.w = w;
+    t.h = h;
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    for (const [k, v] of [['MIN_FILTER', 'LINEAR'], ['WRAP_S', 'CLAMP_TO_EDGE'], ['WRAP_T', 'CLAMP_TO_EDGE']]) {
+      gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl[v]);
+    }
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
+    gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, w, h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
+    gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
+    return t.fb;
+  };
+
   const replay = (f) => {
     let i = 0, prog = null;
     while (i < f.length) {
       const op = f[i++];
       if (op === 1) {
-        const target = f[i++], size = f[i++];
+        const target = f[i++], w = f[i++], h = f[i++];
         if (target === 1) {
-          shadow = shadow || depthTarget(size);
+          shadow = shadow || depthTarget(w);
           gl.bindFramebuffer(gl.FRAMEBUFFER, shadow);
-          gl.viewport(0, 0, size, size);
+          gl.viewport(0, 0, w, h);
+        } else if (target > 1) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, picture(target, w, h));
+          gl.viewport(0, 0, w, h);
         } else {
           gl.bindFramebuffer(gl.FRAMEBUFFER, null);
           gl.viewport(0, 0, canvas.width, canvas.height);

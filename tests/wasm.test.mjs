@@ -37,7 +37,7 @@ function draws(list) {
   for (;;) {
     const op = list[i++];
     if (op === 0) break;
-    if (op === 1) i += 2;
+    if (op === 1) i += 3;
     else if (op === 2) i += 1;
     else if (op === 3) {
       const kind = list[i + 1], count = list[i + 2];

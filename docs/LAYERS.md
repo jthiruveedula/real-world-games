@@ -40,3 +40,11 @@ diffuse light and prefilters five roughness levels for reflections.
 Files: `src/weather/{ibl,ibl_tests}.blood`,
 `src/engine/{shaders,world,exports}.blood`, `package.blood`,
 `host-shim/shim.js`.
+
+## 7. Rain and the wet road
+Toggle with T or the drop button. The road darkens and polishes over two seconds,
+puddles gather, streaks fall and a second, upside-down render of the city gives
+rippled planar reflections. The second render only runs while the road is wet.
+Files: `src/weather/{rain,rain_tests,sky}.blood`,
+`src/engine/{gfx,shaders,world,input,hud}.blood`, `host-shim/shim.js`,
+`tests/wasm.test.mjs`.

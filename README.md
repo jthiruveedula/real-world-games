@@ -8,7 +8,7 @@ GLSL source) is written in [Blood](https://github.com/anomalyco/blood) and
 compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 and replays its draw list on WebGL 2. There are no model, texture or audio files.
 
-Module size: **109.8 KB** (112,471 bytes, budget 300 KB). The page measures and
+Module size: **114.2 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Build
@@ -47,6 +47,7 @@ node --test tests/wasm.test.mjs        # the built module, after ./build.sh
 | Accelerate, brake and reverse | W / S or up / down | right-hand arrows |
 | Drift | Space | drift button |
 | Camera: chase or orbit | C | camera button, top right |
+| Rain and wet road on or off | T | drop button, right side |
 | Back to the start | R | reset button, top right |
 
 In orbit view, drag to look around. Touch buttons also appear in narrow or short
