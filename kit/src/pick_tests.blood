@@ -1,0 +1,24 @@
+namespace simkit
+
+test "the spot under a finger is the spot that was drawn there" {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[1] = 375.0
+    raw[2] = 667.0
+    let inp = read_input(raw)
+    let cam = Camera { eye: v3(3.0, 9.0, -12.0), target: v3(0.0, 1.0, 2.0), fov: 0.9 }
+    let fovy = view_fovy(cam.fov, aspect_of(inp))
+    let spot = v3(2.0, 0.0, 5.0)
+    let clip = view_proj(cam, fovy, aspect_of(inp)).mul(m4_basis(v3(1.0, 0.0, 0.0), v3(0.0, 1.0, 0.0), v3(0.0, 0.0, 1.0), spot))
+    let px = (clip.d0 / clip.d3 * 0.5 + 0.5) * 375.0
+    let py = (0.5 - clip.d1 / clip.d3 * 0.5) * 667.0
+    let .Some(found) = pick_ground(cam, fovy, inp, px, py, 0.0, 200.0) else {
+        assert(false)
+        return
+    }
+    assert(found.sub(spot).len() < 0.01)
+    let level = Camera { eye: v3(0.0, 5.0, 0.0), target: v3(0.0, 5.0, 10.0), fov: 0.9 }
+    let .None = pick_ground(level, 0.9, inp, 187.0, 100.0, 0.0, 200.0) else {
+        assert(false)
+        return
+    }
+}

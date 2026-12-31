@@ -33,6 +33,8 @@ pub struct Input {
     mute_key: bool
     px: Vec<f32>
     py: Vec<f32>
+    /// Every DOM key code down this frame, for keys of a game's own.
+    codes: Vec<u32>
 }
 
 pub fn read_input(raw: [f32]) -> Input {
@@ -41,9 +43,11 @@ pub fn read_input(raw: [f32]) -> Input {
     let reset_key = false
     let rain_key = false
     let mute_key = false
+    let codes: Vec<u32> = []
     let count = std.num.min(raw[4].to_u32_sat(), 8)
     for i in 0..count.to_u64() {
         let k = raw[5 + i].to_u32_sat()
+        codes.push(k)
         if k == 87 || k == 38 {
             keys.throttle = true
         } else if k == 83 || k == 40 {
@@ -73,5 +77,5 @@ pub fn read_input(raw: [f32]) -> Input {
     }
     let wide = if raw[30] > 0.0 { raw[30] } else { raw[1] }
     let high = if raw[31] > 0.0 { raw[31] } else { raw[2] }
-    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5 }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5, codes: move codes }
 }

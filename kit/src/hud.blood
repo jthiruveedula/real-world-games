@@ -68,7 +68,8 @@ pub fn read_touches(inp: Input, shown: u32) -> Touches {
     t
 }
 
-fn mark(mut d: Draw, mut out: [f32], inp: Input, mesh: u32, x: f32, y: f32, r: f32, turn: f32) {
+/// One flat shape at a point of the screen, in CSS pixels, in the current `U_TINT`.
+pub fn mark(mut d: Draw, mut out: [f32], inp: Input, mesh: u32, x: f32, y: f32, r: f32, turn: f32) {
     d.vec4(mut out, U_HUD, x / inp.width * 2.0 - 1.0, 1.0 - y / inp.height * 2.0, r / inp.width * 2.0, r / inp.height * 2.0)
     d.float(mut out, U_ROT, turn)
     d.mesh(mut out, mesh)

@@ -1,0 +1,216 @@
+namespace simkit
+
+// A game's own buttons. The game says what each one is and which corner it belongs to;
+// the kit places them so they are at least 44px across and clear of each other, finds
+// the pressed ones, and draws their discs. The host writes the labels over the discs.
+// Unlike the driving buttons in hud.blood these show on every screen, for mouse and finger.
+
+/// Bottom left, rows filling towards the middle and then upward.
+pub const PAD_LOW_LEFT: u32 = 0
+/// Bottom middle, or above the two bottom corners when there is no room between them.
+pub const PAD_LOW_MID: u32 = 1
+/// Bottom right.
+pub const PAD_LOW_RIGHT: u32 = 2
+/// Top right. The top left belongs to the text panel.
+pub const PAD_TOP_RIGHT: u32 = 3
+
+/// Radii in CSS pixels. A crowded screen shrinks them, never below `PAD_LEAST`.
+pub const PAD_BIG: f32 = 44.0
+pub const PAD_MEDIUM: f32 = 36.0
+pub const PAD_SMALL: f32 = 30.0
+pub const PAD_LEAST: f32 = 22.0
+
+const EDGE: f32 = 12.0
+const GAP: f32 = 8.0
+/// Room kept under the lowest row for the engine line.
+const FOOT: f32 = 46.0
+
+pub struct Pad {
+    /// 0 to 31: the bit this button sets.
+    id: u32
+    label: str
+    place: u32
+    size: f32
+    /// True to act while held down (`held`), false to act once a press (`pressed`).
+    hold: bool
+    /// A DOM key code that presses it too, or 0.
+    key: u32
+}
+
+pub fn pad(id: u32, label: str, place: u32, size: f32, hold: bool, key: u32) -> Pad {
+    let text = ""
+    text.push(label)
+    Pad { id: id, label: move text, place: place, size: size, hold: hold, key: key }
+}
+
+/// Place one group in rows of at most `budget` wide, starting at `edge` and `from`.
+/// `side` is 1 to fill rightwards, -1 leftwards; `rise` is -1 to stack rows upward, 1 downward.
+fn rows(mut out: Vec<Button>, pads: Vec<Pad>, place: u32, scale: f32, budget: f32, edge: f32, side: f32, from: f32, rise: f32) {
+    let used: f32 = 0.0
+    let tall: f32 = 0.0
+    let line = from
+    for i in 0..pads.len() {
+        if pads[i].place == place {
+            let r = std.f32.max(pads[i].size * scale, PAD_LEAST)
+            if used > 0.0 && used + r * 2.0 > budget {
+                line += rise * (tall + GAP)
+                used = 0.0
+                tall = 0.0
+            }
+            out[i] = Button { id: pads[i].id, x: edge + side * (used + r), y: line + rise * r, r: r }
+            used += r * 2.0 + GAP
+            tall = std.f32.max(tall, r * 2.0)
+        }
+    }
+}
+
+fn layout_at(pads: Vec<Pad>, width: f32, height: f32, scale: f32) -> Vec<Button> {
+    let out: Vec<Button> = []
+    for p in pads {
+        out.push(Button { id: p.id, x: 0.0, y: 0.0, r: 0.0 })
+    }
+    let half = width * 0.5 - EDGE - GAP * 0.5
+    rows(mut out, pads, PAD_LOW_LEFT, scale, half, EDGE, 1.0, height - FOOT, -1.0)
+    rows(mut out, pads, PAD_LOW_RIGHT, scale, half, width - EDGE, -1.0, height - FOOT, -1.0)
+    rows(mut out, pads, PAD_TOP_RIGHT, scale, half, width - EDGE, -1.0, EDGE, 1.0)
+    // The middle group: between the corners if it fits there, else above them.
+    let need: f32 = -GAP
+    for p in pads {
+        if p.place == PAD_LOW_MID {
+            need += std.f32.max(p.size * scale, PAD_LEAST) * 2.0 + GAP
+        }
+    }
+    let from = EDGE
+    let to = width - EDGE
+    let above = height - FOOT
+    for i in 0..pads.len() {
+        let b = out[i]
+        if pads[i].place == PAD_LOW_LEFT {
+            from = std.f32.max(from, b.x + b.r + GAP)
+            above = std.f32.min(above, b.y - b.r - GAP)
+        } else if pads[i].place == PAD_LOW_RIGHT {
+            to = std.f32.min(to, b.x - b.r - GAP)
+            above = std.f32.min(above, b.y - b.r - GAP)
+        }
+    }
+    if need <= to - from {
+        let start = clampf(width * 0.5 - need * 0.5, from, to - need)
+        rows(mut out, pads, PAD_LOW_MID, scale, to - from, start, 1.0, height - FOOT, -1.0)
+    } else {
+        let wide = std.f32.min(need, width - EDGE * 2.0)
+        rows(mut out, pads, PAD_LOW_MID, scale, wide, (width - wide) * 0.5, 1.0, above, -1.0)
+    }
+    out
+}
+
+fn fits(pads: Vec<Pad>, all: Vec<Button>, width: f32, height: f32) -> bool {
+    for i in 0..all.len() {
+        let a = all[i]
+        if a.x - a.r < 0.0 || a.x + a.r > width || a.y - a.r < 0.0 || a.y + a.r > height {
+            return false
+        }
+        // The bottom groups leave the top of the screen to the view and the text.
+        if pads[i].place != PAD_TOP_RIGHT && a.y - a.r < height * 0.3 {
+            return false
+        }
+        for j in (i + 1)..all.len() {
+            let b = all[j]
+            let dx = a.x - b.x
+            let dy = a.y - b.y
+            let apart = a.r + b.r + 4.0
+            if dx * dx + dy * dy < apart * apart {
+                return false
+            }
+        }
+    }
+    true
+}
+
+fn pad_scale(pads: Vec<Pad>, width: f32, height: f32) -> f32 {
+    let scale: f32 = 1.0
+    while scale > 0.45 && !fits(pads, layout_at(pads, width, height, scale), width, height) {
+        scale -= 0.05
+    }
+    scale
+}
+
+/// Where each pad goes, in the order given.
+pub fn pad_layout(pads: Vec<Pad>, width: f32, height: f32) -> Vec<Button> { layout_at(pads, width, height, pad_scale(pads, width, height)) }
+
+/// False when there are too many buttons for the screen; test a game's set with this.
+pub fn pads_fit(pads: Vec<Pad>, width: f32, height: f32) -> bool { fits(pads, pad_layout(pads, width, height), width, height) }
+
+/// Bit sets by pad id, and the first pointer on no button (or `NO_POINTER`).
+pub struct Pads {
+    /// Pressed now, by finger, mouse or key. Keep it and pass it back next frame.
+    down: u32
+    /// Down, for the `hold` pads only.
+    held: u32
+    /// Went down this frame.
+    pressed: u32
+    free: u64
+}
+
+pub fn read_pads(pads: Vec<Pad>, inp: Input, was_down: u32) -> Pads {
+    let all = pad_layout(pads, inp.width, inp.height)
+    let down: u32 = 0
+    let free = NO_POINTER
+    for i in 0..inp.px.len() {
+        let near: f32 = 1.6
+        let found: u32 = 0
+        for b in all {
+            let dx = inp.px[i] - b.x
+            let dy = inp.py[i] - b.y
+            let far = (dx * dx + dy * dy) / (b.r * b.r)
+            if far < near {
+                near = far
+                found = 1 << b.id
+            }
+        }
+        down = down | found
+        if found == 0 && free == NO_POINTER {
+            free = i
+        }
+    }
+    let holding: u32 = 0
+    for p in pads {
+        if p.hold {
+            holding = holding | (1 << p.id)
+        }
+        for code in inp.codes {
+            if p.key != 0 && code == p.key {
+                down = down | (1 << p.id)
+            }
+        }
+    }
+    Pads { down: down, held: down & holding, pressed: down ^ (down & was_down), free: free }
+}
+
+/// The discs. Call after `hud_begin`; draw any picture of your own on top with `mark`.
+pub fn draw_pads(mut d: Draw, mut out: [f32], inp: Input, pads: Vec<Pad>, down: u32, disc: u32) {
+    for b in pad_layout(pads, inp.width, inp.height) {
+        if (down & (1 << b.id)) != 0 {
+            d.vec4(mut out, U_TINT, 0.80, 0.36, 0.04, 0.90)
+        } else {
+            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.62)
+        }
+        mark(mut d, mut out, inp, disc, b.x, b.y, b.r, 0.0)
+    }
+}
+
+/// What `sim_labels` answers: one line a pad, "x, y, radius, label" parted by tabs.
+pub fn label_lines(pads: Vec<Pad>, width: f32, height: f32) -> str {
+    let all = pad_layout(pads, width, height)
+    let s = ""
+    for i in 0..all.len() {
+        s.push(glsl_num(all[i].x))
+        s.push("\t")
+        s.push(glsl_num(all[i].y))
+        s.push("\t")
+        s.push(glsl_num(all[i].r))
+        s.push("\t")
+        s.push(pads[i].label)
+        s.push("\n")
+    }
+    s
+}

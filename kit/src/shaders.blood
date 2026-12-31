@@ -61,7 +61,7 @@ pub const NO_ROOM: str = """
     vec4 room(vec3 pos, vec3 box, vec3 n, vec3 v, float seed) { return vec4(box, 1.0); }
     """
 
-const MESH_VS: str = """
+pub const MESH_VS: str = """
     layout(location=0) in vec3 aPos;
     layout(location=1) in vec3 aNormal;
     layout(location=2) in vec3 aColour;
