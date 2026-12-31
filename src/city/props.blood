@@ -98,18 +98,15 @@ fn barriers(mut c: City) {
 pub fn build_props(mut c: City, mut r: Rng) {
     railing(mut c)
     barriers(mut c)
+    for spot in lamp_spots() {
+        lamp(mut c, spot.x, spot.z)
+    }
     for i in 0..15 {
         let x = -133.0 + i.to_f32() * 19.0
-        lamp(mut c, x, 60.0)
         palm(mut c, x + 9.5, 63.5 + r.range(-0.8, 0.8), mut r)
     }
     for i in 0..9 {
         bench(mut c, -114.0 + i.to_f32() * 28.5, 66.6)
-    }
-    for i in 0..6 {
-        let z = -40.0 + i.to_f32() * 16.0
-        lamp(mut c, -109.6, z)
-        lamp(mut c, 109.6, z)
     }
     for i in 0..18 {
         let side = if i % 2 == 0 { -1.0 } else { 1.0 }

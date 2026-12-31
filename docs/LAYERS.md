@@ -59,3 +59,29 @@ not its past path, so a sharp turn swings the whole plume with the truck.
 
 Files: `src/weather/spray.blood`, `src/weather/spray_tests.blood`,
 `src/engine/shaders.blood`, `src/engine/world.blood`.
+
+## Layer 9: glowing lamps
+
+Added: halos round the 27 street lamps and pools of light under them, a pulsing
+glow on the lighthouse lantern, head and tail lamp halos on the pickup (tail
+lamps brighten under braking) and a headlamp spotlight that lights the road and
+walls ahead. Halos are one static additive mesh, drawn again in the wet-road
+mirror. Lamp positions now come from one list shared by the city and its halos.
+There is no screen-space bloom; layer 12 is where that belongs.
+
+Files: `src/weather/glow.blood`, `src/weather/glow_tests.blood`,
+`src/city/props.blood`, `src/engine/shaders.blood`, `src/engine/world.blood`.
+
+## Frame rate after layer 9
+
+Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over
+8 s while driving. This is **not** a phone.
+
+| Canvas | Vsync on | Vsync off |
+| --- | --- | --- |
+| 1280x720 | 60 | 559 |
+| 2560x1440 | 60 | 383 |
+| 750x1334 (375x667 at ratio 2) | 60 | 548 |
+
+The first page after a fresh browser launch can show 15 to 35 with one-second
+gaps; a second visit reads 60. No layer has been simplified for speed so far.

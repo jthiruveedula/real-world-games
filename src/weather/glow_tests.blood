@@ -1,0 +1,12 @@
+namespace harbour
+
+test "every street lamp gets a halo and a pool" {
+    let lamps = lamp_spots().len()
+    assert(lamps == 27)
+    assert(city_glow_mesh().triangles() == lamps * 4 + 4)
+}
+
+test "brakes and rain brighten the lamps" {
+    assert(tail_gain(true) > tail_gain(false))
+    assert(lamp_gain(1.0) > lamp_gain(0.0))
+}

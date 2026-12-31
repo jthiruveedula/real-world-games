@@ -9,7 +9,8 @@ pub const PROG_WATER: u32 = 3
 pub const PROG_HUD: u32 = 4
 pub const PROG_RAIN: u32 = 5
 pub const PROG_SPRAY: u32 = 6
-pub const PROG_COUNT: u32 = 7
+pub const PROG_GLOW: u32 = 7
+pub const PROG_COUNT: u32 = 8
 
 pub const U_VP: u32 = 0
 pub const U_MODEL: u32 = 1
@@ -31,9 +32,11 @@ pub const U_CLIP: u32 = 16
 pub const U_WET: u32 = 17
 pub const U_VEL: u32 = 18
 pub const U_AXLE: u32 = 19
+pub const U_HEAD: u32 = 20
+pub const U_HEAD_DIR: u32 = 21
 
 /// Names in the order of the `U_*` slots above.
-pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet uVel uAxle"
+pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet uVel uAxle uHead uHeadDir"
 
 const HEAD: str = """
     #version 300 es
@@ -76,6 +79,8 @@ const LIT_FS: str = """
     uniform sampler2D uRefl;
     uniform float uClip;
     uniform float uTime;
+    uniform vec3 uHead;
+    uniform vec3 uHeadDir;
     in vec4 vScreen;
     in vec3 vWorld;
     in vec3 vNormal;
@@ -145,6 +150,13 @@ const LIT_FS: str = """
       vec2 ab = vec2(-1.04, 1.04) * fit + q.zw;
       c += (albedo * (1.0 - metal) * irr * 1.35 + env * (f0 * ab.x + ab.y)) * (1.0 - 0.22 * uWet);
       c += albedo * vMat.z;
+      // The pickup's headlamps, as one spotlight falling on whatever is ahead.
+      vec3 away = vWorld - uHead;
+      float far = length(away);
+      vec3 ray = away / max(far, 0.001);
+      float cone = smoothstep(0.84, 0.97, dot(ray, uHeadDir));
+      float reach = (1.0 - smoothstep(14.0, 32.0, far)) / (1.0 + far * far * 0.006);
+      c += (albedo + 0.03) * vec3(1.0, 0.86, 0.62) * (cone * reach * max(dot(n, -ray), 0.18) * 2.2);
       c = fogMix(c, vWorld - uCam, uSun);
       vec3 shown = finish(c);
       // The wet road mirrors the city: a second render of it, rippled and pooled into puddles.
@@ -307,6 +319,8 @@ pub fn shader_source(prog: u32, stage: u32) -> str {
         s.push(if stage == 0 { RAIN_VS } else { RAIN_FS })
     } else if prog == PROG_SPRAY {
         s.push(if stage == 0 { SPRAY_VS } else { SPRAY_FS })
+    } else if prog == PROG_GLOW {
+        s.push(if stage == 0 { GLOW_VS } else { GLOW_FS })
     } else {
         s.push(if stage == 0 { HUD_VS } else { HUD_FS })
     }

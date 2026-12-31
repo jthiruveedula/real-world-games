@@ -8,7 +8,7 @@ GLSL source) is written in [Blood](https://github.com/anomalyco/blood) and
 compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 and replays its draw list on WebGL 2. There are no model, texture or audio files.
 
-Module size: **114.2 KB** (budget 300 KB). The page measures and
+Module size: **121.9 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Build
@@ -61,7 +61,7 @@ windows.
 | `src/vehicle` | pickup model, pose and tyre physics |
 | `src/city` | road loop, buildings, street furniture, marina, delivery round |
 | `src/traffic` | traffic cars, pedestrians, boats |
-| `src/weather` | sky, sun shadows, image-based lighting |
+| `src/weather` | sky, sun shadows, image-based lighting, rain and road mirror, tyre spray, lamp glow |
 | `host-shim` | the page and the JavaScript host |
 
 See [docs/LAYERS.md](docs/LAYERS.md) for how it was built up.
@@ -76,4 +76,5 @@ frame rate.
 
 ## Not verified
 
-Not tested on a physical phone or touchscreen, or in Safari or Firefox.
+Not tested on a physical phone or touchscreen, or in Safari or Firefox. There is no
+sound yet.

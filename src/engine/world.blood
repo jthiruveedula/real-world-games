@@ -37,6 +37,9 @@ pub struct World {
     was_rain: bool
     rain_id: u32
     spray_id: u32
+    glow_id: u32
+    car_glow_id: u32
+    braking: bool
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -62,8 +65,12 @@ pub fn world_new(seed: u32) -> World {
     extra.push(rain_mesh())
     let spray_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(spray_mesh())
+    let glow_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(city_glow_mesh())
+    let car_glow_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(car_glow_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, braking: false }
 }
 
 fn water_mesh() -> Mesh {
@@ -145,6 +152,7 @@ pub fn World.update(mut w: World, inp: Input) {
         w.backlog -= TICK
     }
     w.now = v
+    w.braking = c.back && v.u > 0.3
     w.car = car_pose(w.before, w.now, w.backlog / TICK)
     w.rig.follow(w.car, w.now.speed(), inp, touches.free, w.city.colliders)
 }
@@ -205,6 +213,22 @@ fn World.draw_solid(w: World, mut d: Draw, mut out: [f32], vp: M4, eye: V3, blen
     drawn + w.extra[17].triangles() + w.extra[18].triangles() + w.extra[19].triangles()
 }
 
+/// Halos and light pools, added on top of the solid picture without writing depth.
+fn World.draw_glow(w: World, mut d: Draw, mut out: [f32], vp: M4, eye: V3, nose: M4, clip: f32) {
+    d.state(mut out, true, false, 2, 0)
+    d.program(mut out, PROG_GLOW)
+    d.matrix(mut out, U_VP, vp)
+    d.vec3(mut out, U_CAM, eye)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(w.time, 600.0))
+    d.float(mut out, U_CLIP, clip)
+    d.vec4(mut out, U_TINT, lamp_gain(w.wet), tail_gain(w.braking), lamp_gain(w.wet), 1.0)
+    d.matrix(mut out, U_MODEL, m4_identity())
+    d.mesh(mut out, w.glow_id)
+    d.matrix(mut out, U_MODEL, nose)
+    d.mesh(mut out, w.car_glow_id)
+    d.matrix(mut out, U_MODEL, m4_identity())
+}
+
 pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     let cam = w.camera()
     let aspect = inp.width / std.f32.max(inp.height, 1.0)
@@ -242,6 +266,10 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 1.0)
     d.float(mut out, U_TIME, w.time)
     d.float(mut out, U_WET, w.wet)
+    let nose = w.car.body_matrix()
+    let forward = v3(std.f32.sin(w.car.yaw), -0.07, std.f32.cos(w.car.yaw)).norm()
+    d.vec3(mut out, U_HEAD, v3(w.car.pos.x + forward.x * 2.4, 1.05, w.car.pos.z + forward.z * 2.4))
+    d.vec3(mut out, U_HEAD_DIR, forward)
     if w.wet > 0.001 {
         // The city again, upside down below the road, for the wet-road mirror.
         let shrink = std.f32.min(1.0, MIRROR_MAX / std.f32.max(inp.width, inp.height))
@@ -252,7 +280,9 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
         d.pass(mut out, 2, (inp.width * shrink).to_u32_sat(), (inp.height * shrink).to_u32_sat())
         d.state(mut out, true, true, 0, 2)
         w.draw_solid(mut d, mut out, flipped, mirrored(cam.eye), blend)
+        w.draw_glow(mut d, mut out, flipped, mirrored(cam.eye), nose, MIRROR_CLIP)
     }
+    d.program(mut out, PROG_LIT)
     d.sampler(mut out, U_REFL, if w.wet > 0.001 { 2 } else { 1 })
     d.float(mut out, U_CLIP, -1000.0)
     d.pass(mut out, 0, 0, 0)
@@ -291,6 +321,8 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, U_MODEL, m4_yaw(stop, w.time * 0.6))
     d.mesh(mut out, MESH_BEACON)
     d.matrix(mut out, U_MODEL, m4_identity())
+    w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0)
+    drawn += w.extra[w.glow_id.to_u64() - MESH_EXTRA.to_u64()].triangles() + 8
     let spray = spray_strength(w.wet, w.now.speed())
     if spray > 0.001 {
         d.state(mut out, true, false, 1, 0)
