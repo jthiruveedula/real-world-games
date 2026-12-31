@@ -11,8 +11,6 @@
   const { instance } = await WebAssembly.instantiate(bytes, {});
   const x = instance.exports;
   if (x.__wasm_call_ctors) x.__wasm_call_ctors();
-  // A game for small children leaves the engine line off its play screen.
-  if (x.sim_quiet) document.getElementById('engine').hidden = true;
 
   const alloc = (n) => x.blood_alloc(n, 16) >>> 0;
   const scratch = alloc(65536);

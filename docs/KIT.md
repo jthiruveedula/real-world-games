@@ -415,7 +415,6 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_sound_info(out)` | `[voices, rate, loop flag per voice]` |
 | `sim_sound(id, out)` | Samples of one voice |
 | `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
-| `sim_quiet()` | Optional. Exporting it hides the "Engine: Blood" size line; the host never calls it |
 
 The module imports nothing. Exports take the box with
 `std.hot.try_box_take<World>(h)` and must put it back with
