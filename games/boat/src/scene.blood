@@ -22,7 +22,7 @@ fn tug_model(b: Boat) -> simkit.M4 {
 /// Where a passenger stands, from the tug's deck to the pier and back.
 fn World.kids(w: World, tug: simkit.M4, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     let g = w.game
-    let spots: [simkit.V3; 3] = [at(-1.35, 1.1, 2.5), at(1.35, 1.1, 2.3), at(0.0, 1.1, -3.7)]
+    let spots: [simkit.V3; 3] = [at(-1.4, 1.1, -3.1), at(1.4, 1.1, -3.3), at(0.0, 1.1, -4.6)]
     // The deck hand rides along all the time and waves.
     let wave: f32 = if calm { 0.0 } else { 0.12 * std.f32.abs(std.f32.sin(w.time * 3.0)) }
     put(mut d, mut out, tug.mul(simkit.m4_yaw(at(0.0, 1.45 + wave, 4.0), 0.0)), M_KID + 1)
@@ -37,8 +37,8 @@ fn World.kids(w: World, tug: simkit.M4, mut d: simkit.Draw, mut out: [f32], calm
             let pier_id = if g.phase == BOARD { g.from } else { g.to }
             let p = pier(pier_id)
             let way: f32 = if std.f32.cos(p.h) > 0.0 { 1.0 } else { -1.0 }
-            let ashore = if g.phase == BOARD { at(p.x + (k - 1.0) * 1.8 + 4.6 * (1.0 - std.f32.abs(k - 1.0)), 0.75, p.z - way * (7.0 - k)) } else { at(p.x + (k - 1.0) * 2.4, 0.9, p.z + way * 9.0) }
-            let s = if g.phase == BOARD { simkit.clampf((g.t - lag - 0.3) / 1.1, 0.0, 1.0) } else { simkit.clampf((g.t - lag - 0.4) / 1.1, 0.0, 1.0) }
+            let ashore = if g.phase == BOARD { at(p.x + (if i == 1 { 4.6 } else { -4.6 }), 0.75, p.z - way * (7.0 - 1.3 * k)) } else { at(p.x + (k - 1.0) * 2.4, 0.9, p.z + way * 9.0) }
+            let s = if g.phase == BOARD { simkit.clampf((g.t - lag - 0.9) / 1.0, 0.0, 1.0) } else { simkit.clampf((g.t - lag - 0.4) / 1.1, 0.0, 1.0) }
             let b = w.shown_boat()
             let aboard = at(b.x + spots[i].x * std.f32.cos(b.yaw) + spots[i].z * std.f32.sin(b.yaw), b.y + spots[i].y, b.z - spots[i].x * std.f32.sin(b.yaw) + spots[i].z * std.f32.cos(b.yaw))
             let from = if g.phase == BOARD { ashore } else { aboard }
@@ -138,7 +138,7 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     // Pennants show which way the wind blows.
     let wind_yaw = std.f32.atan2(g.env.wx, g.env.wz)
     let gusts = std.f32.sqrt(g.env.wx * g.env.wx + g.env.wz * g.env.wz)
-    let flags: [simkit.V3; 4] = [at(16.0, 1.0, -121.0), at(84.0, 1.6, 82.0), at(-68.0, 1.1, 101.0), at(36.0, 2.2, -8.0)]
+    let flags: [simkit.V3; 4] = [at(30.0, 1.0, -121.0), at(84.0, 1.6, 82.0), at(-68.0, 1.1, 101.0), at(36.0, 2.2, -8.0)]
     for i in 0..4 {
         let flap: f32 = if calm { 0.0 } else { 0.15 * std.f32.sin(w.time * (3.0 + gusts * 0.4) + i.to_f32()) }
         let yaw = if gusts > 0.1 { wind_yaw + flap } else { 0.6 }
@@ -162,8 +162,8 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         let cz: f32 = if home { -118.0 } else { b.z }
         let r = 9.0 + k * 2.3
         let a = t * (0.35 + 0.03 * k) + k * 1.9
-        let pos = at(cx + std.f32.sin(a) * r, 8.0 + std.f32.rem_euclid(k * 1.7, 5.0) + 0.8 * std.f32.sin(t * 0.9 + k), cz + std.f32.cos(a) * r)
-        let body = simkit.m4_yaw(pos, a + simkit.PI * 0.5)
+        let pos = at(cx + std.f32.sin(a) * r, 15.0 + std.f32.rem_euclid(k * 1.7, 5.0) + 0.8 * std.f32.sin(t * 0.9 + k), cz + std.f32.cos(a) * r)
+        let body = stretched(pos, a + simkit.PI * 0.5, 0.6, 0.6, 0.6)
         put(mut d, mut out, body, M_GULL)
         let flap = 0.45 * std.f32.sin(t * 6.0 + k * 2.1)
         let zero = at(0.0, 0.0, 0.0)
@@ -193,7 +193,7 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
                 let s = cycle / 0.55
                 let p = b.point(1.0 + s * 7.0 - k * 2.0, (if i % 2 == 0 { -1.0 } else { 1.0 }) * (6.0 + k * 1.3))
                 let zero = at(0.0, 0.0, 0.0)
-                let m = simkit.m4_yaw(at(p.x, -1.0 + std.f32.sin(s * simkit.PI) * 3.2, p.z), b.yaw).mul(simkit.m4_rot_x(zero, -std.f32.cos(s * simkit.PI) * 0.8))
+                let m = simkit.m4_yaw(at(p.x, -1.0 + std.f32.sin(s * simkit.PI) * 3.2, p.z), b.yaw + (if i % 2 == 0 { 0.9 } else { -0.9 })).mul(simkit.m4_rot_x(zero, -std.f32.cos(s * simkit.PI) * 0.8))
                 put(mut d, mut out, m, M_DOLPHIN)
             }
         }
@@ -282,7 +282,7 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
     let e = w.game.env
     d.vec4(mut out, U_WAVE, e.ph0, e.ph1, e.ph2, e.k)
-    let isle: Vec<simkit.V3> = [at(90.0, 96.0, 20.0), at(40.0, 0.0, 16.0), at(-30.0, 60.0, 11.0), at(140.0, -40.0, 28.0), at(-250.0, 40.0, 50.0), at(60.0, 250.0, 62.0), at(250.0, 130.0, 39.0), at(-120.0, -235.0, 45.0)]
+    let isle: Vec<simkit.V3> = [at(90.0, 96.0, 20.0), at(10.0, 14.0, 16.0), at(-30.0, 60.0, 11.0), at(140.0, -40.0, 28.0), at(-250.0, 40.0, 50.0), at(60.0, 250.0, 62.0), at(250.0, 130.0, 39.0), at(-120.0, -235.0, 45.0)]
     d.vec3s(mut out, U_ISLE, isle)
     let wake: Vec<simkit.V3> = []
     for i in 0..WAKE {

@@ -186,13 +186,37 @@ fn Game.pilot(mut g: Game, nudge: f32, round: Vec<Solid>) -> Helm {
     let sx = p.x - ax * 30.0
     let sz = p.z - az * 30.0
     let far = (p.x - g.boat.x) * (p.x - g.boat.x) + (p.z - g.boat.z) * (p.z - g.boat.z)
+    // Beside or behind the berth: come out round the fingers and line up again.
+    let along = (g.boat.x - p.x) * ax + (g.boat.z - p.z) * az
+    let across = (g.boat.x - p.x) * az - (g.boat.z - p.z) * ax
+    if std.f32.abs(across) > 3.6 && along > -11.0 && far < 1600.0 {
+        g.final_run = false
+        let side: f32 = if across > 0.0 { 15.0 } else { -15.0 }
+        let tx = p.x + az * side - ax * 24.0
+        let tz = p.z - ax * side - az * 24.0
+        let out = seek(g.boat, tx, tz, 2.5)
+        // The wind can pin her on a beach: a shove frees her.
+        if g.boat.speed(g.env) < 1.0 {
+            out.push.fx = simkit.clampf((tx - g.boat.x) * 9000.0, -160000.0, 160000.0)
+            out.push.fz = simkit.clampf((tz - g.boat.z) * 9000.0, -160000.0, 160000.0)
+        }
+        return out
+    }
     if !g.final_run && far > 1600.0 {
         let w = detour(g.boat, sx + az * nudge * 10.0, sz - ax * nudge * 10.0, round)
         if std.f32.abs(w.x - sx) > 11.0 || std.f32.abs(w.z - sz) > 11.0 || std.f32.abs(nudge) > 0.2 {
             return seek(g.boat, w.x, w.z, 3.5)
         }
     }
-    autopilot(g.boat, p, g.env, mut g.final_run)
+    let h = autopilot(g.boat, p, g.env, mut g.final_run)
+    // In front of the berth, a helping shove holds the line against wind and tide.
+    if along > -34.0 && along < 8.0 && std.f32.abs(across) < 10.0 {
+        let drift = g.boat.ground_x(g.env) * az - g.boat.ground_z(g.env) * ax
+        let f = simkit.clampf(-25000.0 * across - 90000.0 * drift, -200000.0, 200000.0)
+        h.push.fx += az * f
+        h.push.fz += -ax * f
+    }
+    h
 }
 
 /// The helm this step: the player's own, helped as much as the stage allows.
@@ -206,6 +230,13 @@ fn Game.helm(mut g: Game, c: Cmd) -> Helm {
     }
     let h = ahead(c.lever, c.wheel)
     let free = g.stage == 2 || g.passes >= 3
+    // Age 5-7: a finger on the berth itself and she brings herself in.
+    if g.stage == 2 && g.phase != HOOK && c.aim {
+        let goal = g.goal()
+        if (c.ax - goal.x) * (c.ax - goal.x) + (c.az - goal.z) * (c.az - goal.z) < 196.0 {
+            return g.pilot(0.0, round)
+        }
+    }
     if c.aim {
         let w = detour(g.boat, c.ax, c.az, round)
         let dx = c.ax - g.boat.x
@@ -232,7 +263,11 @@ fn Game.dock_help(g: Game, mut h: Helm, c: Cmd) {
     let p = pier(g.to)
     let dx = g.boat.x - p.x
     let dz = g.boat.z - p.z
-    if dx * dx + dz * dz < 144.0 && g.boat.speed(g.env) < 2.5 {
+    // Only from in front of the berth or inside it, never through a finger from the side.
+    let along = dx * std.f32.sin(p.h) + dz * std.f32.cos(p.h)
+    let across = dx * std.f32.cos(p.h) - dz * std.f32.sin(p.h)
+    let clear = std.f32.abs(across) < 3.0 || along < -10.0
+    if clear && dx * dx + dz * dz < 144.0 && g.boat.speed(g.env) < 2.5 {
         let share: f32 = if c.lever != 0.0 || c.aim { 0.35 } else { 1.0 }
         let err = -simkit.wrap_angle(p.h - g.boat.yaw)
         h.push.fx = (-30000.0 * dx - 80000.0 * g.boat.ground_x(g.env)) * share
@@ -263,7 +298,7 @@ pub fn Game.step(mut g: Game, c: Cmd) {
     }
     if g.phase == BOARD {
         g.drift()
-        if (g.t > 2.0 && (c.any || g.stage != 1)) || g.t > WAIT_TIME {
+        if (g.t > 2.8 && (c.any || g.stage != 1)) || g.t > WAIT_TIME {
             g.set_phase(FERRY)
             g.events = g.events | EV_HORN
         }

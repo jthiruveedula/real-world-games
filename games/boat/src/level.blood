@@ -20,7 +20,7 @@ pub fn pier(id: u32) -> Berth {
     } else if id == PIER_CARGO {
         Berth { x: -90.0, z: 90.0, h: 0.0 }
     } else {
-        Berth { x: 40.0, z: -22.0, h: 0.0 }
+        Berth { x: 10.0, z: -22.0, h: 0.0 }
     }
 }
 
@@ -28,7 +28,7 @@ pub fn pier(id: u32) -> Berth {
 pub fn islands() -> Vec<Solid> {
     let v: Vec<Solid> = []
     v.push(disc(90.0, 96.0, 18.0))
-    v.push(disc(40.0, 0.0, 14.0))
+    v.push(disc(10.0, 14.0, 14.0))
     v.push(disc(-30.0, 60.0, 10.0))
     v.push(disc(140.0, -40.0, 25.0))
     v

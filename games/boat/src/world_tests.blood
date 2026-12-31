@@ -1,0 +1,311 @@
+namespace boat
+
+// Headless checks of the boat's motion against the design numbers, and of every stage and level.
+
+fn calm_env() -> Env { env_new(0.0, 0.0, 0.0, 0.0, 0.0) }
+
+fn near(x: f32, want: f32, share: f32) -> bool { std.f32.abs(x - want) <= std.f32.abs(want) * share }
+
+/// Run one tug with a fixed lever and wheel for `seconds`.
+fn drive(mut b: Boat, mut e: Env, lever: f32, wheel: f32, seconds: f32) {
+    let n = (seconds * 120.0 + 0.5).to_u32_sat()
+    for i in 0..n {
+        e.tick()
+        b.step(lever, wheel, e, no_push())
+    }
+}
+
+fn far(b: Boat, x: f32, z: f32) -> f32 {
+    std.f32.sqrt((b.x - x) * (b.x - x) + (b.z - z) * (b.z - z))
+}
+
+test "flat water leaves the tug level" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = calm_env()
+    drive(mut b, mut e, 0.0, 0.0, 20.0)
+    assert(std.f32.abs(b.y) < 0.01)
+    assert(std.f32.abs(b.p) < 0.01)
+    assert(std.f32.abs(b.q) < 0.01)
+}
+
+test "full ahead gathers way slowly and tops out" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = calm_env()
+    drive(mut b, mut e, 1.0, 0.0, 10.0)
+    assert(near(b.u, 4.1, 0.1))
+    drive(mut b, mut e, 1.0, 0.0, 80.0)
+    assert(near(b.u, 5.3, 0.1))
+}
+
+test "she carries her way when the lever is stopped, and astern pulls her up" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = calm_env()
+    drive(mut b, mut e, 1.0, 0.0, 90.0)
+    let coast = b
+    let z = coast.z
+    let t: f32 = 0.0
+    while coast.u > 0.3 && t < 100.0 {
+        drive(mut coast, mut e, 0.0, 0.0, 0.1)
+        t += 0.1
+    }
+    assert(near(t, 36.0, 0.15))
+    assert(near(coast.z - z, 58.0, 0.15))
+    let stop = b
+    let z2 = stop.z
+    let s: f32 = 0.0
+    while stop.u > 0.0 && s < 40.0 {
+        drive(mut stop, mut e, -1.0, 0.0, 0.1)
+        s += 0.1
+    }
+    assert(near(s, 8.5, 0.15))
+    assert(near(stop.z - z2, 23.0, 0.15))
+}
+
+test "full wheel turns a wide, slow circle" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = calm_env()
+    drive(mut b, mut e, 1.0, 0.0, 60.0)
+    let t: f32 = 0.0
+    let ten: f32 = 0.0
+    let ninety: f32 = 0.0
+    let start = b.yaw
+    let turned: f32 = 0.0
+    let last = start
+    while ninety == 0.0 && t < 40.0 {
+        drive(mut b, mut e, 1.0, 1.0, 0.1)
+        t += 0.1
+        turned += std.f32.abs(simkit.wrap_angle(b.yaw - last))
+        last = b.yaw
+        if ten == 0.0 && turned > 0.1745 {
+            ten = t
+        }
+        if turned > 1.5708 {
+            ninety = t
+        }
+    }
+    assert(near(ten, 3.1, 0.15))
+    assert(near(ninety, 11.0, 0.15))
+    // Settle into the circle, then read its width from speed and rate of turn.
+    drive(mut b, mut e, 1.0, 1.0, 60.0)
+    assert(near(b.u, 3.5, 0.15))
+    assert(near(2.0 * b.u / std.f32.abs(b.r), 45.0, 0.15))
+}
+
+test "waves rock her gently" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = env_new(0.0, 0.0, 0.0, 0.0, 1.0)
+    let pitch: f32 = 0.0
+    let roll: f32 = 0.0
+    for i in 0..600 {
+        drive(mut b, mut e, 0.0, 0.0, 0.1)
+        pitch = std.f32.max(pitch, std.f32.abs(b.p))
+        roll = std.f32.max(roll, std.f32.abs(b.q))
+    }
+    assert(pitch > 0.03 && pitch < 0.115)
+    assert(roll > 0.045 && roll < 0.115)
+}
+
+test "a beam wind and a current carry her off" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = env_new(10.0, 0.0, 0.0, 0.0, 0.0)
+    drive(mut b, mut e, 0.0, 0.0, 60.0)
+    let x = b.x
+    let z = b.z
+    drive(mut b, mut e, 0.0, 0.0, 10.0)
+    assert(near(far(b, x, z) / 10.0, 0.28, 0.2))
+    let c = boat_at(0.0, 0.0, 0.0)
+    let tide = env_new(0.0, 0.0, 0.6, 0.0, 0.0)
+    drive(mut c, mut tide, 0.0, 0.0, 30.0)
+    assert(near(far(c, 0.0, 0.0), 18.0, 0.15))
+}
+
+test "a tow follows, stretches the rope and does not run into the tug" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let s = ship_at(0.0, -33.0, 0.0, 1.0)
+    s.hooked = true
+    let e = calm_env()
+    let most: f32 = 0.0
+    for i in 0..14400 {
+        let pull = s.step(b, e, no_push())
+        b.step(1.0, 0.0, e, pull)
+        most = std.f32.max(most, s.tension)
+    }
+    assert(near(b.u, 2.9, 0.15))
+    let tail = b.point(-TOW_AFT, 0.0)
+    let bow = s.bow()
+    let rope = std.f32.sqrt((tail.x - bow.x) * (tail.x - bow.x) + (tail.z - bow.z) * (tail.z - bow.z))
+    assert(near(rope, 19.4, 0.15))
+    assert(near(most, 39000.0, 0.2))
+    assert(s.tension > 20000.0 && s.tension < 35000.0)
+    let least: f32 = 1000.0
+    for i in 0..14400 {
+        let pull = s.step(b, e, no_push())
+        b.step(0.0, 0.0, e, pull)
+        least = std.f32.min(least, far(b, s.x, s.z))
+    }
+    assert(least > 18.0)
+}
+
+/// Steer by the autopilot until docked. Returns the seconds taken, or `limit`.
+fn dock_from(x: f32, z: f32, yaw: f32, to: Berth, wind: f32, tide: f32, limit: f32) -> f32 {
+    let b = boat_at(x, z, yaw)
+    let e = env_new(wind, 0.0, 0.0, tide, 0.3)
+    let last = false
+    let t: f32 = 0.0
+    let held: f32 = 0.0
+    while t < limit {
+        e.tick()
+        let h = autopilot(b, to, e, mut last)
+        b.step(h.lever, h.wheel, e, h.push)
+        t += DT
+        held = if berthed(b, to, e, 0.6, 0.35) { held + DT } else { 0.0 }
+        if held > 1.5 {
+            return t
+        }
+    }
+    limit
+}
+
+test "the autopilot docks in open water" {
+    let t = dock_from(0.0, -60.0, 0.0, Berth { x: 20.0, z: 30.0, h: 0.0 }, 0.0, 0.0, 90.0)
+    assert(t < 60.0)
+    assert(dock_from(-20.0, -50.0, 1.5, Berth { x: 0.0, z: 30.0, h: 0.0 }, 10.0, 0.6, 120.0) < 90.0)
+    assert(dock_from(25.0, -40.0, -2.0, Berth { x: 0.0, z: 30.0, h: 0.0 }, 10.0, 0.6, 120.0) < 90.0)
+    assert(dock_from(0.0, -30.0, 3.0, Berth { x: 0.0, z: 30.0, h: 0.0 }, 10.0, 0.6, 120.0) < 90.0)
+}
+
+test "a fender gives and pushes back softly" {
+    let b = boat_at(0.0, -20.0, 0.0)
+    let e = calm_env()
+    b.u = 1.0
+    let wall: Vec<Solid> = []
+    wall.push(slab(-20.0, -13.0, 20.0, -5.0))
+    let deep: f32 = 0.0
+    let back: f32 = 0.0
+    for i in 0..960 {
+        let push = fenders(b, e, wall)
+        b.step(0.0, 0.0, e, push)
+        deep = std.f32.max(deep, b.z + 6.0 + 13.0)
+        back = std.f32.min(back, b.u)
+    }
+    assert(deep > 0.1 && deep < 0.45)
+    assert(back < -0.05 && back > -0.45)
+}
+
+/// Play the game with a helper at the controls until the phase is `want`. Returns the seconds used.
+fn play(mut g: Game, c: Cmd, want: u32, limit: f32) -> f32 {
+    let t: f32 = 0.0
+    while g.phase != want && t < limit {
+        g.step(c)
+        g.events = 0
+        t += DT
+    }
+    t
+}
+
+fn press() -> Cmd {
+    let c = no_cmd()
+    c.any = true
+    c
+}
+
+/// Ferry, cheer, back out, hook and tow on one level at age 2-4.
+fn whole_level(n: u32) {
+    let g = game_new()
+    g.pick_level(n)
+    let c = press()
+    play(mut g, c, CHEER, 200.0)
+    assert(g.phase == CHEER)
+    if n >= TOP_LEVEL {
+        play(mut g, c, BOARD, 30.0)
+        play(mut g, c, CHEER, 300.0)
+        assert(g.phase == CHEER)
+    }
+    play(mut g, c, HOOK, 30.0)
+    assert(g.phase == HOOK)
+    play(mut g, c, TOW, 200.0)
+    assert(g.phase == TOW)
+    play(mut g, c, CHEER, 300.0)
+    assert(g.phase == CHEER)
+    assert(g.towed)
+    play(mut g, c, DEPART, 30.0)
+    assert(g.level == if n < TOP_LEVEL { n + 1 } else { TOP_LEVEL })
+}
+
+test "levels 1 to 3 play through" {
+    whole_level(1)
+    whole_level(2)
+    whole_level(3)
+}
+
+test "levels 4 to 6 play through" {
+    whole_level(4)
+    whole_level(5)
+    whole_level(6)
+}
+
+test "levels 7 and 8 play through" {
+    whole_level(7)
+    whole_level(8)
+}
+
+test "levels 9 and 10 play through" {
+    whole_level(9)
+    whole_level(10)
+}
+
+test "age 5-7 reaches the islet by holding the water there" {
+    let g = game_new()
+    g.stage = 2
+    let c = press()
+    let p = pier(PIER_ISLET)
+    c.aim = true
+    c.ax = p.x
+    c.az = p.z - 30.0
+    play(mut g, c, FERRY, 20.0)
+    for i in 0..3600 {
+        g.step(c)
+    }
+    c.az = p.z
+    play(mut g, c, CHEER, 90.0)
+    assert(g.phase == CHEER)
+}
+
+test "age 8 and up is not helped along on its own" {
+    let g = game_new()
+    g.stage = 3
+    let c = press()
+    play(mut g, c, FERRY, 20.0)
+    for i in 0..2400 {
+        g.step(no_cmd())
+    }
+    assert(g.phase == FERRY)
+}
+
+test "reset returns to the pier and unhook lets the ship go" {
+    let g = game_new()
+    let c = press()
+    play(mut g, c, TOW, 500.0)
+    assert(g.ship.hooked)
+    g.unhook()
+    assert(g.phase == HOOK)
+    assert(!g.ship.hooked)
+    g.reset()
+    assert(g.phase == HOOK)
+}
+
+fn fits(width: f32, height: f32) {
+    for stage in 1..4 {
+        let s = stage.to_u32()
+        assert(simkit.pads_fit(pads_for(s, false, false), width, height))
+        assert(simkit.pads_fit(pads_for(s, true, false), width, height))
+        assert(simkit.pads_fit(pads_for(s, false, true), width, height))
+    }
+}
+
+test "every set of buttons fits the four screens" {
+    fits(375.0, 667.0)
+    fits(667.0, 375.0)
+    fits(768.0, 1024.0)
+    fits(1280.0, 720.0)
+}

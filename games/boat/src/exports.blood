@@ -94,7 +94,7 @@ fn hud_text(g: Game, picker: bool, touch: bool) -> str {
     s.push(number(g.level))
     s.push("\n")
     let near = g.hold > 0.0
-    let tip = if near { "Lovely. Hold it there..." } else if g.stage == 1 { if touch { "Hold the screen to help steer" } else { "Press a key or click to go" } } else if g.stage == 2 { if touch { "Hold your finger on the water" } else { "Click and hold the water, or use the arrows" } } else if touch { "Work the wheel and the lever. Come in slowly" } else { "Up and Down engine, Left and Right wheel. Come in slowly" }
+    let tip = if near { "Lovely. Hold it there..." } else if g.stage == 1 && g.phase == BOARD { if touch { "Touch the screen to go" } else { "Press a key or click to go" } } else if g.stage == 1 { if touch { "Hold left or right to help steer" } else { "Left and Right help steer" } } else if g.stage == 2 { if touch { "Hold your finger on the water" } else { "Click and hold the water, or use the arrows" } } else if touch { "Work the wheel and the lever. Come in slowly" } else { "Up and Down engine, Left and Right wheel. Come in slowly" }
     s.push(tip)
     s
 }

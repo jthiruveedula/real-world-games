@@ -244,6 +244,10 @@ fn World.command(mut w: World, inp: simkit.Input, free: u64) -> Cmd {
             }
         }
     }
+    // Age 2-4: a finger left or right of the middle leans the autopilot that way.
+    if w.game.stage == 1 && free != simkit.NO_POINTER {
+        turning = simkit.clampf((inp.px[free] / inp.width - 0.5) * 3.0, -1.0, 1.0)
+    }
     if keys.left {
         turning = -1.0
     }
