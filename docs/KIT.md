@@ -7,10 +7,34 @@
 workspace.blood     Workspace { members: ["kit", "games/harbour", "games/sample"] }
 kit/                package simkit: generic maths, meshes, drawing, sound
 games/harbour/      Harbour Run
-games/sample/       the smallest complete game: copy this
+games/sample/       a small complete game: copy this
 host-shim/          the page and the JavaScript host
 build.sh            ./build.sh <game>  writes build/<game>/index.html
 ```
+
+## Before you start
+
+| Need | Note |
+| --- | --- |
+| Blood **0.0.28** | `blood --version` must say exactly this; it lives in `~/.blood/bin` |
+| Node.js | Packing and tests; tested with 26 |
+| `clang` | The macOS system one, given to Blood as `BLOOD_CC` |
+| `wasm-ld` | From LLVM or wasi-sdk, given as `BLOOD_WASM_LD` or found on `PATH` |
+
+`.tools/` (the local copy of wasi-sdk) is **not in git**. A fresh clone or worktree
+does not have it, so point `BLOOD_WASM_LD` at a `wasm-ld` that exists. `build.sh`
+picks up `.tools/wasi/bin/wasm-ld` by itself when the folder is there; `blood`
+run by hand does not.
+
+```sh
+export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=/usr/bin/clang
+export BLOOD_WASM_LD=/path/to/wasm-ld
+./build.sh sample
+python3 -m http.server 4193 --bind 127.0.0.1 -d build   # any free port
+```
+
+Then open `http://127.0.0.1:4193/sample/`. Give each server its own port when more
+than one person is building.
 
 ## Start a new game
 
@@ -19,18 +43,19 @@ For a game called `boats`:
 1. `cp -R games/sample games/boats`
 2. In `games/boats/package.blood` set `name: "boats"`. Keep the `simkit`
    dependency and the `ffi.symbols` list.
-3. In both files under `games/boats/src` change `namespace sample` to
+3. In every `.blood` file under `games/boats/src` change `namespace sample` to
    `namespace boats`.
 4. Add `"games/boats"` to `members` in `workspace.blood`.
-5. Change `sim_title`, `sim_help` and `sim_hud` in `exports.blood`.
+5. Change `sim_title`, `sim_help` and `sim_hud` in `exports.blood`, and `pads`
+   and `look` in `world.blood`.
 6. `./build.sh boats`, then serve `build/` and open `/boats/`.
 
 Folder name and package name must match: `build.sh` uses one word for both.
 
-Run Blood from the repository root, never from inside a package:
+Run Blood from the repository root, never from inside a package, with the
+environment above:
 
 ```sh
-export PATH="$HOME/.blood/bin:$PATH" BLOOD_CC=/usr/bin/clang
 blood load .
 blood check boats
 blood test
@@ -38,10 +63,15 @@ blood test
 
 `sample/src/world.blood` is the game loop to copy:
 
+- `pads` and `look` declare the game's buttons and its sky.
 - `world_new` builds every mesh once and keeps the list.
-- `update(inp)` reads touches, merges them with the keys, runs physics in fixed
-  ticks, moves the camera and sets sound levels.
+- `update(inp)` reads the buttons, merges them with the keys, runs physics in
+  fixed ticks, moves the camera, picks the pressed spot and sets the sounds.
 - `render(inp, out)` blends the two newest ticks and writes the draw list.
+
+The sample shows own buttons with labels and keys, its own look, its own shader
+program and uniform, a one-shot horn and three tests. Harbour uses the older
+fixed driving buttons; a new game should use pads.
 
 ## Conventions
 
@@ -109,7 +139,7 @@ called on the value: `m.block(...)`, `d.mesh(...)`.
 | --- | --- |
 | `INPUT_FLOATS` | Size of the input block, 32 |
 | `read_input(raw)` | Decode the host's block into `Input` |
-| `Input` | `dt, width, height, pixels_wide, pixels_high, calm, touch, keys, camera_key, reset_key, rain_key, mute_key, px, py` |
+| `Input` | `dt, width, height, pixels_wide, pixels_high, calm, touch, keys, camera_key, reset_key, rain_key, mute_key, px, py, codes` (DOM codes of the held keys) |
 | `Controls`, `no_controls()` | `throttle, back, left, right, handbrake` |
 | `BTN_LEFT, BTN_RIGHT, BTN_GAS, BTN_BRAKE, BTN_DRIFT, BTN_CAMERA, BTN_RESET, BTN_RAIN` | Button numbers 0..7 |
 | `ALL_BUTTONS` | Mask with all eight |
@@ -120,11 +150,71 @@ called on the value: `m.block(...)`, `d.mesh(...)`.
 | `with_buttons(keys, held)` | Keys plus held driving buttons |
 | `hud_begin(d, out)` | Start the flat overlay |
 | `draw_pointer(d, out, inp, bearing, disc, arrow)` | Arrow towards a goal |
-| `draw_buttons(d, out, inp, held, shown, disc, arrow)` | The touch buttons |
+| `draw_buttons(d, out, inp, held, shown, disc, arrow)` | The fixed driving buttons |
+| `mark(d, out, inp, mesh, x, y, r, turn)` | Draw a flat mesh at a screen spot |
 
-A game picks its buttons with a mask, for example
-`(1 << simkit.BTN_LEFT) | (1 << simkit.BTN_GAS)`, and passes the same mask to
-`read_touches` and `draw_buttons`.
+The `BTN_*` set is the fixed driving layout Harbour Run uses: pick buttons with a
+mask such as `(1 << simkit.BTN_LEFT) | (1 << simkit.BTN_GAS)` and pass the same
+mask to `read_touches` and `draw_buttons`. Anything else should use pads.
+
+### Your own buttons (`pads.blood`)
+
+Declare them once; the kit lays them out, reads them, draws the discs and names
+them. They show on every screen, desktop included.
+
+```blood
+pub fn pads() -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    //            id        label   place                size              hold   key
+    all.push(simkit.pad(PAD_GO, "Go", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 72))
+    all
+}
+```
+
+| Part | Meaning |
+| --- | --- |
+| `id` | 0..31, the bit this button sets. Unique per game |
+| `label` | Written over the disc by the host, at 16px or more. Keep it short |
+| `place` | `PAD_LOW_LEFT`, `PAD_LOW_MID`, `PAD_LOW_RIGHT`, `PAD_TOP_RIGHT` |
+| `size` | Radius wanted: `PAD_BIG` 44, `PAD_MEDIUM` 36, `PAD_SMALL` 30. Shrinks to fit, never below `PAD_LEAST` 22 |
+| `hold` | True: read it from `held`. False: read it from `pressed` |
+| `key` | A DOM key code that does the same, or 0 |
+
+In `update`:
+
+```blood
+let touch = simkit.read_pads(all, inp, w.down)
+w.down = touch.down                       // keep it: it finds the press edge
+if (touch.held & (1 << PAD_GO)) != 0 { ... }      // every frame while down
+if (touch.pressed & (1 << PAD_HORN)) != 0 { ... } // one frame per press
+```
+
+`touch.free` is the first finger or mouse on no button, or `NO_POINTER`.
+
+In `render`, after `hud_begin`, call
+`simkit.draw_pads(mut d, mut out, inp, pads(), w.down, MESH_DISC)`. For the labels,
+export `sim_labels` and list it in `ffi.symbols`:
+
+```blood
+@export("sim_labels")
+pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
+    simkit.copy_text(simkit.label_lines(pads(), width, height), mut out)
+}
+```
+
+- `pads_fit(pads, width, height)` is true when every disc is at least 44px across,
+  on screen and clear of the others. Test it at 375x667, 667x375, 768x1024 and
+  1280x720, as `sample` does. Too many buttons will not fit: ask the test.
+- `pad_layout(pads, width, height)` gives the discs if you want to draw on them.
+- The bottom 46px are left for the host. Bottom groups stay in the lower part of
+  the screen.
+- A pad's `key` does not stop the kit's own meaning of that key. Avoid W, A, S, D,
+  the arrows, Space and M unless you want both.
+- A pad key also counts while the mouse or a finger is down; the two merge.
+- A stage or level picker is a set of tap pads shown while choosing: give
+  `read_pads`, `draw_pads` and `label_lines` the list for the current screen
+  (`sim_labels` gets the world handle, so it can look).
 
 ### Fixed step (`step.blood`)
 
@@ -179,6 +269,51 @@ orbit_back, orbit_rise, block, fov`.
 | `draw_rain(d, out, vp, eye, time, wet, mesh)` | Falling rain |
 
 `out` is always passed as `mut out`, and the writer as `mut d`.
+
+### Your own look (`look.blood`)
+
+`Look` holds what makes a game's day its own. Start from `day()` or `evening()`
+(Harbour's), change fields, and return it from one function:
+
+```blood
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.45, 0.72, 0.53)
+    l.sunlight = simkit.v3(1.0, 0.96, 0.88)
+    l.haze = 0.0016
+    l
+}
+```
+
+| Fields | Meaning |
+| --- | --- |
+| `sun`, `sunlight` | Direction to the sun, and its colour and strength |
+| `zenith, mid, horizon, sunward, halo, ground, disc` | Sky colours |
+| `cloud, cloud_sunlit, clouds` | Cloud colours and amount |
+| `haze` | Fog density |
+| `exposure, contrast, saturation, vignette` | Final grade |
+| `bloom, bloom_from` | Glow strength and where it starts |
+| `focus_x, focus_y, shadow_half` | Where the sharp middle sits; half width of the shadow area in metres |
+
+Use the `_with` form of each call, **all of them**, or the sky and the light will
+disagree:
+
+| Instead of | Call |
+| --- | --- |
+| `shader_source(prog, stage, room)` | `shader_source_with(prog, stage, room, look)` |
+| `shadow_matrix(centre)` | `shadow_matrix_with(look, centre)` |
+| `lit_begin(d, out, ...)` | `lit_begin_with(d, out, look, light, harmonics, time, wet)` |
+| `draw_sky(d, out, ...)` | `draw_sky_with(d, out, look, cam, fovy, aspect, time, wet, screen)` |
+| `draw_post(d, out, ...)` | `draw_post_with(d, out, look, wide, high, blur, screen)` |
+| `sky_harmonics()` | `sky_harmonics_with(look)` |
+| `env_level(level, out)` | `env_level_with(look, level, out)` |
+
+`sky_glsl(look)` is `skyColour` and fog for a shader written from scratch.
+
+**Optional effects.** Rain: pass `wet` 0.0 and do not call `mirror_pass` or
+`draw_rain`. Motion blur: pass `no_smear()`. Beam, spray, glow and headlamps:
+do not call them (headlamps are dark unless a game sets `U_HEAD`); use
+`NO_ROOM` for no lit windows.
 
 ### Sky, light, shadow (`sky.blood`, `ibl.blood`, `shadow.blood`)
 
@@ -244,12 +379,11 @@ orbit_back, orbit_rise, block, fov`.
 | `hiss(length, low, high, seed)` | Filtered noise |
 | `engine_voice()`, `squeal_voice()`, `rain_voice()`, `sea_voice()`, `chime_voice()` | Ready-made sounds |
 | `MASTER` | Overall volume, 0.8 |
-| `Mixer`, `mixer_new(voices)` | Levels for each voice |
+| `Mixer`, `mixer_new(loops)` | Levels for each voice; `loops` is one flag per id |
 | `mixer.key(pressed)` | Mute toggle on key press |
 | `mixer.voice(id, gain, rate)` | Set a voice's loudness and speed |
+| `mixer.shot(id, start)` | Start one-shot voice `id` this frame, or not; call every frame |
 | `mixer.write(out)`, `mixer.label()` | Send to the host; button text |
-
-Set `mixer.ring = true` for one frame to play every non-looping voice once.
 
 ### Host helpers (`host.blood`)
 
@@ -277,9 +411,10 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_hud(h, touch, out)` | Overlay text (256 bytes); first line is the large one |
 | `sim_env(level, out)` | One sky mip level; 0 floats past the last |
 | `sim_sound_label(h, out)` | Sound button text |
-| `sim_mix(h, out)` | `[master, gain, rate, ..., ring]` |
+| `sim_mix(h, out)` | `[master, (gain, rate) per voice, a start flag per one-shot in id order]` |
 | `sim_sound_info(out)` | `[voices, rate, loop flag per voice]` |
 | `sim_sound(id, out)` | Samples of one voice |
+| `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
 
 The module imports nothing. Exports take the box with
 `std.hot.try_box_take<World>(h)` and must put it back with
@@ -304,9 +439,10 @@ Keys are DOM key codes:
 | 84 (T) | `rain_key` |
 | 77 (M) | `mute_key`; the sound button also sends it |
 
-The `_key` flags are true for as long as the key is held. Keep last frame's value
-and act on the change, as `sample` does for the camera. A new key needs a change
-in `input.blood`.
+The `_key` flags and `inp.codes` are true for as long as the key is held. To act
+once per press, give the key to a tap pad, or keep last frame's value and act on
+the change. Any other key: give it to a pad, or look in `inp.codes`. A tap shorter
+than a frame is still seen once.
 
 ## Draw list
 
@@ -321,16 +457,19 @@ A flat list of floats:
 | `5, depth, write, blend, cull` | State |
 | `0` | End |
 
-Keep this order each frame. Harbour uses all of it; `sample` leaves out 2, 5 and 6.
+Keep this order each frame. Harbour uses all of it; `sample` leaves out 2 and 6,
+and draws its own-program mesh at 3.
 
 1. `shadow_pass`, then every caster.
 2. `lit_begin`, then `mirror_pass` and the reflected scene (only when wet).
-3. `scene_pass`, camera uniforms, solid meshes.
+3. `scene_pass`, camera uniforms, solid meshes. Then `own_begin` and your own
+   solid meshes, so the sky is not painted where they are.
 4. `draw_sky`, so covered pixels are skipped.
-5. See-through things: your own programs, markers.
+5. See-through things: your own programs, markers, water; farthest first, depth
+   test on and depth write off.
 6. Additive effects: glow, beam, spray, rain.
 7. `draw_post`.
-8. `hud_begin`, `draw_pointer`, `draw_buttons`.
+8. `hud_begin`, `draw_pointer`, `draw_buttons` or `draw_pads`.
 
 `scene_pass` must run even when dry: it points the reflection sampler at a unit
 that does not clash with the shadow sampler. WebGL refuses to draw when two
@@ -343,30 +482,66 @@ sampler types share a unit.
   (`roughness, metalness, glow`). A material glow below -0.5 marks a window;
   its seed is `-glow - 1` and the game's `room` function paints what is behind it.
 - Uniform names start with `u`, varyings with `v`, attributes with `a`.
-- A uniform must be one of `UNIFORMS`. The host looks up only those names.
+- The host looks up only the names `sim_uniforms` returns.
 
 ### Add your own program
 
-`PROG_OWN` (3) is free in every game. In the game:
+`PROG_OWN` (3) is free in every game. `own_shader` gives it the kit's mesh vertex
+shader, the sky, fog, sunlight and shadows; you write your uniforms and `main`:
 
 ```blood
-pub const PROG_WATER: u32 = simkit.PROG_OWN
-
-pub fn shader_source(prog: u32, stage: u32) -> str {
-    if prog != PROG_WATER {
-        return simkit.shader_source(prog, stage, simkit.NO_ROOM)
+pub const RING_BODY: str = """
+    uniform float uPulse;
+    void main() {
+      vec3 n = normalize(vNormal);
+      vec3 c = shade(vColour * uPulse, n);
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), 1.0);
     }
-    let s = ""
-    s.push(simkit.HEAD)
-    s.push(if stage == 0 { WATER_VS } else { WATER_FS })
-    s
-}
+"""
 ```
 
-Call it from `sim_shader`. For a second program, use numbers from
-`simkit.PROG_COUNT` upwards and return the larger count from
-`sim_program_count`. No game does this yet. A new uniform name means editing
-`UNIFORMS` and adding a `U_*` slot in the kit.
+```blood
+// sim_shader
+let text = if prog == simkit.PROG_OWN {
+    simkit.own_shader(stage, RING_BODY, look())
+} else {
+    simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look())
+}
+
+// render: once a frame, then your uniforms and meshes
+simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
+d.float(mut out, U_PULSE, pulse)
+d.mesh(mut out, MESH_RING)
+```
+
+Inside `main` you have `vWorld, vNormal, vColour, vMat, vScreen`, the uniforms
+`uCam, uSun, uTint, uSH, uTime`, and `shade(albedo, n)` and `sunlight(world, n)`.
+Set `U_MODEL` before a mesh that moves. A program that moves vertices (a water
+surface, say) writes its own vertex shader instead: start from `MESH_VS`, build
+the text with `HEAD`, `sky_glsl(look)` and `OWN_LIGHT_GLSL`. `own_shader`'s shadow
+pass is the kit's, so moved vertices do not move their shadows.
+
+For more programs, use numbers from `simkit.PROG_COUNT` upwards and return the
+larger count from `sim_program_count`. No game does this yet.
+
+### Add your own uniform
+
+**Never edit `UNIFORMS` in the kit.** Every game would fight for slot 25 and
+Harbour's comparison test would fail. Return the kit's names followed by yours,
+and number yours from `simkit.UNIFORM_COUNT` (25) in the same order:
+
+```blood
+const U_PULSE: u32 = simkit.UNIFORM_COUNT          // 25
+const U_WAVE: u32 = simkit.UNIFORM_COUNT + 1       // 26
+
+@export("sim_uniforms")
+pub fn export_uniforms(mut out: [u8]) -> u32 {
+    let names = ""
+    names.push(simkit.UNIFORMS)
+    names.push(" uPulse uWave")
+    simkit.copy_text(names, mut out)
+}
+```
 
 ### Add a mesh
 
@@ -380,10 +555,31 @@ with `U_MODEL`, not by rebuilding.
    `time_of`, `wave` and `hiss`. Call `normalise`, and `seamless` for loops.
 2. Return it from `sim_sound` for its id.
 3. Add its loop flag to `sim_sound_info`.
-4. Raise the count in `mixer_new` and set its level with `mixer.voice`.
+4. Set its level and speed each frame with `mix.voice(id, gain, rate)`; for a
+   one-shot also call `mix.shot(id, condition)`.
 
-The ids, the flag list and the mixer count must agree. Browsers start sound only
-after a key press or touch.
+Keep one list of loop flags and give it to both `mixer_new` and `sound_info`, and
+dispatch `sim_sound` by id, as `sample/src/sounds.blood` does:
+
+```blood
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, false]   // 0 engine loops, 1 horn plays once
+    loops
+}
+```
+
+`shot` starts that voice from the top when its condition is true, so the
+condition must hold for one frame only: a pad's `pressed` bit, or a change you
+detect against last frame's state. Call it every frame, true or false. Each
+one-shot has its own flag, so one does not set off the others. Browsers start
+sound only after a key press or touch.
+
+### Pick a spot in the world (`pick.blood`)
+
+`pick_ground(cam, fovy, inp, px, py, ground, far)` returns where the ray through a
+screen spot meets the flat plane `y = ground`, or nothing if it misses or is
+farther than `far`. Use the same `cam` and `fovy` you draw with. For a press
+rather than a hold, act when `touch.free` appears and was not there last frame.
 
 ## Limits
 
@@ -393,11 +589,13 @@ after a key press or touch.
 | Module | under 300 KB; `build.sh` fails above it |
 | Shader or uniform text | 65536 bytes |
 | Title, help | 512 bytes |
-| HUD and button text | 256 bytes |
+| HUD and sound button text | 256 bytes |
+| Pad labels | 2048 bytes |
+| Pads | ids 0..31; fewer fit on a phone |
 | Keys, pointers | 8 and 5 |
 | Voices | 31 (`sim_mix` reads 64 floats) |
 | Meshes | no fixed number |
-| Uniform slots | 25 today; all named in `UNIFORMS` |
+| Uniform slots | 0..24 are the kit's; yours start at 25 |
 | Fragment uniform vectors | set by the device; WebGL 2 guarantees 224 |
 
 ## Blood pitfalls
@@ -413,6 +611,19 @@ after a key press or touch.
 
 ## Tests
 
+Put a game's tests in `games/<id>/src/<name>_tests.blood`, in the game's
+namespace; `blood test` from the root runs every member's tests. See
+`sample/src/world_tests.blood`:
+
+```blood
+namespace sample
+
+test "the toy stays on the ground" {
+    ...
+    assert(...)
+}
+```
+
 ```sh
 blood test
 ./build.sh && node --test tests/wasm.test.mjs
@@ -422,6 +633,13 @@ node tests/same.mjs before.wasm [after.wasm]   # Harbour Run behaves identically
 For a change to the kit that should not change Harbour Run, build the old module
 first, keep it, and compare with `tests/same.mjs`. It checks shaders, meshes, sky,
 sounds and 6000 frames of draw list, HUD text and mix, value for value.
+
+Not in the kit, so build it in your game if you need it: saved progress, more
+than one driven body, water, heightfield terrain.
+
+`draw_pointer` draws its arrow at the top centre; the text panel is kept clear of
+it. A game with top-right pads sizes the panel to those pads instead, so check the
+arrow on a narrow screen if you use both.
 
 Children from 2 to 15 play these games. No losing, no countdowns, no one gets
 hurt. No model, texture or audio files.
