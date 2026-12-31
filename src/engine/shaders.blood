@@ -8,7 +8,8 @@ pub const PROG_SKY: u32 = 2
 pub const PROG_WATER: u32 = 3
 pub const PROG_HUD: u32 = 4
 pub const PROG_RAIN: u32 = 5
-pub const PROG_COUNT: u32 = 6
+pub const PROG_SPRAY: u32 = 6
+pub const PROG_COUNT: u32 = 7
 
 pub const U_VP: u32 = 0
 pub const U_MODEL: u32 = 1
@@ -28,9 +29,11 @@ pub const U_ROT: u32 = 14
 pub const U_REFL: u32 = 15
 pub const U_CLIP: u32 = 16
 pub const U_WET: u32 = 17
+pub const U_VEL: u32 = 18
+pub const U_AXLE: u32 = 19
 
 /// Names in the order of the `U_*` slots above.
-pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet"
+pub const UNIFORMS: str = "uVP uModel uCam uSun uShadowMat uShadow uTime uRight uUp uFwd uTint uSH uEnv uHud uRot uRefl uClip uWet uVel uAxle"
 
 const HEAD: str = """
     #version 300 es
@@ -302,6 +305,8 @@ pub fn shader_source(prog: u32, stage: u32) -> str {
         }
     } else if prog == PROG_RAIN {
         s.push(if stage == 0 { RAIN_VS } else { RAIN_FS })
+    } else if prog == PROG_SPRAY {
+        s.push(if stage == 0 { SPRAY_VS } else { SPRAY_FS })
     } else {
         s.push(if stage == 0 { HUD_VS } else { HUD_FS })
     }

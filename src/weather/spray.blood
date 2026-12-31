@@ -1,0 +1,77 @@
+namespace harbour
+
+// Tyre spray. Every particle is worked out on the GPU from its seed and the clock,
+// so the only thing sent each frame is the truck's pose and how hard it is spraying.
+
+/// Particles thrown by each rear tyre.
+pub const SPRAY_PER_WHEEL: u32 = 260
+
+/// How hard the rear tyres spray: nothing when dry or crawling, full from about 50 km/h.
+pub fn spray_strength(wet: f32, speed: f32) -> f32 {
+    wet * clampf((speed - 1.5) / 12.0, 0.0, 1.0)
+}
+
+/// One quad per particle: position is the corner, normal the random seed, red the tyre (-1 or 1).
+pub fn spray_mesh() -> Mesh {
+    let m = mesh_new()
+    let r = rng_seed(77)
+    for side in 0..2 {
+        let tyre = paint(if side == 0 { -1.0 } else { 1.0 }, 0.0, 0.0)
+        for i in 0..SPRAY_PER_WHEEL {
+            let seed = v3(r.unit(), r.unit(), r.unit())
+            let a = v3(-1.0, -1.0, 0.0)
+            let b = v3(1.0, -1.0, 0.0)
+            let c = v3(1.0, 1.0, 0.0)
+            let d = v3(-1.0, 1.0, 0.0)
+            m.vert(a, seed, tyre)
+            m.vert(b, seed, tyre)
+            m.vert(c, seed, tyre)
+            m.vert(a, seed, tyre)
+            m.vert(c, seed, tyre)
+            m.vert(d, seed, tyre)
+        }
+    }
+    m
+}
+
+pub const SPRAY_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aSeed;
+    layout(location=2) in vec3 aSide;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    uniform vec3 uCam;
+    uniform vec3 uVel;
+    uniform vec3 uAxle;
+    uniform float uTime;
+    uniform float uWet;
+    out vec2 vCorner;
+    out float vAlpha;
+    void main() {
+      float age = fract(uTime * 1.8 + aSeed.x);
+      float s = aSide.x;
+      vec3 p = vec3(s * uAxle.x, 0.12, uAxle.z - 0.3);
+      p -= uVel * age * 0.32;
+      p.x += (aSeed.y - 0.5) * (0.35 + age * 1.7) + s * age * 0.35;
+      p.y += age * (1.1 + aSeed.z * 2.2) * uWet - age * age * 1.6 * uWet;
+      vec3 world = (uModel * vec4(p, 1.0)).xyz;
+      vec3 look = normalize(uCam - world);
+      vec3 right = normalize(cross(vec3(0.0, 1.0, 0.0), look));
+      vec3 up = cross(look, right);
+      float size = 0.03 + age * (0.10 + aSeed.z * 0.20);
+      world += (right * aPos.x + up * aPos.y) * size;
+      vCorner = aPos.xy;
+      vAlpha = (1.0 - age) * smoothstep(0.0, 0.08, age) * uWet * 0.26;
+      gl_Position = uVP * vec4(world, 1.0);
+    }
+    """
+
+pub const SPRAY_FS: str = """
+    in vec2 vCorner;
+    in float vAlpha;
+    out vec4 outColour;
+    void main() {
+      float soft = 1.0 - smoothstep(0.2, 1.0, length(vCorner));
+      outColour = vec4(0.82, 0.84, 0.94, vAlpha * soft);
+    }
+    """

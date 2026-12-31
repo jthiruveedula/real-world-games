@@ -36,6 +36,7 @@ pub struct World {
     wet: f32
     was_rain: bool
     rain_id: u32
+    spray_id: u32
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -59,8 +60,10 @@ pub fn world_new(seed: u32) -> World {
     traffic_meshes(mut extra)
     let rain_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(rain_mesh())
+    let spray_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(spray_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id }
 }
 
 fn water_mesh() -> Mesh {
@@ -288,6 +291,21 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, U_MODEL, m4_yaw(stop, w.time * 0.6))
     d.mesh(mut out, MESH_BEACON)
     d.matrix(mut out, U_MODEL, m4_identity())
+    let spray = spray_strength(w.wet, w.now.speed())
+    if spray > 0.001 {
+        d.state(mut out, true, false, 1, 0)
+        d.program(mut out, PROG_SPRAY)
+        d.matrix(mut out, U_VP, vp)
+        d.matrix(mut out, U_MODEL, m4_yaw(w.car.pos, w.car.yaw))
+        d.vec3(mut out, U_CAM, cam.eye)
+        // Velocity in the truck's own frame, where +x is the driver's left.
+        d.vec3(mut out, U_VEL, v3(-w.now.s, 0.0, w.now.u))
+        d.vec3(mut out, U_AXLE, v3(HALF_TRACK, 0.0, AXLE_REAR))
+        d.float(mut out, U_TIME, std.f32.rem_euclid(w.time, 600.0))
+        d.float(mut out, U_WET, spray)
+        d.mesh(mut out, w.spray_id)
+        drawn += SPRAY_PER_WHEEL.to_u64() * 4
+    }
     if w.wet > 0.001 {
         d.state(mut out, true, false, 1, 0)
         d.program(mut out, PROG_RAIN)

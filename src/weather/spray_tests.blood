@@ -1,0 +1,16 @@
+namespace harbour
+
+test "no spray on a dry road or at a standstill" {
+    assert(spray_strength(0.0, 20.0) == 0.0)
+    assert(spray_strength(1.0, 0.0) == 0.0)
+}
+
+test "spray grows with speed and is capped" {
+    assert(spray_strength(1.0, 6.0) > 0.0)
+    assert(spray_strength(1.0, 6.0) < spray_strength(1.0, 10.0))
+    assert(spray_strength(1.0, 40.0) == 1.0)
+}
+
+test "both tyres get the same number of particles" {
+    assert(spray_mesh().triangles() == SPRAY_PER_WHEEL.to_u64() * 4)
+}

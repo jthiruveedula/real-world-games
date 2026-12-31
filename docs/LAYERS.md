@@ -48,3 +48,14 @@ rippled planar reflections. The second render only runs while the road is wet.
 Files: `src/weather/{rain,rain_tests,sky}.blood`,
 `src/engine/{gfx,shaders,world,input,hud}.blood`, `host-shim/shim.js`,
 `tests/wasm.test.mjs`.
+
+## Layer 8: tyre spray
+
+Added: 520 particles thrown up by the rear tyres on a wet road. Positions are
+worked out in the vertex shader from a per-particle seed and the clock, so only
+the truck's pose, velocity and spray strength are sent each frame. Strength
+follows wetness and speed. Particles trail along the truck's current velocity,
+not its past path, so a sharp turn swings the whole plume with the truck.
+
+Files: `src/weather/spray.blood`, `src/weather/spray_tests.blood`,
+`src/engine/shaders.blood`, `src/engine/world.blood`.
