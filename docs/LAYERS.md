@@ -129,16 +129,23 @@ Files: `src/audio/synth.blood`, `src/audio/mix.blood`,
 `src/engine/world.blood`, `src/engine/exports.blood`, `package.blood`,
 `host-shim/shim.js`, `host-shim/page.html`, `tests/wasm.test.mjs`.
 
-## Frame rate after layer 9
+## Frame rate with every layer and sound
 
-Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over
-8 s while driving. This is **not** a phone.
+Apple M5 Mac, headless Chrome (audio muted at the browser, Web Audio still
+running), counting `requestAnimationFrame` over 8 s while driving. This is
+**not** a phone. Other work was running on the machine (load average 5 to 60),
+so the uncapped figures are low estimates.
 
-| Canvas | Vsync on | Vsync off |
-| --- | --- | --- |
-| 1280x720 | 60 | 559 |
-| 2560x1440 | 60 | 383 |
-| 750x1334 (375x667 at ratio 2) | 60 | 548 |
+| Canvas | Dry, vsync on | Rain, vsync on | Dry, vsync off | Rain, vsync off |
+| --- | --- | --- | --- | --- |
+| 1280x720 | 60 | 60 | 429 | 419 |
+| 2560x1440 | 60 | 60 | 212 | 192 |
+| 750x1334 (375x667 at ratio 2) | 60 | 60 | 449 | 406 |
 
-The first page after a fresh browser launch can show 15 to 35 with one-second
-gaps; a second visit reads 60. No layer has been simplified for speed so far.
+For comparison, layer 9 with rain read 559, 383 and 548 uncapped. Nothing fell
+below 60, so no layer was simplified for speed. The first page after a fresh
+browser launch can show 15 to 35 with one-second gaps; a second visit reads 60.
+
+Hidden tab, checked by overriding `document.hidden` and firing
+`visibilitychange`: no frames ran for 2 s and the audio context was suspended
+with its clock stopped; on return both resumed.

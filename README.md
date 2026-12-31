@@ -1,14 +1,16 @@
 # Harbour Run
 
 A small delivery-driving game for the browser. Take the orange pickup round a
-harbour city at sunset and drive to each glowing drop point.
+harbour city at sunset and drive to each glowing drop point. Traffic, rain,
+lit windows, a lighthouse beam in the sea mist and sound come with it.
 
-All game code (city, vehicle, physics, traffic, cameras, lighting, rules and the
-GLSL source) is written in [Blood](https://github.com/anomalyco/blood) and
+All game code (city, vehicle, physics, traffic, cameras, lighting, sound, rules
+and the GLSL source) is written in [Blood](https://github.com/anomalyco/blood) and
 compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
-and replays its draw list on WebGL 2. There are no model, texture or audio files.
+replays its draw list on WebGL 2 and plays the sound samples. There are no model,
+texture or audio files.
 
-Module size: **121.9 KB** (budget 300 KB). The page measures and
+Module size: **139.2 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Build
@@ -34,7 +36,7 @@ Then open <http://127.0.0.1:4193/>. `build/index.html` is self-contained.
 
 ```sh
 export PATH="$HOME/.blood/bin:$PATH"
-BLOOD_CC=/usr/bin/clang blood test     # physics, traffic and lighting
+BLOOD_CC=/usr/bin/clang blood test     # physics, traffic, lighting, post and sound
 BLOOD_CC=/usr/bin/clang blood check harbour
 node --test tests/wasm.test.mjs        # the built module, after ./build.sh
 ```
@@ -49,6 +51,10 @@ node --test tests/wasm.test.mjs        # the built module, after ./build.sh
 | Camera: chase or orbit | C | camera button, top right |
 | Rain and wet road on or off | T | drop button, right side |
 | Back to the start | R | reset button, top right |
+| Sound on or off | M | sound button, under the speed panel |
+
+Sound starts with the first key press or touch and stops while the tab is hidden.
+Motion blur is off when the system asks for reduced motion.
 
 In orbit view, drag to look around. Touch buttons also appear in narrow or short
 windows.
@@ -57,24 +63,28 @@ windows.
 
 | Folder | Holds |
 | --- | --- |
-| `src/engine` | maths, meshes, draw list, shaders, cameras, input, HUD, game loop, exports |
+| `src/engine` | maths, meshes, draw list, shaders, cameras, input, HUD, post-processing, game loop, exports |
 | `src/vehicle` | pickup model, pose and tyre physics |
 | `src/city` | road loop, buildings, street furniture, marina, delivery round |
 | `src/traffic` | traffic cars, pedestrians, boats |
-| `src/weather` | sky, sun shadows, image-based lighting, rain and road mirror, tyre spray, lamp glow |
+| `src/weather` | sky, sun shadows, image-based lighting, rain and road mirror, tyre spray, lamp glow, lighthouse beam |
+| `src/audio` | sound synthesis and the mix |
 | `host-shim` | the page and the JavaScript host |
 
 See [docs/LAYERS.md](docs/LAYERS.md) for how it was built up.
 
 ## What stays in JavaScript
 
-The host handles only what the browser requires: creating the WebGL objects,
-sizing the canvas (pixel ratio capped at 2), collecting key and pointer events,
-detecting a touch screen, timing frames, pausing when the tab is hidden, copying
-the HUD text from the module into the page, and measuring the module size and
-frame rate.
+The host handles only what the browser requires: creating the WebGL objects
+(including the multisampled pictures), sizing the canvas (pixel ratio capped at
+2), collecting key and pointer events, detecting a touch screen, reading the
+reduced-motion preference, timing frames, pausing when the tab is hidden, copying
+the sound samples into Web Audio and setting the gains and rates Blood asks for,
+the mute button (it presses M), copying the HUD and button text from the module
+into the page, and measuring the module size and frame rate.
 
 ## Not verified
 
-Not tested on a physical phone or touchscreen, or in Safari or Firefox. There is no
-sound yet.
+Not tested on a physical phone or touchscreen, or in Safari or Firefox. The sound
+has been checked by its numbers (buffers, gains, context state), not tuned by ear.
+The frame rate has only been measured on a Mac.
