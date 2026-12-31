@@ -130,6 +130,9 @@ pub fn level(id: u32, seed: u32) -> Level {
 /// order always solves it.
 fn puzzle(mut cars: Vec<Car>, mut moves: Vec<Move>, seed: u32) {
     let rng = simkit.rng_seed(seed)
+    // Neighbouring seeds draw nearly the same first number, so two are thrown away.
+    let _ = rng.unit()
+    let _ = rng.unit()
     // Front to back: the last stop is nearest the engine.
     let first: u32 = if rng.unit() < 0.5 { ST_WATER } else { ST_HALT }
     let dests: Vec<u32> = [ST_WATER, first, ST_HALT, ST_SUMMIT]

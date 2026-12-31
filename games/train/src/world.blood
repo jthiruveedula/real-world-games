@@ -130,7 +130,7 @@ fn World.next_level(mut w: World) {
         w.seed += 1
         w.load(w.stage, 1)
     } else {
-        w.load(w.stage, w.level + 1)
+        w.visit(w.level + 1)
     }
 }
 
@@ -139,12 +139,11 @@ fn pressed(bits: u32, id: u32) -> bool { (bits & (1 << id)) != 0 }
 /// The buttons for this moment.
 pub fn World.pads(w: World) -> Vec<simkit.Pad> {
     let s = w.play.sim.cars[0].s
-    let m = w.play.now()
-    let shunt = !w.play.won && m.kind == MOVE_COUPLE
-    let p = w.play.sim.pts
-    let near1 = std.f32.abs(gap_s(s, S_P1)) < POINTS_REACH || shunt && p.p1 != m.p1
-    let near2 = std.f32.abs(gap_s(s, S_P2)) < POINTS_REACH || shunt && m.p1 && p.p2 != m.p2
-    let near3 = std.f32.abs(gap_s(s, S_P3)) < POINTS_REACH || !w.play.won && m.p3 && !p.p3 && !shunt
+    let g = w.play.guide
+    let wanted: u32 = if !w.play.won && g.what == WAY_POINTS { g.point } else { 0 }
+    let near1 = std.f32.abs(gap_s(s, S_P1)) < POINTS_REACH || wanted == 1
+    let near2 = std.f32.abs(gap_s(s, S_P2)) < POINTS_REACH || wanted == 2
+    let near3 = std.f32.abs(gap_s(s, S_P3)) < POINTS_REACH || wanted == 3
     pads_for(w.stage, w.menu, w.play.won, near1, near2, near3)
 }
 
@@ -153,8 +152,17 @@ fn World.choose(mut w: World, id: u32) {
     if id < 3 {
         w.stage = id
     } else {
-        w.load(w.stage, id - 9)
+        w.visit(id - 9)
     }
+}
+
+/// Starts a trip from the menu or from the one before. The puzzle is new each visit,
+/// shuffled by how long the child has been playing; Again keeps the same one.
+fn World.visit(mut w: World, level: u32) {
+    if level == LEVELS {
+        w.seed += 1 + (w.time * 60.0).to_u32_sat()
+    }
+    w.load(w.stage, level)
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
@@ -184,9 +192,9 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         }
         for code in inp.codes {
             if code >= 49 && code <= 57 {
-                w.load(w.stage, code - 48)
+                w.visit(code - 48)
             } else if code == 48 {
-                w.load(w.stage, 10)
+                w.visit(10)
             } else if code == 90 {
                 w.stage = SNAIL
             } else if code == 88 {
@@ -333,7 +341,10 @@ fn World.follow(mut w: World, dt: f32, inp: simkit.Input) {
         high = if tall { 21.0 } else { 14.0 }
     }
     let eye = loco.centre.sub(f.scale(back + long * 0.35)).add(out.scale(side + long * 0.2)).add(simkit.v3(0.0, high + long * 0.1, 0.0))
-    let target = loco.centre.sub(f.scale(long * 0.33 - 1.0)).add(simkit.v3(0.0, 2.6, 0.0))
+    // On a phone on its side the buttons reach up the screen: look lower, so the
+    // engine sits higher and clear of them.
+    let squat = !tall && inp.height < 500.0
+    let target = loco.centre.sub(f.scale(long * 0.33 - 1.0)).add(simkit.v3(0.0, if squat { 1.0 } else { 2.6 }, 0.0))
     let fov: f32 = 0.84
     if w.view == 1 {
         eye = mid.add(out.scale(if tall { 40.0 } else { 24.0 } + long * 0.4)).add(simkit.v3(0.0, 6.0, 0.0))
@@ -378,12 +389,31 @@ pub fn World.hint(w: World, touch: bool) -> str {
         }
         return s
     }
-    if w.play.points_wrong() {
+    if w.play.refused > 0.0 {
+        s.push("A wagon is on the points. Move clear first")
+        return s
+    }
+    let way = w.play.guide
+    if way.what == WAY_POINTS {
         s.push("Stop and set the points: ")
-        if m.kind == MOVE_COUPLE {
-            s.push(if w.play.sim.pts.p1 != m.p1 { "Yard" } else { "Far" })
+        s.push(if way.point == 1 { "Yard" } else if way.point == 2 { "Far" } else { "Loop" })
+        return s
+    }
+    if way.what == WAY_CLEAR {
+        let turned = w.play.sim.dir == way.dir
+        if w.stage == GOAT {
+            s.push("Hold Go to ")
+        } else if !turned {
+            s.push("Stop, press Back, then ")
+        }
+        // A capital only when these words start the sentence.
+        let first = w.stage == EAGLE && turned
+        if way.dir > 0.0 {
+            s.push(if first { "Pull" } else { "pull" })
+            s.push(" ahead past the points")
         } else {
-            s.push("Loop")
+            s.push(if first { "Back" } else { "back" })
+            s.push(" up past the points")
         }
         return s
     }

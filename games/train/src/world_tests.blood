@@ -109,3 +109,36 @@ test "a train left in reverse is told to turn round before the platform" {
     w.play.sim.dir = -1.0
     let at = w.hint(false).find("press Back to go ahead")?
 }
+
+test "trip ten is a new yard each time it is chosen, and again keeps it" {
+    let w = world_new(7)
+    w.visit(LEVELS)
+    let first = w.play.sim.cars[1].dest * 100 + w.play.sim.cars[2].dest * 10 + w.play.sim.cars[3].dest
+    let first_seed = w.seed
+    w.load(w.stage, w.level)
+    assert(w.seed == first_seed)
+    let changed = false
+    for _ in 0..6 {
+        w.visit(LEVELS)
+        let now = w.play.sim.cars[1].dest * 100 + w.play.sim.cars[2].dest * 10 + w.play.sim.cars[3].dest
+        if now != first {
+            changed = true
+        }
+    }
+    assert(changed)
+}
+
+test "a blocked train is told how to get out, in every stage that drives" {
+    for stage in 1..3 {
+        let w = world_new(7)
+        w.load(stage.to_u32(), 9)
+        w.play.guide = Way { what: WAY_CLEAR, dir: -1.0, point: 3, gap: 0.0 }
+        let out = w.hint(false)
+        let at = out.find("back up past the points")?
+        assert(at < out.len())
+        w.play.sim.dir = -1.0
+        let turned = w.hint(false)
+        let now = turned.find(if stage.to_u32() == GOAT { "Hold Go to back up" } else { "Back up past" })?
+        assert(now < turned.len())
+    }
+}

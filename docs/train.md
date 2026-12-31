@@ -12,8 +12,9 @@ clock and no way to lose. A missed stop is simply tried again.
 | Goat | hold Go or Stop; the engine helps near a platform and eases back if you pass it |
 | Eagle | own throttle and brake, set points, uncouple; stop within 3 m |
 
-Each stage has ten trips, chosen from the menu. Trip 10 is a new shunting
-puzzle built backwards from its solution, so it can always be solved.
+Each stage has ten trips, chosen from the menu. Trip 10 is a shunting puzzle
+built backwards from its solution, so it can always be solved. A different yard
+is shuffled each time it is chosen from the menu; Again repeats the same one.
 
 ## Controls
 
@@ -40,6 +41,17 @@ All rules, physics, cameras, sound and drawing are Blood, in `games/train/src`.
 Each vehicle is a body on a one-dimensional line with spring couplers, grade,
 curve drag, a lagged brake and throttle, and a speed governor for bends.
 
+## Never stuck
+
+`guide.blood` looks along the road from the train and works out the one move
+that helps: go, set a named set of points, or go back past points that were
+missed. The hint, the Snail and Goat helpers, the point buttons and the test
+player all read that one answer. A button that is pressed while a wagon stands
+on the points says to move clear first.
+
+The tests mash buttons at random in all three stages and then check that
+following the guide still finishes the trip.
+
 ## Build and test
 
     ./build.sh train
@@ -47,9 +59,11 @@ curve drag, a lagged brake and throttle, and a speed governor for bends.
 
 ## Size
 
-- Module: 204,962 bytes (200.2 KiB) of the 300 KB limit.
-- Triangles: 45,961 across all meshes. Most drawn in one frame: 59,525,
-  sampled during part of Eagle trip 9, the longest train.
+- Module: 208,196 bytes (203.3 KiB) of the 300 KB limit.
+- Triangles: 45,961 across all meshes. Most drawn in one frame seen so far:
+  59,525, on Eagle trip 9, the longest train. A separate run over all thirty
+  trips and three views, before the last fixes (which add no geometry), saw
+  59,345 at most.
 
 ## Not proven
 
@@ -58,8 +72,8 @@ curve drag, a lagged brake and throttle, and a speed governor for bends.
   the pad tests, and browser play used key events, not touch.
 - No child has played it.
 - Played to the end in a browser, by a script that follows the on-screen hint:
-  Snail 1 and 6, Goat 1, 2, 3, 5 and 6, Eagle 1 and 4. All thirty are covered
-  by headless tests.
+  Snail 1 and 6, Goat 1, 2 and 3, Eagle 1 and 4. All thirty are covered by
+  headless tests.
 - Reduced motion is handled in code and has not been looked at.
 - The check that scenery keeps off the rails tests mesh vertices only.
 
@@ -69,7 +83,8 @@ curve drag, a lagged brake and throttle, and a speed governor for bends.
 - No flower reward for a gentle stop, and no pulsing Go button.
 - Uncoupling is the Drop button, not a tap on the coupling.
 - Points use 1, 2 and 3 rather than A and D. There is no restart during a trip;
-  choose the trip again from the menu.
-- Trip 10 needs at most four couplings, not six.
+  choose the trip again from the menu (trip 10 then shuffles a new yard).
+- Trip 10 has four wagons, so it needs at most four couplings; the brief allowed
+  up to six.
 - Fewer pines and coarser wheels, to stay under 60,000 triangles a frame.
 - Progress is not saved between visits.

@@ -9,16 +9,26 @@ fn bot(mut p: Play) -> Cmd {
     }
     let m = p.now()
     let want: f32 = if m.kind == MOVE_COUPLE { -1.0 } else { 1.0 }
-    if p.points_wrong() {
+    let w = p.guide
+    if w.what == WAY_POINTS {
         if !p.sim.stopped() {
             c.stop = true
             return c
         }
-        if m.kind == MOVE_COUPLE {
-            c.p1 = p.sim.pts.p1 != m.p1
-            c.p2 = !c.p1 && p.sim.pts.p2 != m.p2
+        c.p1 = w.point == 1
+        c.p2 = w.point == 2
+        c.p3 = w.point == 3
+        return c
+    }
+    if w.what == WAY_CLEAR {
+        if p.sim.dir == w.dir {
+            c.go = p.sim.speed() * p.sim.dir < 6.0
+        } else if p.stage == GOAT {
+            c.go = p.sim.stopped()
+        } else if p.sim.stopped() {
+            c.back = true
         } else {
-            c.p3 = true
+            c.stop = true
         }
         return c
     }
@@ -96,5 +106,107 @@ test "eagle finishes all ten levels" {
 test "puzzle levels finish for other seeds" {
     for seed in 1..13 {
         assert(run(GOAT, 10, seed.to_u32()) > 0.0)
+    }
+}
+
+/// A child pressing anything: what is held changes about once a second.
+fn mash(mut p: Play, seed: u32) {
+    let rng = simkit.rng_seed(seed)
+    let c = no_cmd()
+    for i in 0..21600 {
+        c.tap = false
+        c.back = false
+        c.p1 = false
+        c.p2 = false
+        c.p3 = false
+        if i % 120 == 0 {
+            let r = rng.unit()
+            c.go = r < 0.6
+            c.stop = r >= 0.6 && r < 0.75
+            c.tap = rng.unit() < 0.3
+            c.back = rng.unit() < 0.2
+            c.p1 = rng.unit() < 0.12
+            c.p2 = rng.unit() < 0.12
+            c.p3 = rng.unit() < 0.12
+            c.drop = rng.unit() < 0.3
+        }
+        p.tick(c)
+    }
+}
+
+/// Plays on by the hint alone; true once the trip is won.
+fn finishes(mut p: Play) -> bool {
+    for _ in 0..96000 {
+        if p.won {
+            return true
+        }
+        let c = bot(mut p)
+        p.tick(c)
+    }
+    p.won
+}
+
+fn recovers(stage: u32) needs { std.test.Asserts } {
+    let out = ""
+    for id in 1..11 {
+        for seed in 1..4 {
+            let p = play_new(stage, id.to_u32(), 7)
+            mash(mut p, (id * 100 + seed).to_u32())
+            if !finishes(mut p) {
+                out.push("level ${id} seed ${seed}: move ${p.at} s ${p.sim.cars[0].s} dir ${p.sim.dir} way ${p.guide.what}; ")
+            }
+        }
+    }
+    if out.len() > 0 {
+        std.test.assert_eq(out, "none", "stuck after mashing")
+    }
+}
+
+test "snail recovers from any mashing" {
+    recovers(SNAIL)
+}
+
+test "goat recovers from any mashing" {
+    recovers(GOAT)
+}
+
+test "eagle recovers from any mashing" {
+    recovers(EAGLE)
+}
+
+/// Holds one lever for `seconds`, as a child who ignores the hint would.
+fn hold(mut p: Play, go: bool, stop: bool, seconds: u32) {
+    let c = no_cmd()
+    c.go = go
+    c.stop = stop
+    for _ in 0..(seconds * 120) {
+        p.tick(c)
+    }
+}
+
+test "holding go on the loop trip never traps the engine" {
+    let goat = play_new(GOAT, 9, 7)
+    hold(mut goat, true, false, 240)
+    assert(goat.sim.cars[0].s < S_P3 - 4.0)
+    assert(goat.guide.what == WAY_POINTS)
+    assert(goat.guide.point == 3)
+    assert(finishes(mut goat))
+    let eagle = play_new(EAGLE, 9, 7)
+    hold(mut eagle, true, false, 90)
+    assert(eagle.guide.what == WAY_CLEAR)
+    assert(finishes(mut eagle))
+}
+
+test "into the empty siding, the way out is named and works" {
+    for stage in 1..3 {
+        let p = play_new(stage.to_u32(), 2, 7)
+        hold(mut p, true, false, 14)
+        hold(mut p, false, true, 14)
+        let c = no_cmd()
+        c.p1 = true
+        c.back = true
+        p.tick(c)
+        hold(mut p, true, false, 40)
+        assert(finishes(mut p))
     }
 }

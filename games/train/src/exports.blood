@@ -123,3 +123,7 @@ pub fn export_sound_info(mut out: [f32]) -> u32 { simkit.sound_info(sound_loop_l
 
 @export("sim_sound")
 pub fn export_sound(id: u32, mut out: [f32]) -> u32 { simkit.copy_floats(sound(id), mut out) }
+
+/// The host hides its engine size line from a game that exports this.
+@export("sim_quiet")
+pub fn export_quiet() -> u32 { 1 }

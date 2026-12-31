@@ -202,3 +202,35 @@ test "a wagon left on the line stops the train short, without a bump" {
     assert(gap > 0.0 && gap < 2.0)
     assert(s.stopped())
 }
+
+test "the brake reaches each wagon a little after the one in front" {
+    let s = train_of(5, 400.0, 8.0)
+    flat(mut s, 0.0, 0.0)
+    for _ in 0..6 {
+        s.step(0.0, 1.0)
+    }
+    assert(s.cars[0].b > 0.0)
+    assert(s.cars[1].b == 0.0)
+    for _ in 0..24 {
+        s.step(0.0, 1.0)
+    }
+    assert(s.cars[2].b > 0.0)
+    assert(s.cars[5].b == 0.0)
+    for _ in 0..60 {
+        s.step(0.0, 1.0)
+    }
+    assert(s.cars[5].b > 0.0)
+    assert(s.cars[5].b < s.cars[1].b)
+}
+
+test "steam builds up over most of a second" {
+    let s = train_of(0, 400.0, 5.0)
+    flat(mut s, 0.0, 0.0)
+    s.step(1.0, 0.0)
+    assert(s.steam < 0.05)
+    for _ in 0..95 {
+        s.step(1.0, 0.0)
+    }
+    assert(s.steam > 0.5)
+    assert(s.steam < 0.75)
+}

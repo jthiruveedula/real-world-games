@@ -192,18 +192,26 @@ pub fn Sim.reverse(mut s: Sim) -> bool {
     true
 }
 
+/// Is anything standing on points 1, 2 or 3?
+pub fn Sim.occupied(s: Sim, which: u32) -> bool {
+    let at: f32 = if which == 1 { S_P1 } else if which == 2 { S_P2 } else { S_P3 }
+    for i in 0..s.cars.len() {
+        let c = s.cars[i]
+        if !c.gone && std.f32.abs(gap_s(c.s, at)) < 4.0 {
+            return true
+        }
+    }
+    false
+}
+
 /// Move points 1, 2 or 3; refused while anything stands on them.
 pub fn Sim.set_points(mut s: Sim, which: u32, to: bool) -> bool {
-    let at: f32 = if which == 1 { S_P1 } else if which == 2 { S_P2 } else { S_P3 }
     let now = if which == 1 { s.pts.p1 } else if which == 2 { s.pts.p2 } else { s.pts.p3 }
     if now == to {
         return true
     }
-    for i in 0..s.cars.len() {
-        let c = s.cars[i]
-        if !c.gone && std.f32.abs(gap_s(c.s, at)) < 4.0 {
-            return false
-        }
+    if s.occupied(which) {
+        return false
     }
     if which == 1 {
         s.pts.p1 = to

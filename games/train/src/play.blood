@@ -53,6 +53,11 @@ pub struct Play {
     total: u64
     lever: f32
     brake: f32
+    /// The last `way` found, and how many ticks ago.
+    guide: Way
+    age: u32
+    /// Seconds left of saying that a points button could not move.
+    refused: f32
 }
 
 pub fn play_new(stage: u32, id: u32, seed: u32) -> Play {
@@ -75,8 +80,9 @@ pub fn play_new(stage: u32, id: u32, seed: u32) -> Play {
     sim.frost = built.frost
     sim.vmax = if stage == SNAIL { 6.0 } else if stage == GOAT { 8.0 } else { 10.0 }
     // The waiting train's points start set for the eldest only if they set them.
-    let p = Play { sim: move sim, stage: stage, level: id, moves: move moves, at: 0, running: false, still: 0.0, won: false, events: 0, dropped_at: ST_NONE, dropped: 0, delivered: 0, total: total, lever: 0.0, brake: 1.0 }
+    let p = Play { sim: move sim, stage: stage, level: id, moves: move moves, at: 0, running: false, still: 0.0, won: false, events: 0, dropped_at: ST_NONE, dropped: 0, delivered: 0, total: total, lever: 0.0, brake: 1.0, guide: Way { what: WAY_GO, dir: 1.0, point: 0, gap: 0.0 }, age: 0, refused: 0.0 }
     p.lock()
+    p.guide = p.way()
     p
 }
 
@@ -114,18 +120,6 @@ pub fn Play.ready(p: Play, station: u32) -> u64 {
     count
 }
 
-/// True when the points the move needs are not yet set.
-pub fn Play.points_wrong(p: Play) -> bool {
-    if p.won {
-        return false
-    }
-    let m = p.now()
-    if m.kind == MOVE_COUPLE {
-        return p.sim.pts.p1 != m.p1 || (m.p1 && p.sim.pts.p2 != m.p2)
-    }
-    m.p3 && !p.sim.pts.p3 && p.sim.cars[0].s < S_P3
-}
-
 fn Play.set_for_move(mut p: Play) {
     let m = p.now()
     if m.kind == MOVE_COUPLE {
@@ -139,15 +133,19 @@ fn Play.set_for_move(mut p: Play) {
 /// Lever and brake the engine would choose for the move in hand.
 fn Play.drive(mut p: Play) -> (f32, f32) {
     let m = p.now()
-    let want: f32 = if m.kind == MOVE_COUPLE { -1.0 } else { 1.0 }
-    if p.sim.dir != want {
+    let w = p.guide
+    if p.sim.dir != w.dir {
         if p.sim.reverse() {
             p.events = p.events | EV_REVERSE
         }
         return (0.0, 1.0)
     }
+    if w.what == WAY_CLEAR {
+        return (1.0, 0.0)
+    }
     if m.kind == MOVE_COUPLE {
-        if p.points_wrong() {
+        // The points are set as soon as nothing stands on them.
+        if w.what == WAY_POINTS && w.gap < 12.0 {
             return (0.0, 1.0)
         }
         return (1.0, 0.0)
@@ -162,12 +160,32 @@ fn Play.helped(mut p: Play, cmd: Cmd) -> (f32, f32) {
     let u: f32 = if cmd.go { 1.0 } else { 0.0 }
     let bd: f32 = if cmd.stop { 1.0 } else { 0.0 }
     let m = p.now()
+    let w = p.guide
+    if w.what == WAY_CLEAR {
+        // Go alone gets the train out: the engine turns itself round first.
+        if p.sim.dir != w.dir {
+            if !p.sim.stopped() {
+                return (0.0, 1.0)
+            }
+            if cmd.go && p.sim.reverse() {
+                p.events = p.events | EV_REVERSE
+            }
+            return (0.0, bd)
+        }
+        return (u, bd)
+    }
+    // Stop short of points that are set the wrong way, so they can still be changed.
+    if w.what == WAY_POINTS && p.sim.dir == w.dir {
+        let short = assist(w.gap - 9.0, p.sim.speed() * p.sim.dir, p.sim.slope() * p.sim.dir)
+        u = std.f32.min(u, short.0)
+        bd = std.f32.max(bd, short.1)
+    }
     if m.kind != MOVE_ARRIVE || p.ready(m.station) == 0 && p.total > 0 {
         return (u, bd)
     }
     let d = p.distance()
     // Gone a little past and waiting: ease back by itself.
-    if d < -tolerance(p.stage) && d > -25.0 && !cmd.go && !cmd.stop && (p.still > 1.0 || p.sim.dir < 0.0) {
+    if d < -tolerance(p.stage) && d > -40.0 && !cmd.go && !cmd.stop && (p.still > 1.0 || p.sim.dir < 0.0) {
         if p.sim.dir > 0.0 {
             let done = p.sim.reverse()
         }
@@ -210,6 +228,7 @@ fn Play.advance(mut p: Play) {
         p.events = p.events | EV_WIN
     }
     p.lock()
+    p.age = 99
 }
 
 fn Play.deliver(mut p: Play, station: u32) {
@@ -259,14 +278,20 @@ pub fn Play.tick(mut p: Play, cmd: Cmd) {
     if cmd.back && p.stage != SNAIL && p.sim.reverse() {
         p.events = p.events | EV_REVERSE
     }
-    if cmd.p1 {
-        let a = p.sim.set_points(1, !p.sim.pts.p1)
+    p.refused = std.f32.max(p.refused - DT, 0.0)
+    if cmd.p1 && !p.sim.set_points(1, !p.sim.pts.p1) {
+        p.refused = 3.0
     }
-    if cmd.p2 {
-        let b = p.sim.set_points(2, !p.sim.pts.p2)
+    if cmd.p2 && !p.sim.set_points(2, !p.sim.pts.p2) {
+        p.refused = 3.0
     }
-    if cmd.p3 {
-        let c = p.sim.set_points(3, !p.sim.pts.p3)
+    if cmd.p3 && !p.sim.set_points(3, !p.sim.pts.p3) {
+        p.refused = 3.0
+    }
+    p.age += 1
+    if p.age >= 6 || cmd.back || cmd.p1 || cmd.p2 || cmd.p3 {
+        p.guide = p.way()
+        p.age = 0
     }
     let u: f32 = 0.0
     let bd: f32 = 1.0
@@ -307,5 +332,9 @@ pub fn Play.tick(mut p: Play, cmd: Cmd) {
     }
     if !p.won {
         p.check(cmd)
+    }
+    if p.age > 90 {
+        p.guide = p.way()
+        p.age = 0
     }
 }
