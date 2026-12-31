@@ -82,9 +82,11 @@ pub struct Air {
     lift: f32
     /// Whether the plane is over somewhere it may come down.
     landing: bool
+    /// Elsewhere, how close to the ground or sea the help lets it sink.
+    margin: f32
 }
 
-pub fn still_air(floor: f32) -> Air { Air { floor: floor, wind: 0.0, lift: 0.0, landing: true } }
+pub fn still_air(floor: f32) -> Air { Air { floor: floor, wind: 0.0, lift: 0.0, landing: true, margin: 8.0 } }
 
 fn ge_factor(agl: f32) -> f32 {
     let k = 16.0 * (std.f32.max(agl, 0.0) + 1.0) / SPAN
@@ -127,7 +129,9 @@ fn fly(mut p: Plane, c: Cmd, a: Air, dt: f32) {
     let drag = qs * drag_coef(alpha, agl)
     // Too slow: the help puts the nose down before the wing gives up.
     let gt: f32 = if p.v < 19.0 { std.f32.min(c.gt, -0.08) } else { c.gt }
-    let thr: f32 = if c.auto_thr { auto_throttle(p.v, gt, c.vt) } else { c.thr }
+    let asked: f32 = if c.auto_thr { auto_throttle(p.v, gt, c.vt) } else { c.thr }
+    // Low where there is nowhere to land: the engine picks up by itself.
+    let thr: f32 = if !a.landing && agl < a.margin { std.f32.max(asked, 0.8) } else { asked }
     p.thr = thr
     let push = thrust(thr, v)
     if c.help {
@@ -170,12 +174,21 @@ fn roll(mut p: Plane, c: Cmd, a: Air, dt: f32) -> f32 {
 
 /// Never into the ground or the sea: the path is bent level above it.
 fn soft_floor(mut p: Plane, a: Air, dt: f32) {
-    let hmin = a.floor + 8.0
+    let hmin = a.floor + a.margin
     let room = simkit.clampf((p.y - hmin) / (std.f32.max(p.v, 6.0) * 1.5), 0.0, 1.0)
     let lim: f32 = if p.y >= hmin { -std.f32.atan2(room, std.f32.sqrt(std.f32.max(1.0 - room * room, 0.0))) } else { 0.10 }
     if p.gm < lim {
         p.gm += (lim - p.gm) * 6.0 * dt
         p.th = std.f32.max(p.th, p.gm + TRIM)
+    }
+    // Three metres (less on the way in) is as low as it goes, so the wheels never find the sea or a hill.
+    let least = a.floor + 0.375 * a.margin
+    if p.y < least {
+        p.y = std.f32.min(least, p.y + 8.0 * dt)
+        if p.gm < 0.0 {
+            p.gm = 0.0
+            p.th = std.f32.max(p.th, TRIM)
+        }
     }
 }
 

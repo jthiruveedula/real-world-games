@@ -114,7 +114,7 @@ pub fn Game.begin(mut g: Game, level: u32) {
 pub fn pads_for(stage: u32, phase: u32) -> Vec<simkit.Pad> {
     let all: Vec<simkit.Pad> = []
     if phase == PHASE_DONE {
-        all.push(simkit.pad(PAD_AGAIN, "Again", simkit.PAD_LOW_MID, simkit.PAD_BIG, false, KEY_ENTER))
+        all.push(simkit.pad(PAD_AGAIN, "Again", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, false, KEY_ENTER))
         all.push(simkit.pad(PAD_NEXT, "Next", simkit.PAD_LOW_RIGHT, simkit.PAD_MEDIUM, false, KEY_N))
         all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_P))
         return all
@@ -197,6 +197,8 @@ pub fn Game.update(mut g: Game, inp: simkit.Input) {
     if (touch.pressed & (1 << PAD_MENU)) != 0 {
         g.menu = true
         g.stick_on = false
+        // The finger on Menu is still down: it is not a new tap on the menu.
+        g.touching = true
         return
     }
     let was = g.phase
@@ -272,7 +274,10 @@ pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
     let speed = stage_speed(g.stage)
     let agl = p.y - floor_at(p.x, p.z)
     let no_rings = rings_left(g.route, g.idx) == 0
-    g.auto = g.stage == STAGE_LITTLE || (g.stage == STAGE_MIDDLE && g.idle > 4.0) || (g.stage == STAGE_BIG && no_rings && g.idle > 3.0 && g.help)
+    // Left alone, the plane flies itself: the middle stage soon, the oldest after a while
+    // (sooner once the rings are done), and never with the help off.
+    let waited: f32 = if no_rings { 3.0 } else { 8.0 }
+    g.auto = g.stage == STAGE_LITTLE || (g.stage == STAGE_MIDDLE && g.idle > 4.0) || (g.stage == STAGE_BIG && g.help && g.idle > waited)
     let side: f32 = if g.stage == STAGE_LITTLE { g.sx * 12.0 } else { 0.0 }
     let route_cmd = if done { final_cmd(p, s, wind) } else { auto_cmd(p, g.from, g.route[g.idx.to_u64()], side, wind, speed) }
     let c = route_cmd
@@ -298,6 +303,10 @@ pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
             }
             if std.f32.abs(p.x - s.x) < 25.0 && p.z > s.from && p.z < s.to && done {
                 c.gt = flare(c.gt, p.y - s.y, p.v)
+                // Coming in, the help will not let the engine rush the landing.
+                if g.stage == STAGE_BIG && !p.ground {
+                    c.thr = std.f32.min(g.throttle, auto_throttle(p.v, c.gt, 22.0))
+                }
             }
             // In a crosswind, a youngster's help holds the nose into it.
             if g.stage == STAGE_MIDDLE && wind != 0.0 && g.sx == 0.0 {
@@ -315,7 +324,8 @@ pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
             c.auto_thr = false
             c.thr = if g.stage == STAGE_BIG { g.throttle } else { 1.0 }
             c.rotate = g.level < 5 || g.auto || g.sy > 0.3
-        } else if !no_rings && g.stage != STAGE_BIG {
+            c.brake = brake
+        } else if !no_rings && (g.stage != STAGE_BIG || g.auto) {
             // Touched down early: straight back up.
             c.auto_thr = false
             c.thr = 1.0
@@ -323,8 +333,10 @@ pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
         } else {
             c.auto_thr = false
             c.thr = if g.stage == STAGE_BIG { g.throttle } else { 0.0 }
-            c.brake = g.stage != STAGE_BIG || brake || p.z > s.to + 60.0
-            c.rotate = g.sy > 0.3
+            // The brake comes on by itself only when there is nothing left to fly to.
+            c.brake = g.stage != STAGE_BIG || brake || (no_rings && p.z > s.to)
+            // Past the touchdown stretch with rings to go, a fast enough plane lifts off.
+            c.rotate = g.sy > 0.3 || (!no_rings && p.z > s.to)
         }
         // Keep to the strip.
         if std.f32.abs(p.x - s.x) > 10.0 || g.auto {
@@ -346,15 +358,26 @@ pub fn Game.air(g: Game) -> Air {
     let p = g.plane
     let s = strip_of(g.level)
     let floor = floor_at(p.x, p.z)
-    let lined = std.f32.abs(p.x - s.x) < 25.0 && p.z > s.from && p.z < s.to
-    let landing = lined
+    // The only places the wheels may come down.
+    let landing = std.f32.abs(p.x - s.x) < 16.0 && p.z > s.from && p.z < s.to
+    let margin: f32 = 8.0
     if g.level == 10 {
-        landing = std.f32.abs(p.x - ISLET_X) < 15.0 && p.z > -25.0 && p.z < 200.0
-        if landing {
+        let over = std.f32.abs(p.x - ISLET_X) < 15.0
+        landing = over && p.z > -25.0 && p.z < s.to
+        // On the way in the help lets it come low over the water.
+        if over && p.z > -175.0 && p.z < s.to {
+            margin = 2.0
             floor = ISLET_Y
         }
     }
-    Air { floor: floor, wind: wind_of(g.level), lift: lift_at(g.level, p.x, p.z), landing: landing }
+    // Elsewhere, look ahead, so a cliff or a hill is climbed early and gently.
+    if !landing && !p.ground && margin == 8.0 {
+        for i in 1u32..4u32 {
+            let d = i.to_f32() * 25.0
+            floor = std.f32.max(floor, floor_at(p.x - std.f32.sin(p.psi) * d, p.z + std.f32.cos(p.psi) * d))
+        }
+    }
+    Air { floor: floor, wind: wind_of(g.level), lift: lift_at(g.level, p.x, p.z), landing: landing, margin: margin }
 }
 
 /// One tick of flight.
@@ -375,6 +398,7 @@ pub fn Game.tick(mut g: Game, brake: bool) {
         return
     }
     g.pass_points()
+    g.leave_islet()
     let s = strip_of(g.level)
     let p = g.plane
     // Overshot: round again, as often as it takes.
@@ -387,6 +411,20 @@ pub fn Game.tick(mut g: Game, brake: bool) {
         g.tuned = true
         g.stick_on = false
     }
+}
+
+/// The islet is short. Rolling off its far end with rings to go becomes a hop into the air.
+fn Game.leave_islet(mut g: Game) {
+    let p = g.plane
+    if g.level != 10 || !p.ground || p.z < 185.0 || rings_left(g.route, g.idx) == 0 || (p.v < 1.0 && g.throttle < 0.3) {
+        return
+    }
+    p.ground = false
+    p.v = std.f32.max(p.v, 22.0)
+    p.th = 0.15
+    p.gm = 0.10
+    g.plane = p
+    g.hopped = true
 }
 
 fn Game.go_around(mut g: Game) {
@@ -468,4 +506,12 @@ pub fn Game.pose(g: Game) -> Plane {
     p.th = simkit.lerpf(q.th, p.th, t)
     p.ph = simkit.lerpf(q.ph, p.ph, t)
     p
+}
+
+/// Extra roll drawn on the plane only: a hello wiggle after a ring, a wobble in a stall.
+pub fn Game.wag(g: Game) -> f32 {
+    if g.calm { return 0.0 }
+    let ring: f32 = if g.spark_age < 0.9 { 0.22 * (1.0 - g.spark_age / 0.9) * std.f32.sin(g.spark_age * 14.0) } else { 0.0 }
+    let soft: f32 = if g.stalling { 0.10 * std.f32.sin(g.time * 9.0) } else { 0.0 }
+    ring + soft
 }

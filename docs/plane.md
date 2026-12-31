@@ -14,7 +14,16 @@ Build and serve:
 - 5-8: the child steers and climbs; speed and takeoff are looked after. After four
   seconds with no input the plane flies on by itself.
 - 9-15: adds the throttle, the landing and a Help button that turns help off. With
-  help off, holding the nose up stalls the wing; letting go recovers.
+  help off, holding the nose up stalls the wing; letting go recovers. With help on,
+  eight seconds with no input hands the plane to the autopilot (three seconds once
+  every ring is taken), and help slows the engine on final approach.
+
+## Where it can land
+
+The wheels only touch the two runways: the main strip and the island strip. Anywhere
+else a soft cushion holds the plane a few metres up and the engine picks up. A plane
+parked past the runway with rings left can always be taken off again. On level 10 a
+plane rolling off the far end of the island hops back into the air.
 
 ## Levels
 
@@ -32,7 +41,7 @@ Build and serve:
 | H | Help | help on or off (9-15) |
 | V | Calm | level horizon and a quieter engine |
 | C | View | behind, side, pilot's seat |
-| P | Menu | ages and levels (keys 1-9 and 0, then Q W E for the age) |
+| P | Menu | ages and levels (keys 1-9 and 0, then Q W E for the age); tap a disc or its caption |
 | Enter, N | Again, Next | after landing |
 | R | | start the level again |
 | M | sound button | mute |
@@ -41,7 +50,7 @@ Calm is on by itself when the device asks for reduced motion.
 
 ## Size and cost
 
-Module 191.2 KB (limit 300 KB). 55,643 triangles held, about 87,000 to 94,000 drawn
+Module 192.4 KB (limit 300 KB). About 56,000 triangles held, about 87,000 to 94,000 drawn
 in a frame, shadow pass included. 60 frames a second in headless Chrome on the
 development Mac.
 
@@ -52,9 +61,10 @@ development Mac.
   speed.
 - On level 8 the engine rests for the youngest, and for 5-8 only while the child is
   flying.
-- The wing does not wiggle at a ring or wobble in a stall; the stall has its sound.
 - The pilot's seat view shows no cockpit and no propeller.
-- At 9-15 the autopilot does not fly to a missed or waiting ring.
+- The arrow to the next ring hides while that ring is nearly straight ahead.
+- The island runway runs 20 m longer than first built, the main runway is longer at
+  its far end, and the landing stretch of each is in `course.blood`.
 
 ## Not proven
 
@@ -62,6 +72,14 @@ development Mac.
   events in desktop Chrome.
 - Nobody has listened to the sound.
 - No child has played it.
-- Level 6 and 10 were watched to a landing at 5-8 (level 1 at 2-4). Other levels were
-  watched in part in the browser; finishing them rests on the headless autopilot test.
-- A 9-15 level was not flown by hand to a landing in the browser.
+- Finishing every level at every age with one key and then nothing rests on headless
+  runs of the module. In the browser only some levels were looked at, mostly with the
+  game stepped quickly by script rather than watched in real time.
+- A 9-15 level was not flown by hand to a landing in the browser, and a stall was not
+  flown by hand there.
+
+## Tests
+
+`blood test plane` covers the physics, the autopilot and, in `play_tests.blood`, the
+game layer driven by keys and pointers. `tests/wasm.test.mjs` loads only the harbour
+module.

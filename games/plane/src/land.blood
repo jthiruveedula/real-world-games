@@ -196,8 +196,8 @@ pub fn farm_mesh() -> simkit.Mesh {
 
 pub fn runway_mesh() -> simkit.Mesh {
     let m = simkit.mesh_new()
-    strip(mut m, 0.0, 0.0, -170.0, 70.0, 11.0)
-    strip(mut m, ISLET_X, ISLET_Y, -20.0, 170.0, 11.0)
+    strip(mut m, 0.0, 0.0, -230.0, 140.0, 11.0)
+    strip(mut m, ISLET_X, ISLET_Y, -20.0, 190.0, 11.0)
     m
 }
 

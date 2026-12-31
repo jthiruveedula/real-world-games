@@ -152,13 +152,14 @@ pub fn level_start(level: u32) -> Plane {
     else { parked(0.0, 0.0, -140.0, 0.0) }
 }
 
-/// The strip a level ends on: its middle line, where to aim, its height, and the corridor along it.
+/// The strip a level ends on: its middle line, where to aim, its height, the stretch the
+/// wheels may touch (`from` to `to`) and where its grass stops.
 @derive(Copy)
-pub struct Strip { x: f32, aim: f32, y: f32, from: f32, to: f32 }
+pub struct Strip { x: f32, aim: f32, y: f32, from: f32, to: f32, end: f32 }
 
 pub fn strip_of(level: u32) -> Strip {
-    if level == 10 { Strip { x: ISLET_X, aim: 40.0, y: ISLET_Y, from: -320.0, to: 170.0 } }
-    else { Strip { x: 0.0, aim: -110.0, y: 0.0, from: -420.0, to: 70.0 } }
+    if level == 10 { Strip { x: ISLET_X, aim: 10.0, y: ISLET_Y, from: -320.0, to: 120.0, end: 190.0 } }
+    else { Strip { x: 0.0, aim: -110.0, y: 0.0, from: -230.0, to: 60.0, end: 140.0 } }
 }
 
 /// Stage speeds: the youngest fly slowest.

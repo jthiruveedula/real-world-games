@@ -244,7 +244,10 @@ fn World.marks(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, vp
                 // The chevron floats ahead of the nose and points the way.
                 let away = at.sub(simkit.v3(pose.x, pose.y, pose.z))
                 let far = away.len()
-                if far > 28.0 && g.phase == PHASE_FLY && g.view != VIEW_SEAT {
+                // It steps aside when the ring is straight ahead, so it never covers it.
+                let flat = std.f32.sqrt(away.x * away.x + away.z * away.z)
+                let ahead: f32 = (away.z * std.f32.cos(pose.psi) - away.x * std.f32.sin(pose.psi)) / std.f32.max(flat, 1.0)
+                if far > 28.0 && ahead < 0.95 && g.phase == PHASE_FLY && g.view != VIEW_SEAT {
                     let dir = away.norm()
                     let bob: f32 = if g.calm { 0.0 } else { std.f32.sin(t * 6.0) * 0.6 }
                     let spot = simkit.v3(pose.x, pose.y + 4.2, pose.z).add(dir.scale(9.0 + bob))
@@ -317,7 +320,9 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
     let g = w.g
     let pose = g.pose()
-    let body = plane_matrix(pose)
+    let shown = g.pose()
+    shown.ph += g.wag()
+    let body = plane_matrix(shown)
     let cam = g.cam
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
