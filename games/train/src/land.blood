@@ -299,7 +299,7 @@ pub fn scenery_mesh(line: Vec<simkit.V3>) -> simkit.Mesh {
         let z = r.range(-128.0, 128.0)
         let size = r.range(0.7, 1.45)
         let shade = r.range(0.75, 1.25)
-        if planted >= 300 {
+        if planted >= 220 {
             continue
         }
         let near = near_line(line, x, z)

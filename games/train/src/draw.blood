@@ -296,9 +296,9 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     for i in 0..PUFFS {
         let p = w.puffs[i]
         if p.age < p.life {
-            let size = 0.28 + p.age * 0.5
+            let size = 0.28 + p.age * 0.32
             let fade = (1.0 - p.age / p.life) * simkit.clampf(p.age * 6.0, 0.0, 1.0)
-            d.float(mut out, U_ALPHA, 0.48 * fade)
+            d.float(mut out, U_ALPHA, 0.48 * fade * fade)
             w.put(mut d, mut out, MESH_PUFF, simkit.M4 { a0: size, a1: 0.0, a2: 0.0, a3: 0.0, b0: 0.0, b1: size, b2: 0.0, b3: 0.0, c0: 0.0, c1: 0.0, c2: size, c3: 0.0, d0: p.x, d1: p.y, d2: p.z, d3: 1.0 })
         }
     }
