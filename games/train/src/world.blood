@@ -125,6 +125,18 @@ pub fn World.load(mut w: World, stage: u32, level: u32) {
     }
 }
 
+/// The driver in the hundreds, the trip in the units.
+pub fn World.progress(w: World) -> u32 { w.stage * 100 + w.level }
+
+/// Carry on from a kept `progress`; a number that never came from there changes nothing.
+pub fn World.restore(mut w: World, saved: u32) {
+    let stage = saved / 100
+    let level = saved % 100
+    if stage <= EAGLE && level >= 1 && level <= LEVELS {
+        w.load(stage, level)
+    }
+}
+
 fn World.next_level(mut w: World) {
     if w.level >= LEVELS {
         w.seed += 1

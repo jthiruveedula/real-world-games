@@ -513,3 +513,26 @@ test "a tow left short of the berth is brought in, hands off or on" {
     c.wheel = 1.0
     assert(tow_left_at(12.0, 2.0, 0.3, c))
 }
+
+test "a kept level is picked up again, and nonsense is ignored" {
+    let w = world_new()
+    w.restore(207)
+    assert(w.game.stage == 2 && w.game.level == 7 && w.progress() == 207)
+    for bad in [0u32, 5, 200, 211, 401, 4000000000] {
+        w.restore(bad)
+        assert(w.progress() == 207)
+    }
+}
+
+test "the shower falls on level 9 only, and stays between legs" {
+    let w = world_new()
+    w.restore(209)
+    assert(!w.showery())
+    w.game.t = SHOWER_TIME
+    assert(w.showery())
+    w.wet = 0.5
+    w.game.t = 0.0
+    assert(w.showery())
+    w.game.pick_level(8)
+    assert(!w.showery())
+}

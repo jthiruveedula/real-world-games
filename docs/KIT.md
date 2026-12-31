@@ -414,6 +414,8 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_mix(h, out)` | `[master, (gain, rate) per voice, a start flag per one-shot in id order]` |
 | `sim_sound_info(out)` | `[voices, rate, loop flag per voice]` |
 | `sim_sound(id, out)` | Samples of one voice |
+| `sim_progress(h)` | Optional, with `sim_restore`. One number for how far the child has got; 0 means nothing to keep. The host stores it when it changes |
+| `sim_restore(h, saved)` | Optional. Called once after `sim_init` with a stored number. Ignore any value `sim_progress` could not have given |
 | `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
 
 The module imports nothing. Exports take the box with
@@ -634,8 +636,7 @@ For a change to the kit that should not change Harbour Run, build the old module
 first, keep it, and compare with `tests/same.mjs`. It checks shaders, meshes, sky,
 sounds and 6000 frames of draw list, HUD text and mix, value for value.
 
-Not in the kit, so build it in your game if you need it: saved progress, more
-than one driven body, water, heightfield terrain.
+Not in the kit, so build it in your game if you need it: more than one driven body, water, heightfield terrain.
 
 `draw_pointer` draws its arrow at the top centre; the text panel is kept clear of
 it. A game with top-right pads sizes the panel to those pads instead, so check the

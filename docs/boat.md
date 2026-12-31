@@ -61,7 +61,8 @@ Then open http://127.0.0.1:4202/boat/.
   the same help when close to the berth.
 - The towed ship returns to its anchorage between rounds.
 - Island detours are computed, not hand-placed waypoints.
-- Level 9 changes the wind but draws no rain.
+- Level 9 brings a shower, and the wind turns with it. With reduced motion the sky greys and the
+  decks darken, but no drops fall.
 
 ## Not proven
 
@@ -74,4 +75,4 @@ Then open http://127.0.0.1:4202/boat/.
 - The hull can still overlap a finger pier by up to about 0.3 m.
 - Heel, reef buoys, wheel feel and hand docking have not been tuned by play, and
   no child has tried the game.
-- Level progress is not saved between visits.
+- The age and level are kept in the browser between visits; the trip itself starts again.

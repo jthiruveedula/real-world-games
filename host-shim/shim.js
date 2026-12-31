@@ -17,6 +17,21 @@
   const text = (len) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, len));
   const game = x.sim_init(2027);
 
+  // A game that can carry on where the child left off gives one number to keep. Storage may be
+  // blocked or full; the game then starts from the beginning, as before.
+  const keptAs = 'real-world-games:' + text(x.sim_title(scratch, 65536));
+  let kept = 0;
+  if (x.sim_progress) {
+    try { kept = Number(localStorage.getItem(keptAs)) || 0; } catch {}
+    if (kept) x.sim_restore(game, kept);
+  }
+  const keep = () => {
+    const now = x.sim_progress(game);
+    if (now === kept) return;
+    kept = now;
+    try { localStorage.setItem(keptAs, String(now)); } catch {}
+  };
+
   const compile = (prog, stage) => {
     const s = gl.createShader(stage ? gl.FRAGMENT_SHADER : gl.VERTEX_SHADER);
     gl.shaderSource(s, text(x.sim_shader(prog, stage, scratch, 65536)).trim().replace(/^ +/gm, ''));
@@ -328,6 +343,7 @@
       const m = x.sim_sound_label(game, textAt, 256);
       mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
       if (x.sim_labels) label(w, h);
+      if (x.sim_progress) keep();
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);

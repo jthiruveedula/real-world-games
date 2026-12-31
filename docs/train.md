@@ -87,4 +87,4 @@ following the guide still finishes the trip.
 - Trip 10 has four wagons, so it needs at most four couplings; the brief allowed
   up to six.
 - Fewer pines and coarser wheels, to stay under 60,000 triangles a frame.
-- Progress is not saved between visits.
+- The driver and trip are kept in the browser between visits; the ride itself starts again.

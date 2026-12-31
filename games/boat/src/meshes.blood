@@ -28,6 +28,7 @@ pub const M_DROP: u32 = 23
 pub const M_PIN: u32 = 24
 pub const M_BALLOON_GOLD: u32 = 25
 pub const M_BALLOON_TEAL: u32 = 26
+pub const M_RAIN: u32 = 27
 
 pub const SEA_HALF: f32 = 80.0
 
@@ -588,5 +589,6 @@ pub fn all_meshes() -> Vec<simkit.Mesh> {
     v.push(pin_mesh())
     v.push(balloon_mesh(0.95, 0.60, 0.02))
     v.push(balloon_mesh(0.02, 0.55, 0.60))
+    v.push(simkit.rain_mesh())
     v
 }

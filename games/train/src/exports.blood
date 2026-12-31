@@ -99,6 +99,23 @@ pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
     simkit.copy_text(text, mut out)
 }
 
+/// Where the child has got to, as one number for the host to keep until the next visit.
+@export("sim_progress")
+pub fn export_progress(h: u64) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.progress()
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Take back a number from `sim_progress`. Anything else is ignored.
+@export("sim_restore")
+pub fn export_restore(h: u64, saved: u32) {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return }
+    w.restore(saved)
+    std.hot.box_put(h, move w)
+}
+
 @export("sim_env")
 pub fn export_env(level: u32, mut out: [f32]) -> u32 { simkit.env_level_with(look(), level, mut out) }
 

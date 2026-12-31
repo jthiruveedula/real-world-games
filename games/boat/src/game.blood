@@ -2,6 +2,8 @@ namespace boat
 
 // One trip after another: ferry passengers, then tow a ship, then the next level.
 
+/// Seconds into a leg of level 9 when the shower turns the wind.
+pub const SHOWER_TIME: f32 = 20.0
 pub const BOARD: u32 = 0
 pub const FERRY: u32 = 1
 pub const CHEER: u32 = 2
@@ -301,10 +303,10 @@ pub fn Game.step(mut g: Game, c: Cmd) {
             g.bump += 0.05 * DT
         }
     }
-    if g.level == 9 && g.t > 20.0 {
+    if g.level == 9 && g.t > SHOWER_TIME {
         // The shower turns the wind a little.
         let l = level(9)
-        let way = l.wind_to + 0.52 * simkit.clampf((g.t - 20.0) * 0.1, 0.0, 1.0)
+        let way = l.wind_to + 0.52 * simkit.clampf((g.t - SHOWER_TIME) * 0.1, 0.0, 1.0)
         g.env.wx = l.wind * std.f32.sin(way)
         g.env.wz = l.wind * std.f32.cos(way)
     }

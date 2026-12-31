@@ -142,3 +142,16 @@ test "a blocked train is told how to get out, in every stage that drives" {
         assert(now < turned.len())
     }
 }
+
+test "a kept trip is picked up again, and nonsense is ignored" {
+    let w = world_new(7)
+    w.load(GOAT, 6)
+    let saved = w.progress()
+    let next = world_new(7)
+    next.restore(saved)
+    assert(next.stage == GOAT && next.level == 6 && !next.menu)
+    for bad in [0u32, 100, 111, 301, 4000000000] {
+        next.restore(bad)
+        assert(next.stage == GOAT && next.level == 6)
+    }
+}
