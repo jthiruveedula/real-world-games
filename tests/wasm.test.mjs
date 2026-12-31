@@ -1,0 +1,100 @@
+// Loads the built module the same way the host does and plays it headlessly.
+// Run after ./build.sh with: node --test tests/wasm.test.mjs
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+
+const bytes = readFileSync(new URL('../build/harbour.wasm', import.meta.url));
+const INPUT = 32, OUT = 32768;
+
+async function boot() {
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const x = instance.exports;
+  x.__wasm_call_ctors?.();
+  const alloc = (n) => x.blood_alloc(n, 16) >>> 0;
+  const scratch = alloc(65536), inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
+  const text = (n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, n));
+  const game = x.hr_init(2027);
+  const hud = () => text(x.hr_hud(game, 0, scratch, 256));
+  // One animation frame with the given key codes and pointers.
+  const frame = ({ keys = [], pointers = [], width = 1280, height = 720, touch = 0 } = {}) => {
+    const input = new Float32Array(x.memory.buffer, inAt, INPUT);
+    input.fill(0);
+    input.set([1 / 60, width, height, touch, keys.length, ...keys]);
+    input[14] = pointers.length;
+    pointers.forEach((p, i) => input.set([i + 1, ...p], 15 + i * 3));
+    const used = x.hr_frame(game, inAt, INPUT, outAt, OUT);
+    return new Float32Array(x.memory.buffer, outAt, used);
+  };
+  const play = (frames, inputs) => { let list; for (let i = 0; i < frames; i++) list = frame(inputs); return list; };
+  const kmh = () => Number(hud().split(' ')[0]);
+  return { x, scratch, text, game, hud, frame, play, kmh };
+}
+
+// Walks the draw list the way the host does and counts the mesh draws.
+function draws(list) {
+  let i = 0, meshes = 0;
+  for (;;) {
+    const op = list[i++];
+    if (op === 0) break;
+    if (op === 1) i += 2;
+    else if (op === 2) i += 1;
+    else if (op === 3) {
+      const kind = list[i + 1], count = list[i + 2];
+      i += 3 + count * (kind === 0 ? 1 : kind);
+    } else if (op === 4) { meshes++; i += 1; }
+    else if (op === 5) i += 4;
+    else assert.fail('unknown draw op ' + op);
+  }
+  assert.equal(i, list.length);
+  return meshes;
+}
+
+test('module stays under the 300 KB budget and imports nothing', () => {
+  assert.ok(bytes.length < 300 * 1024, `${bytes.length} bytes`);
+  assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(bytes)), []);
+});
+
+test('shaders, meshes and the sky map come out of the module', async () => {
+  const { x, scratch, text, game } = await boot();
+  for (let p = 0; p < x.hr_program_count(); p++) {
+    for (const stage of [0, 1]) assert.match(text(x.hr_shader(p, stage, scratch, 65536)), /#version 300 es/);
+  }
+  let triangles = 0;
+  for (let i = 0; i < x.hr_mesh_count(game); i++) {
+    const floats = x.hr_mesh(game, i, scratch, 0);
+    assert.equal(floats % 36, 0);
+    triangles += floats / 36;
+  }
+  assert.ok(triangles > 20000, `${triangles} triangles`);
+  console.log(`# unique mesh triangles: ${triangles}`);
+  const sizes = [];
+  for (let level = 0, n; (n = x.hr_env(level, scratch, 0)); level++) sizes.push(n);
+  assert.deepEqual(sizes, [24576, 6144, 1536, 384, 96]);
+});
+
+test('the truck drives, brakes and reverses on key input', async () => {
+  const g = await boot();
+  g.play(60, {});
+  assert.equal(g.kmh(), 0);
+  const list = g.play(120, { keys: [87] });
+  assert.ok(draws(list) > 20);
+  assert.ok(g.kmh() > 30, g.hud());
+  g.play(150, { keys: [83] });
+  assert.match(g.hud(), /km\/h {2}R/);
+});
+
+test('a finger on the accelerator button drives the truck', async () => {
+  const g = await boot();
+  const phone = { width: 375, height: 667, touch: 1 };
+  const r = Math.min(375, 667) * 0.11;
+  const gas = [375 - 12 - r, 667 - 46 - r - r * 0.4];
+  g.play(120, { ...phone, pointers: [gas] });
+  assert.ok(g.kmh() > 30, g.hud());
+});
+
+test('driving to the first drop counts a delivery', async () => {
+  const g = await boot();
+  for (let i = 0; i < 600 && !g.hud().includes('1 delivered'); i++) g.frame({ keys: [87] });
+  assert.match(g.hud(), /1 delivered/);
+});
