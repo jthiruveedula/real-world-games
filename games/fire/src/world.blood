@@ -1,0 +1,237 @@
+namespace fire
+
+// The frame: hands in, ticks of the game, sound out.
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    harmonics: Vec<simkit.V3>
+    game: Game
+    view: View
+    steps: simkit.Steps
+    down: u32
+    /// Buttons wait until every finger and key has been lifted.
+    locked: bool
+    touching: bool
+    was_x: f32
+    was_y: f32
+    had_key: bool
+    sizzle: f32
+    drawn: u64
+    mix: simkit.Mixer
+}
+
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.35, 0.80, 0.45).norm()
+    l.haze = 0.0014
+    l.shadow_half = 46.0
+    l.saturation = 1.12
+    l.exposure = 1.0
+    l
+}
+
+pub fn world_new(seed: u32) -> World {
+    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, had_key: false, sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()) }
+}
+
+fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 && !w.game.armed && w.game.off_bay() < 2.0 && w.game.engine.v < 0.1 }
+
+pub fn World.pads(w: World, width: f32, height: f32) -> Vec<simkit.Pad> {
+    if w.game.screen == MENU {
+        menu_pads(width, height)
+    } else {
+        pads_for(w.game.screen, w.game.stage, w.at_bay())
+    }
+}
+
+fn has(mask: u32, id: u32) -> bool { (mask & (1 << id)) != 0 }
+
+/// Act on the buttons that went down this frame.
+fn World.pressed(mut w: World, mask: u32) {
+    let screen = w.game.screen
+    if has(mask, PAD_MENU) {
+        w.game.load(w.game.call)
+        w.game.go_to(MENU)
+        w.game.picked = true
+    } else if screen == MENU {
+        for s in 0..3 {
+            if has(mask, PAD_STAGE + s.to_u32()) {
+                w.game.stage = s.to_u32()
+                w.game.picked = true
+            }
+        }
+        for n in 0..10 {
+            if has(mask, PAD_LEVEL + n.to_u32()) {
+                w.game.load(n.to_u32())
+                w.game.picked = true
+            }
+        }
+        if has(mask, PAD_GO) {
+            w.game.start()
+        }
+    } else {
+        if has(mask, PAD_HORN) {
+            w.game.horn = true
+        }
+        if has(mask, PAD_MODE) {
+            if screen == DRIVE {
+                w.game.go_to(PARK)
+            } else if screen == PARK {
+                w.game.raise()
+            } else if screen == SPRAY {
+                w.game.armed = false
+                w.game.go_to(DRIVE)
+            }
+        }
+        if has(mask, PAD_NEXT) && screen == CHEER {
+            w.game.load((w.game.call + 1) % LEVELS)
+            w.game.go_to(DRIVE)
+            w.game.horn = true
+        }
+    }
+}
+
+fn World.hands(w: World, inp: simkit.Input, held: u32) -> Hands {
+    let h = no_hands()
+    h.left = has(held, PAD_LEFT) || inp.keys.left
+    h.right = has(held, PAD_RIGHT) || inp.keys.right
+    h.go = has(held, PAD_GO) || inp.keys.throttle
+    h.back = has(held, PAD_BACK) || inp.keys.back
+    h.water = has(held, PAD_WATER)
+    h.out = has(held, PAD_OUT)
+    h.shorten = has(held, PAD_IN)
+    h.up = has(held, PAD_UP) || inp.keys.throttle
+    h.down = has(held, PAD_DOWN) || inp.keys.back
+    h.raise = key_down(inp, 82)
+    h.lower = key_down(inp, 70)
+    h
+}
+
+fn key_down(inp: simkit.Input, code: u32) -> bool {
+    for i in 0..inp.codes.len() {
+        if inp.codes[i] == code {
+            return true
+        }
+    }
+    false
+}
+
+/// A finger on the open picture: tap to start or splash, drag to aim.
+fn World.touch(mut w: World, inp: simkit.Input, free: u64) {
+    let now = free != simkit.NO_POINTER
+    let key = inp.codes.len() > 0 && !key_down(inp, 77)
+    let fresh = now && !w.touching
+    let tapped = fresh || (key && !w.had_key)
+    if now {
+        let x = inp.px[free]
+        let y = inp.py[free]
+        if !fresh && w.game.screen == SPRAY {
+            let dx = x - w.was_x
+            let dy = y - w.was_y
+            if w.game.stage == 2 {
+                w.game.aim.slew = simkit.wrap_angle(w.game.aim.slew - dx * 0.0061)
+                w.game.pitch = simkit.clampf(w.game.pitch - dy * 0.0044, PITCH_LOW, PITCH_HIGH)
+            } else if w.game.stage == 1 {
+                w.game.offset = simkit.clampf(w.game.offset - dx * 0.0061, -1.0, 1.0)
+            }
+        }
+        w.was_x = x
+        w.was_y = y
+    }
+    if tapped {
+        w.game.quiet = 0.0
+        if w.game.screen == MENU && w.game.stage == 0 {
+            w.game.start()
+        } else if w.game.stage == 0 && w.game.screen == DRIVE {
+            w.game.horn = true
+        } else if w.game.stage == 0 && w.game.screen == SPRAY {
+            w.game.burst = 1.8
+        }
+    }
+    w.touching = now
+    w.had_key = key
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    w.game.horn = false
+    w.game.chime = false
+    w.game.boop = false
+    w.game.thump = false
+    w.game.hiss = false
+    w.game.cheer = false
+    let was = w.game.screen
+    let t = simkit.read_pads(w.pads(inp.width, inp.height), inp, w.down)
+    w.down = t.down
+    let held = t.held
+    let pressed = t.pressed
+    if w.locked {
+        if t.down == 0 && t.free == simkit.NO_POINTER && inp.codes.len() == 0 {
+            w.locked = false
+        }
+        held = 0
+        pressed = 0
+    }
+    // The picker keys belong to the menu; any other key starts the youngest.
+    let picking = pressed != 0
+    if !picking && !w.locked {
+        w.touch(inp, t.free)
+    }
+    w.pressed(pressed)
+    // The screen says "Press Up", so the driving key raises the ladder too.
+    if !w.locked && was == PARK && w.game.screen == PARK && w.game.stage > 0 && inp.keys.throttle {
+        w.game.raise()
+    }
+    // Driving is hold-to-go and safe to carry over, so a pedal pressed while the finger
+    // or key that picked the call is still down is not ignored until both are let go.
+    let driving = w.game.screen == DRIVE
+    let h: Hands = if was != w.game.screen || (w.locked && !driving) { no_hands() } else { w.hands(inp, if w.locked { t.held } else { held }) }
+    if h.left || h.right || h.water || h.go || h.back {
+        w.game.quiet = 0.0
+    }
+    w.steps.add(inp.dt)
+    let horn = w.game.horn
+    w.game.horn = false
+    while w.steps.next() {
+        w.game.tick(h)
+    }
+    w.game.horn = w.game.horn || horn
+    if was != w.game.screen {
+        w.locked = true
+    }
+    let pos = w.spot()
+    w.view.follow(w.game, pos, w.game.engine.yaw, simkit.aspect_of(inp), inp.dt, inp.calm)
+    w.sounds(inp)
+}
+
+/// The engine between its last two ticks.
+pub fn World.spot(w: World) -> simkit.V3 {
+    let t = w.steps.blend()
+    simkit.v3(simkit.lerpf(w.game.was.x, w.game.engine.x, t), 0.0, simkit.lerpf(w.game.was.z, w.game.engine.z, t))
+}
+
+fn World.sounds(mut w: World, inp: simkit.Input) {
+    let e = w.game.engine
+    let l = w.game.ladder
+    let pace = simkit.clampf(e.v / 12.0, 0.0, 1.0)
+    let moving = std.f32.abs(l.elev_v) / 0.32 + std.f32.abs(l.slew_v) / 0.53 + std.f32.abs(l.ext_v) / 2.4
+    let work = simkit.clampf(moving, 0.0, 1.0)
+    let steaming = w.game.screen == SPRAY && w.game.dry < 0.15
+    w.sizzle += ((if steaming { 1.0 } else { 0.0 }) - w.sizzle) * simkit.clampf(inp.dt * 8.0, 0.0, 1.0)
+    w.mix.key(inp.mute_key)
+    w.mix.voice(SOUND_ENGINE, 0.10 + 0.14 * pace, 0.65 + 0.75 * pace)
+    w.mix.voice(SOUND_WATER, if w.game.spraying { 0.22 } else { 0.0 }, 1.0)
+    w.mix.voice(SOUND_SIZZLE, 0.12 * w.sizzle, 1.0)
+    w.mix.voice(SOUND_LADDER, 0.07 * work, 0.8 + 0.6 * work)
+    w.mix.voice(SOUND_HORN, 0.42, 1.0)
+    w.mix.voice(SOUND_CHIME, 0.45, 1.0)
+    w.mix.voice(SOUND_BRAKE, 0.25, 1.0)
+    w.mix.voice(SOUND_THUMP, 0.45, 1.0)
+    w.mix.voice(SOUND_BOOP, 0.3, 1.0)
+    w.mix.voice(SOUND_CHEER, 0.45, 1.0)
+    w.mix.shot(SOUND_HORN, w.game.horn)
+    w.mix.shot(SOUND_CHIME, w.game.chime && !w.game.cheer)
+    w.mix.shot(SOUND_BRAKE, w.game.hiss)
+    w.mix.shot(SOUND_THUMP, w.game.thump)
+    w.mix.shot(SOUND_BOOP, w.game.boop)
+    w.mix.shot(SOUND_CHEER, w.game.cheer)
+}

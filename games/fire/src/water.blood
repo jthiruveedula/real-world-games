@@ -1,0 +1,105 @@
+namespace fire
+
+// Water as drops that fall under gravity, slow in the air and drift on the wind.
+
+pub const SPEED: f32 = 15.0
+pub const RATE: f32 = 60.0
+pub const LIFE: f32 = 3.0
+pub const DROPS: u64 = 192
+pub const HIT: f32 = 1.4
+pub const PITCH_LOW: f32 = -0.5236
+pub const PITCH_HIGH: f32 = 0.7854
+pub const SPREAD: f32 = 0.02618
+
+@derive(Copy)
+pub struct Drop { p: simkit.V3, v: simkit.V3, age: f32, live: bool }
+
+pub fn stream_dir(yaw: f32, pitch: f32) -> simkit.V3 {
+    let c = std.f32.cos(pitch)
+    simkit.v3(std.f32.sin(yaw) * c, std.f32.sin(pitch), std.f32.cos(yaw) * c)
+}
+
+pub fn Drop.fly(mut d: Drop, wind: simkit.V3, dt: f32) {
+    let s = d.v.len() * 0.012
+    d.v = simkit.v3(d.v.x + (wind.x - s * d.v.x) * dt, d.v.y + (wind.y - 9.81 - s * d.v.y) * dt, d.v.z + (wind.z - s * d.v.z) * dt)
+    d.p = d.p.add(d.v.scale(dt))
+    d.age += dt
+}
+
+/// Where a stream from `from` is when it has gone `far` along the ground.
+pub fn carry(from: simkit.V3, yaw: f32, pitch: f32, far: f32, wind: simkit.V3) -> simkit.V3 {
+    let d = Drop { p: from, v: stream_dir(yaw, pitch).scale(SPEED), age: 0.0, live: true }
+    for _ in 0..180 {
+        let was = d.p
+        d.fly(wind, 0.016666)
+        let dx = d.p.x - from.x
+        let dz = d.p.z - from.z
+        let gone = std.f32.sqrt(dx * dx + dz * dz)
+        if gone >= far {
+            let px = was.x - from.x
+            let pz = was.z - from.z
+            let before = std.f32.sqrt(px * px + pz * pz)
+            return was.lerp(d.p, simkit.clampf((far - before) / std.f32.max(gone - before, 0.001), 0.0, 1.0))
+        }
+    }
+    d.p
+}
+
+@derive(Copy)
+pub struct Spray { yaw: f32, pitch: f32 }
+
+/// The heading and lowest pitch that put the water on `to`.
+pub fn aim_at(from: simkit.V3, to: simkit.V3, wind: simkit.V3) -> Spray {
+    let dx = to.x - from.x
+    let dz = to.z - from.z
+    let far = std.f32.sqrt(dx * dx + dz * dz)
+    let yaw = std.f32.atan2(dx, dz)
+    let pitch: f32 = 0.0
+    for _ in 0..3 {
+        let lo = PITCH_LOW
+        let hi = PITCH_HIGH
+        for _ in 0..14 {
+            let mid = (lo + hi) * 0.5
+            if carry(from, yaw, mid, far, wind).y < to.y {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        pitch = hi
+        let at = carry(from, yaw, pitch, far, wind)
+        yaw += simkit.wrap_angle(std.f32.atan2(dx, dz) - std.f32.atan2(at.x - from.x, at.z - from.z))
+    }
+    Spray { yaw: yaw, pitch: pitch }
+}
+
+pub struct Water {
+    drops: Vec<Drop>
+    next: u64
+    owed: f32
+    rng: simkit.Rng
+}
+
+pub fn water_new(seed: u32) -> Water {
+    let drops: Vec<Drop> = []
+    let none = Drop { p: simkit.v3(0.0, -10.0, 0.0), v: simkit.v3(0.0, 0.0, 0.0), age: 0.0, live: false }
+    for _ in 0..DROPS {
+        drops.push(none)
+    }
+    Water { drops: move drops, next: 0, owed: 0.0, rng: simkit.rng_seed(seed) }
+}
+
+/// A bell-shaped scatter about nothing.
+fn Water.scatter(mut w: Water) -> f32 { (w.rng.unit() + w.rng.unit() + w.rng.unit() - 1.5) * 2.0 * SPREAD }
+
+/// Send new drops from the nozzle for one tick of flow.
+pub fn Water.pour(mut w: Water, from: simkit.V3, s: Spray) {
+    w.owed += RATE * TICK
+    while w.owed >= 1.0 {
+        w.owed -= 1.0
+        let dy = w.scatter()
+        let dp = w.scatter()
+        w.drops[w.next] = Drop { p: from, v: stream_dir(s.yaw + dy, s.pitch + dp).scale(SPEED), age: 0.0, live: true }
+        w.next = (w.next + 1) % DROPS
+    }
+}

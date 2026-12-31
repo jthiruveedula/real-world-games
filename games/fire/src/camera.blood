@@ -1,0 +1,97 @@
+namespace fire
+
+// Behind the engine on the road; off to one side and fitted to the job at a call.
+
+pub struct View {
+    eye: simkit.V3
+    target: simkit.V3
+    yaw: f32
+    started: bool
+}
+
+pub fn view_new() -> View { View { eye: simkit.v3(-12.0, 6.0, -48.0), target: simkit.v3(3.0, 3.0, -31.0), yaw: 0.0, started: false } }
+
+pub const FOV: f32 = 0.92
+
+/// Where the camera wants to be for a job between `a`, `b` and `c`.
+fn fitted(a: simkit.V3, b: simkit.V3, c: simkit.V3, from_x: f32, from_z: f32, aspect: f32) -> simkit.Camera {
+    let mid = a.add(b).scale(0.5)
+    let points: Vec<simkit.V3> = []
+    points.push(a)
+    points.push(simkit.v3(b.x, b.y + 1.5, b.z))
+    points.push(c)
+    points.push(simkit.v3(a.x, 0.0, a.z))
+    let far: f32 = 6.0
+    for i in 0..points.len() {
+        far = std.f32.max(far, points[i].sub(mid).len())
+    }
+    let fovy = simkit.view_fovy(FOV, aspect)
+    let half_y = std.f32.tan(fovy * 0.5)
+    let half = std.f32.min(half_y, half_y * aspect)
+    let dist = simkit.clampf((far + 1.0) * 1.05 / half, 16.0, 52.0)
+    // Turned 40 degrees off the line from the smoke to the engine.
+    let back = std.f32.atan2(from_x - b.x, from_z - b.z) + 0.7
+    let up: f32 = 0.42
+    let eye = simkit.v3(mid.x + std.f32.sin(back) * std.f32.cos(up) * dist, mid.y + std.f32.sin(up) * dist, mid.z + std.f32.cos(back) * std.f32.cos(up) * dist)
+    simkit.Camera { eye: eye, target: mid, fov: FOV }
+}
+
+/// Lift the eye until nothing stands between it and the engine, and only then
+/// come in closer, so that it never ends up inside a wall or a tree.
+pub fn clear_eye(eye: simkit.V3, at: simkit.V3, solid: Vec<Block>) -> simkit.V3 {
+    let high = eye.y
+    let near: f32 = 0.0
+    for i in 0..solid.len() {
+        let b = solid[i]
+        // Roofs overhang their walls, and a wall beside the eye fills the view.
+        for k in 0..16 {
+            let t = k.to_f32() * 0.05
+            let x = simkit.lerpf(eye.x, at.x, t)
+            let z = simkit.lerpf(eye.z, at.z, t)
+            let spare: f32 = if k < 4 { 2.5 } else { 1.0 }
+            if x > b.x0 - spare && x < b.x1 + spare && z > b.z0 - spare && z < b.z1 + spare {
+                // The height the eye needs for the line of sight to pass over.
+                let need = (b.h + 2.0 - 2.0 * t) / (1.0 - t)
+                if need <= 19.0 {
+                    high = std.f32.max(high, need)
+                } else {
+                    near = std.f32.max(near, t + 0.05)
+                }
+            }
+        }
+    }
+    simkit.v3(simkit.lerpf(eye.x, at.x, near), std.f32.max(high, 2.0), simkit.lerpf(eye.z, at.z, near))
+}
+
+pub fn View.follow(mut view: View, g: Game, at: simkit.V3, yaw: f32, aspect: f32, dt: f32, calm: bool) {
+    // The engine on one side of the picture, the first smoke on the other.
+    let eye = if aspect < 1.0 { simkit.v3(-9.5, 12.0, -49.0) } else { simkit.v3(-22.0, 8.0, -41.0) }
+    let target = if aspect < 1.0 { simkit.v3(1.0, -2.0, -35.0) } else { simkit.v3(8.0, 5.0, -22.0) }
+    let rate: f32 = 2.5
+    if g.screen == MENU {
+        view.yaw = 0.0
+    } else if g.screen == DRIVE {
+        view.yaw = simkit.lerp_angle(view.yaw, yaw, 1.0 - std.f32.exp(-3.0 * dt))
+        let fwd = simkit.v3(std.f32.sin(view.yaw), 0.0, std.f32.cos(view.yaw))
+        let back: f32 = if aspect < 1.0 { 16.0 } else { 14.0 }
+        eye = at.sub(fwd.scale(back)).add(simkit.v3(0.0, 7.0, 0.0))
+        target = at.add(fwd.scale(6.0)).add(simkit.v3(0.0, 0.8, 0.0))
+        eye = clear_eye(eye, at, g.around)
+        rate = 5.0
+    } else {
+        let e = g.engine
+        let base = turntable(e)
+        let smoke = g.smoke[g.target()].p
+        let tip = g.ladder.tip(e)
+        let cam = fitted(base, smoke, tip, e.x, e.z, aspect)
+        eye = clear_eye(cam.eye, cam.target, g.around)
+        target = cam.target
+        rate = 1.8
+    }
+    let t: f32 = if !view.started || (calm && g.screen != DRIVE) { 1.0 } else { 1.0 - std.f32.exp(-rate * dt) }
+    view.eye = view.eye.lerp(eye, t)
+    view.target = view.target.lerp(target, t)
+    view.started = true
+}
+
+pub fn View.camera(view: View) -> simkit.Camera { simkit.Camera { eye: view.eye, target: view.target, fov: FOV } }

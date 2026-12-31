@@ -1,0 +1,113 @@
+namespace fire
+
+// The turntable ladder: jacks first, then servos with a top speed and a gentle
+// start and stop, and a springy tip.
+
+pub const TURN_UP: f32 = 2.6
+pub const TURN_AHEAD: f32 = 1.5
+pub const BASE_LENGTH: f32 = 4.4
+pub const MAX_EXT: f32 = 9.6
+pub const MAX_ELEV: f32 = 1.3090
+pub const JACK_TIME: f32 = 1.5
+
+@derive(Copy)
+pub struct Ladder {
+    /// 0 stowed to 1 standing on the jacks.
+    jacks: f32
+    elev: f32
+    elev_v: f32
+    slew: f32
+    slew_v: f32
+    ext: f32
+    ext_v: f32
+    /// The bounce of the tip, up and down.
+    q: f32
+    qv: f32
+}
+
+pub fn ladder_new() -> Ladder { Ladder { jacks: 0.0, elev: 0.0, elev_v: 0.0, slew: 0.0, slew_v: 0.0, ext: 0.0, ext_v: 0.0, q: 0.0, qv: 0.0 } }
+
+/// Where the ladder is asked to go.
+@derive(Copy)
+pub struct Aim { elev: f32, slew: f32, ext: f32 }
+
+/// The next speed of a servo `err` short of where it is going.
+fn servo(err: f32, vel: f32, rate: f32, accel: f32) -> f32 {
+    let size = std.f32.abs(err)
+    let most = std.f32.min(rate, std.f32.sqrt(2.0 * accel * size))
+    most = std.f32.min(most, size / TICK)
+    let want: f32 = if err > 0.0 { most } else { -most }
+    vel + simkit.clampf(want - vel, -accel * TICK, accel * TICK)
+}
+
+/// `up` is true when the ladder is wanted out. Nothing moves before the jacks are down,
+/// and the jacks stay down until the ladder is folded away.
+pub fn Ladder.step(mut l: Ladder, up: bool, want: Aim) {
+    let folded = l.elev < 0.01 && l.ext < 0.02 && std.f32.abs(l.slew) < 0.02
+    if up {
+        l.jacks = std.f32.min(l.jacks + TICK / JACK_TIME, 1.0)
+    } else if folded {
+        l.jacks = std.f32.max(l.jacks - TICK / JACK_TIME, 0.0)
+    }
+    let goal = want
+    if !up {
+        // Fold in: shorten, turn to the back, then lower.
+        goal.ext = 0.0
+        goal.slew = 0.0
+        goal.elev = if l.ext < 0.3 && std.f32.abs(l.slew) < 0.1 { 0.0 } else { l.elev }
+    }
+    if l.jacks < 1.0 && up {
+        return
+    }
+    let ev = l.elev_v
+    let xv = l.ext_v
+    l.elev_v = servo(simkit.clampf(goal.elev, 0.0, MAX_ELEV) - l.elev, l.elev_v, 0.3142, 0.4189)
+    l.slew_v = servo(simkit.wrap_angle(goal.slew - l.slew), l.slew_v, 0.5236, 0.6981)
+    l.ext_v = servo(simkit.clampf(goal.ext, 0.0, MAX_EXT) - l.ext, l.ext_v, 2.4, 2.4)
+    l.elev = simkit.clampf(l.elev + l.elev_v * TICK, 0.0, MAX_ELEV)
+    l.slew = simkit.wrap_angle(l.slew + l.slew_v * TICK)
+    l.ext = simkit.clampf(l.ext + l.ext_v * TICK, 0.0, MAX_EXT)
+    let push = (l.elev_v - ev) / TICK * l.length() * 0.35 + (l.ext_v - xv) / TICK * 0.3
+    l.flex(push)
+}
+
+/// Bounce the tip after the ladder's own acceleration `a` there.
+pub fn Ladder.flex(mut l: Ladder, a: f32) {
+    let e = l.ext / MAX_EXT
+    let w = (2.4 - 1.6 * e) * simkit.TAU
+    l.qv += (-w * w * l.q - 0.3 * w * l.qv - a * (0.3 + 0.7 * e)) * TICK
+    l.q += l.qv * TICK
+}
+
+pub fn Ladder.length(l: Ladder) -> f32 { BASE_LENGTH + l.ext }
+
+pub fn turntable(e: Engine) -> simkit.V3 {
+    let p = e.point(TURN_AHEAD)
+    simkit.v3(p.x, TURN_UP, p.z)
+}
+
+/// Along the ladder, from the turntable to the tip.
+pub fn Ladder.along(l: Ladder, yaw: f32) -> simkit.V3 {
+    let y = yaw + l.slew
+    let c = std.f32.cos(l.elev)
+    simkit.v3(std.f32.sin(y) * c, std.f32.sin(l.elev), std.f32.cos(y) * c)
+}
+
+pub fn Ladder.tip(l: Ladder, e: Engine) -> simkit.V3 {
+    let t = turntable(e).add(l.along(e.yaw).scale(l.length()))
+    simkit.v3(t.x, t.y + l.q, t.z)
+}
+
+/// Where the automatic ladder goes for smoke at `s`: the nozzle up to nine metres short.
+pub fn reach_for(e: Engine, s: simkit.V3, tip_h: f32) -> Aim {
+    let t = turntable(e)
+    let dx = s.x - t.x
+    let dz = s.z - t.z
+    let far = std.f32.sqrt(dx * dx + dz * dz)
+    let out = std.f32.max(far - std.f32.min(9.0, far - 3.0), 0.0)
+    let high: f32 = if tip_h > 0.0 { tip_h } else { simkit.clampf(s.y + 2.0, 6.0, 13.0) }
+    let up = high - TURN_UP
+    let length = simkit.clampf(std.f32.sqrt(out * out + up * up), BASE_LENGTH, BASE_LENGTH + MAX_EXT)
+    let elev = std.f32.min(std.f32.atan2(up, std.f32.sqrt(std.f32.max(length * length - up * up, 0.0))), MAX_ELEV)
+    Aim { elev: elev, slew: simkit.wrap_angle(std.f32.atan2(dx, dz) - e.yaw), ext: length - BASE_LENGTH }
+}

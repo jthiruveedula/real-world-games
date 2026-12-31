@@ -1,0 +1,360 @@
+namespace fire
+
+// Drawing: the village, the engine, then the soft and moving things.
+
+pub const M_VILLAGE: u32 = 0
+pub const M_ENGINE: u32 = 1
+pub const M_WHEEL: u32 = 2
+pub const M_LADDER: u32 = 3
+pub const M_TURRET: u32 = 7
+pub const M_NOZZLE: u32 = 8
+pub const M_JACK: u32 = 9
+pub const M_BEACON: u32 = 10
+pub const M_SHEEP: u32 = 12
+pub const M_DUCK: u32 = 13
+pub const M_PERSON: u32 = 14
+pub const M_ARM: u32 = 15
+pub const M_BREAD: u32 = 16
+pub const M_CAT: u32 = 17
+pub const M_PUFF: u32 = 18
+pub const M_DROP: u32 = 19
+pub const M_RING: u32 = 20
+pub const M_RAINBOW: u32 = 21
+pub const M_CONFETTI: u32 = 22
+pub const M_STAR: u32 = 23
+pub const M_SOCK: u32 = 24
+pub const M_BAY: u32 = 25
+pub const M_SCREEN: u32 = 26
+pub const M_DISC: u32 = 27
+pub const M_ARROW: u32 = 28
+
+const U_KIND: u32 = simkit.UNIFORM_COUNT
+const U_PAINT: u32 = simkit.UNIFORM_COUNT + 1
+
+pub fn all_meshes() -> Vec<simkit.Mesh> {
+    let m: Vec<simkit.Mesh> = []
+    m.push(village_mesh())
+    m.push(engine_mesh())
+    m.push(wheel_mesh())
+    m.push(ladder_mesh(0.50, 0.04, 1.0))
+    m.push(ladder_mesh(0.43, 0.13, 1.08))
+    m.push(ladder_mesh(0.36, 0.22, 1.16))
+    m.push(ladder_mesh(0.29, 0.31, 1.24))
+    m.push(turret_mesh())
+    m.push(nozzle_mesh())
+    m.push(jack_mesh())
+    m.push(beacon_mesh(-0.75))
+    m.push(beacon_mesh(0.75))
+    m.push(sheep_mesh())
+    m.push(duck_mesh())
+    m.push(person_mesh())
+    m.push(arm_mesh())
+    m.push(bread_mesh())
+    m.push(cat_mesh())
+    m.push(puff_mesh())
+    m.push(drop_mesh())
+    m.push(ring_mesh())
+    m.push(rainbow_mesh())
+    m.push(confetti_mesh())
+    m.push(star_mesh())
+    m.push(sock_mesh())
+    m.push(bay_mesh())
+    m.push(simkit.screen_mesh())
+    m.push(simkit.disc_mesh())
+    m.push(simkit.arrow_mesh())
+    m
+}
+
+/// One solid thing to be drawn: a mesh and where.
+@derive(Copy)
+struct Item { mesh: u32, at: simkit.M4 }
+
+fn item(mut all: Vec<Item>, mesh: u32, at: simkit.M4) {
+    all.push(Item { mesh: mesh, at: at })
+}
+
+/// A move, a turn about y and a size.
+fn placed(p: simkit.V3, yaw: f32, size: f32) -> simkit.M4 {
+    let s = std.f32.sin(yaw) * size
+    let c = std.f32.cos(yaw) * size
+    simkit.m4_basis(simkit.v3(c, 0.0, -s), simkit.v3(0.0, size, 0.0), simkit.v3(s, 0.0, c), p)
+}
+
+fn rot_x(a: f32) -> simkit.M4 { simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), a) }
+fn rot_z(a: f32) -> simkit.M4 { simkit.m4_rot_z(simkit.v3(0.0, 0.0, 0.0), a) }
+
+fn shift(x: f32, y: f32, z: f32) -> simkit.M4 { placed(simkit.v3(x, y, z), 0.0, 1.0) }
+
+/// The engine with its wheels, jacks, ladder and nozzle.
+fn World.engine_items(w: World, mut all: Vec<Item>, calm: bool) {
+    let g = w.game
+    let e = g.engine
+    let pos = w.spot()
+    let base = simkit.m4_yaw(pos, e.yaw)
+    let body = base.mul(shift(0.0, 1.2, 0.0)).mul(rot_z(e.roll)).mul(rot_x(e.pitch)).mul(shift(0.0, -1.2, 0.0))
+    item(mut all, M_ENGINE, body)
+    for side in 0..2 {
+        let x: f32 = if side == 0 { -1.14 } else { 1.14 }
+        item(mut all, M_WHEEL, base.mul(shift(x, 0.62, 0.0)).mul(rot_x(e.spin)))
+        item(mut all, M_WHEEL, base.mul(shift(x, 0.62, WHEELBASE)).mul(simkit.m4_yaw(simkit.v3(0.0, 0.0, 0.0), e.steer)).mul(rot_x(e.spin)))
+    }
+    let out = g.ladder.jacks
+    if out > 0.01 {
+        for k in 0..2 {
+            let z: f32 = if k == 0 { 0.95 } else { 3.4 }
+            let x = 1.05 + out * 1.0
+            item(mut all, M_JACK, base.mul(shift(x, 0.0, z)))
+            item(mut all, M_JACK, base.mul(simkit.m4_yaw(simkit.v3(-x, 0.0, z), simkit.PI)))
+        }
+    }
+    // Beacons take turns; a steady pair where less motion is wanted.
+    let busy = g.screen != MENU
+    for b in 0..2 {
+        let on = !busy || calm || std.f32.sin(g.time * 7.5 + b.to_f32() * simkit.PI) > -0.2
+        if on {
+            item(mut all, M_BEACON + b.to_u32(), body)
+        }
+    }
+    let l = g.ladder
+    let turret = turntable(e)
+    let turned = simkit.m4_yaw(turret, e.yaw + l.slew)
+    item(mut all, M_TURRET, turned)
+    let bend = std.f32.atan2(l.q, l.length())
+    let lifted = turned.mul(rot_x(-(l.elev + bend)))
+    for i in 0..4 {
+        item(mut all, M_LADDER + i.to_u32(), lifted.mul(shift(0.0, 0.0, i.to_f32() * l.ext / 3.0)))
+    }
+    let yaw: f32 = if g.screen == SPRAY { g.spray.yaw } else { e.yaw + l.slew }
+    let pitch: f32 = if g.screen == SPRAY { g.spray.pitch } else { 0.0 }
+    item(mut all, M_NOZZLE, simkit.m4_yaw(l.tip(e), yaw).mul(rot_x(-pitch)))
+}
+
+/// Animals, neighbours, the windsock, the bay and each call's thank-you.
+fn World.life_items(w: World, mut all: Vec<Item>, calm: bool) {
+    let g = w.game
+    let t = g.time
+    let still: f32 = if calm { 0.0 } else { 1.0 }
+    for i in 0..5 {
+        let a = i.to_f32() * 1.26 + t * 0.14 * still
+        let r: f32 = 2.6 + (i % 3).to_f32() * 1.5
+        let p = simkit.v3(POND_X + std.f32.sin(a) * r, 0.02 + std.f32.sin(t * 2.0 + i.to_f32()) * 0.03 * still, POND_Z + std.f32.cos(a) * r)
+        item(mut all, M_DUCK, placed(p, a + simkit.PI * 0.5, 1.2))
+    }
+    // The flock: in the lane on call eight, in the field otherwise.
+    let fx: f32 = if g.call == 7 { -15.0 } else { -61.0 }
+    let fz: f32 = if g.call == 7 { -30.0 } else { 18.0 }
+    for i in 0..8 {
+        let x = fx + (i % 3).to_f32() * 1.7 - 1.7 + std.f32.sin(i.to_f32() * 7.0) * 0.5
+        let z = fz + (i / 3).to_f32() * 2.3 - 2.3 + std.f32.cos(i.to_f32() * 3.0) * 0.5
+        let nod = std.f32.sin(t * 1.3 + i.to_f32() * 2.1) * 0.05 * still
+        item(mut all, M_SHEEP, placed(simkit.v3(x, std.f32.max(nod, 0.0), z), i.to_f32() * 2.4 + nod, 1.15))
+    }
+    // Three neighbours: one by the bay, two in the village.
+    let by = by_bay(g.call)
+    let stay = neighbours()
+    let spots: Vec<simkit.V3> = []
+    spots.push(by)
+    spots.push(simkit.v3(stay[0], 0.0, stay[1]))
+    spots.push(simkit.v3(stay[2], 0.0, stay[3]))
+    for i in 0..spots.len() {
+        let p = spots[i]
+        let face = std.f32.atan2(g.engine.x - p.x, g.engine.z - p.z)
+        let hop: f32 = if g.screen == CHEER { std.f32.abs(std.f32.sin(t * 5.0 + i.to_f32())) * 0.35 * still } else { 0.0 }
+        let at = simkit.v3(p.x, hop, p.z)
+        item(mut all, M_PERSON, simkit.m4_yaw(at, face))
+        let wave = std.f32.sin(t * 6.0 + i.to_f32()) * 0.45 * still - 0.2
+        item(mut all, M_ARM, simkit.m4_yaw(at, face).mul(shift(0.25, 1.3, 0.0)).mul(rot_z(wave)))
+    }
+    if g.screen == DRIVE || g.screen == PARK || g.screen == MENU {
+        item(mut all, M_BAY, simkit.m4_yaw(simkit.v3(g.lvl.bx, 0.0, g.lvl.bz), g.lvl.byaw))
+    }
+    if g.lvl.wind > 0.0 || g.lvl.gust > 0.0 {
+        let blow = simkit.clampf(g.wind().x / 6.0, 0.1, 1.0)
+        let top = by.add(simkit.v3(0.0, 4.5, 0.0))
+        item(mut all, M_SOCK, simkit.m4_yaw(top, simkit.PI * 0.5).mul(rot_x((1.0 - blow) * 1.2)))
+    }
+    // Rainbows and thank-yous where smoke has cleared.
+    let cam = w.view.eye
+    for i in 0..g.smoke.len() {
+        let s = g.smoke[i]
+        if s.s <= 0.0 {
+            let grow = simkit.clampf(s.gone * 1.4, 0.0, 1.0)
+            let face = std.f32.atan2(cam.x - s.p.x, cam.z - s.p.z)
+            if s.gone < 7.0 || g.screen == CHEER {
+                item(mut all, M_RAINBOW, placed(simkit.v3(s.p.x, s.p.y - 1.5, s.p.z), face, 0.2 + 4.3 * grow))
+            }
+            let kind = (g.call.to_u64() + i) % 3
+            let hop = std.f32.abs(std.f32.sin(s.gone * 3.0)) * 0.4 * still
+            let p = simkit.v3(s.p.x, s.p.y - 0.4 + hop, s.p.z)
+            item(mut all, if kind == 0 { M_BREAD } else if kind == 1 { M_CAT } else { M_DUCK }, placed(p, face, 0.3 + 1.6 * grow))
+        }
+    }
+    if g.screen == CHEER {
+        let at = g.engine.point(2.6)
+        let size = simkit.clampf(g.clock * 2.0, 0.0, 1.0)
+        let face = std.f32.atan2(cam.x - at.x, cam.z - at.z)
+        item(mut all, M_STAR, placed(simkit.v3(at.x, 6.6 + std.f32.sin(t * 2.0) * 0.25 * still, at.z), face + std.f32.sin(t * 1.5) * 0.4 * still, 1.2 * size))
+    }
+}
+
+fn paint(mut d: simkit.Draw, mut out: [f32], r: f32, g: f32, b: f32, a: f32) {
+    d.vec4(mut out, U_PAINT, r, g, b, a)
+}
+
+fn World.one(mut w: World, mut d: simkit.Draw, mut out: [f32], mesh: u32, at: simkit.M4) {
+    d.matrix(mut out, simkit.U_MODEL, at)
+    d.mesh(mut out, mesh)
+    w.drawn += w.meshes[mesh.to_u64()].triangles()
+}
+
+/// Smoke, steam, splashes, confetti, water and markers.
+fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
+    let t = w.game.time
+    let wind = w.game.wind()
+    let eye = w.view.eye
+    // Confetti is flat and solid.
+    d.state(mut out, true, true, 0, 0)
+    d.float(mut out, U_KIND, 2.0)
+    for i in 0..PUFFS {
+        let p = w.game.puffs[i]
+        if p.age < p.life && p.kind == 2 {
+            let c: simkit.V3 = if p.tone == 0 { simkit.v3(1.0, 0.08, 0.05) } else if p.tone == 1 { simkit.v3(1.0, 0.7, 0.03) } else if p.tone == 2 { simkit.v3(0.1, 0.7, 0.15) } else if p.tone == 3 { simkit.v3(0.06, 0.35, 1.0) } else if p.tone == 4 { simkit.v3(0.6, 0.15, 0.9) } else { simkit.v3(1.0, 1.0, 1.0) }
+            paint(mut d, mut out, c.x, c.y, c.z, 1.0)
+            let spin = p.age * 6.0 + i.to_f32()
+            w.one(mut d, mut out, M_CONFETTI, simkit.m4_yaw(p.p, spin).mul(rot_x(spin * 0.7)).mul(placed(simkit.v3(0.0, 0.0, 0.0), 0.0, 0.32)))
+        }
+    }
+    // The bay glows for the youngest, and a marker shows where water will fall.
+    if w.game.screen == DRIVE {
+        let beat: f32 = if calm { 0.0 } else { std.f32.sin(t * 3.5) }
+        d.state(mut out, true, false, 1, 0)
+        paint(mut d, mut out, 0.25, 1.0, 0.45, 0.5 + 0.2 * beat)
+        let at = simkit.v3(w.game.lvl.bx, 0.12, w.game.lvl.bz)
+        w.one(mut d, mut out, M_RING, placed(at, 0.0, 3.4 + 0.3 * beat))
+        paint(mut d, mut out, 1.0, 0.75, 0.05, 0.85)
+        w.one(mut d, mut out, M_DROP, placed(simkit.v3(at.x, 4.6 + 0.4 * beat, at.z), t, 0.5).mul(rot_x(simkit.PI * 0.5)))
+    }
+    d.state(mut out, true, false, 1, 0)
+    if w.game.screen == SPRAY && w.game.stage == 2 {
+        let tip = w.game.ladder.tip(w.game.engine)
+        let s = w.game.smoke[w.game.target()].p
+        let dx = s.x - tip.x
+        let dz = s.z - tip.z
+        let mark = carry(tip, w.game.spray.yaw, w.game.spray.pitch, std.f32.sqrt(dx * dx + dz * dz), wind)
+        let good = mark.sub(s).len() < HIT
+        d.float(mut out, U_KIND, 2.0)
+        if good {
+            paint(mut d, mut out, 0.2, 1.0, 0.3, 0.95)
+        } else {
+            paint(mut d, mut out, 1.0, 0.95, 0.8, 0.9)
+        }
+        let face = std.f32.atan2(eye.x - mark.x, eye.z - mark.z)
+        w.one(mut d, mut out, M_RING, placed(mark, face, 1.0).mul(rot_x(simkit.PI * 0.5)))
+    }
+    d.float(mut out, U_KIND, 0.0)
+    for k in 0..w.game.smoke.len() {
+        let s = w.game.smoke[k]
+        if s.s > 0.0 {
+            for i in 0..16 {
+                let u = std.f32.rem_euclid(i.to_f32() / 16.0 + t * 0.11, 1.0)
+                let sway = std.f32.sin(u * 7.0 + i.to_f32() * 2.4)
+                let x = s.p.x + wind.x * u * 1.3 + sway * u * 1.4
+                let y = s.p.y - 0.5 + u * 11.0
+                let z = s.p.z + std.f32.cos(u * 5.0 + i.to_f32()) * u * 1.2
+                let size = (0.55 + 2.0 * u) * (0.45 + 0.55 * s.s)
+                let tone: f32 = 0.10 + 0.16 * u
+                // Puffs close to the camera thin out so they never wall off the view.
+                let at = simkit.v3(x, y, z)
+                let near = simkit.clampf((at.sub(eye).len() - size - 5.0) / 12.0, 0.0, 1.0)
+                paint(mut d, mut out, tone, tone * 0.92, tone * 1.08, (1.0 - u) * simkit.clampf(u * 8.0, 0.0, 1.0) * (0.45 + 0.5 * s.s) * near)
+                w.one(mut d, mut out, M_PUFF, placed(at, i.to_f32(), size))
+            }
+        }
+    }
+    for i in 0..PUFFS {
+        let p = w.game.puffs[i]
+        if p.age < p.life && p.kind != 2 {
+            let u = p.age / p.life
+            let steam = p.kind == 0
+            let size: f32 = if steam { 0.25 + 0.8 * u } else { 0.08 + 0.12 * u }
+            paint(mut d, mut out, 0.9, 0.94, 1.0, (1.0 - u) * 0.7)
+            w.one(mut d, mut out, M_PUFF, placed(p.p, 0.0, size))
+        }
+    }
+    d.float(mut out, U_KIND, 1.0)
+    paint(mut d, mut out, 0.16, 0.52, 1.0, 0.92)
+    for i in 0..DROPS {
+        let drop = w.game.water.drops[i]
+        if drop.live {
+            let z = drop.v.norm()
+            let x = simkit.v3(0.0, 1.0, 0.0).cross(z).norm()
+            let y = z.cross(x)
+            let thick = 0.13 + drop.age * 0.12
+            w.one(mut d, mut out, M_DROP, simkit.m4_basis(x.scale(thick), y.scale(thick), z.scale(0.72), drop.p))
+        }
+    }
+}
+
+/// Screen-space extras over the buttons.
+fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    let pads = w.pads(inp.width, inp.height)
+    let layout = simkit.pad_layout(pads, inp.width, inp.height)
+    let beat: f32 = if inp.calm { 0.5 } else { 0.5 + 0.5 * std.f32.sin(w.game.time * 4.0) }
+    let lit = w.down
+    for i in 0..layout.len() {
+        let b = layout[i]
+        let go = (w.game.screen == MENU && b.id == PAD_GO) || (w.game.screen == CHEER && b.id == PAD_NEXT) || (w.game.screen == PARK && b.id == PAD_MODE)
+        if go {
+            d.vec4(mut out, simkit.U_TINT, 0.30, 1.0, 0.45, 0.30 + 0.25 * beat)
+            simkit.mark(mut d, mut out, inp, M_DISC, b.x, b.y, b.r * (1.10 + 0.14 * beat), 0.0)
+        }
+    }
+    if w.game.screen == MENU {
+        lit = lit | (1 << (PAD_STAGE + w.game.stage)) | (1 << (PAD_LEVEL + w.game.call))
+    }
+    simkit.draw_pads(mut d, mut out, inp, pads, lit, M_DISC)
+    if w.game.screen == DRIVE && w.game.stage == 2 {
+        let cam = w.view.camera()
+        let ahead = simkit.flat_ahead(cam)
+        let to = w.game.stop_at().sub(w.spot())
+        let bearing = -simkit.wrap_angle(std.f32.atan2(to.x, to.z) - std.f32.atan2(ahead.x, ahead.z))
+        simkit.draw_pointer(mut d, mut out, inp, bearing, M_DISC, M_ARROW)
+    }
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let l = look()
+    let cam = w.view.camera()
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let items: Vec<Item> = []
+    w.engine_items(mut items, inp.calm)
+    w.life_items(mut items, inp.calm)
+    let d = simkit.draw_new()
+    w.drawn = 0
+    let still = simkit.m4_identity()
+    let centre = cam.target.lerp(cam.eye, -0.15)
+    let light = simkit.shadow_matrix_with(l, simkit.v3(centre.x, 0.0, centre.z))
+    simkit.shadow_pass(mut d, mut out, light)
+    w.one(mut d, mut out, M_VILLAGE, still)
+    for i in 0..items.len() {
+        w.one(mut d, mut out, items[i].mesh, items[i].at)
+    }
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.game.time, 0.0)
+    simkit.scene_pass(mut d, mut out, inp, 0.0)
+    d.state(mut out, true, true, 0, 0)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    w.one(mut d, mut out, M_VILLAGE, still)
+    for i in 0..items.len() {
+        w.one(mut d, mut out, items[i].mesh, items[i].at)
+    }
+    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.game.time, 0.0, M_SCREEN)
+    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.game.time)
+    w.soft(mut d, mut out, inp.calm)
+    simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(0.0, 0.0, inp.calm), M_SCREEN)
+    simkit.hud_begin(mut d, mut out)
+    w.overlay(mut d, mut out, inp)
+    d.end(mut out)
+}

@@ -1,0 +1,451 @@
+namespace fire
+
+// The village that never moves: ground, roads, cottages, station, pond and greenery.
+
+fn roof_x(mut m: simkit.Mesh, x0: f32, z0: f32, x1: f32, z1: f32, y0: f32, y1: f32, tile: simkit.Mat, end: simkit.Mat) {
+    let zm = (z0 + z1) * 0.5
+    let o: f32 = 0.35
+    m.quad(v(x0 - o, y0, z0 - o), v(x0 - o, y1, zm), v(x1 + o, y1, zm), v(x1 + o, y0, z0 - o), tile)
+    m.quad(v(x1 + o, y0, z1 + o), v(x1 + o, y1, zm), v(x0 - o, y1, zm), v(x0 - o, y0, z1 + o), tile)
+    m.tri(v(x0, y0, z0), v(x0, y0, z1), v(x0, y1 - 0.15, zm), end)
+    m.tri(v(x1, y0, z1), v(x1, y0, z0), v(x1, y1 - 0.15, zm), end)
+}
+
+fn roof_z(mut m: simkit.Mesh, x0: f32, z0: f32, x1: f32, z1: f32, y0: f32, y1: f32, tile: simkit.Mat, end: simkit.Mat) {
+    let xm = (x0 + x1) * 0.5
+    let o: f32 = 0.35
+    m.quad(v(x1 + o, y0, z0 - o), v(xm, y1, z0 - o), v(xm, y1, z1 + o), v(x1 + o, y0, z1 + o), tile)
+    m.quad(v(x0 - o, y0, z1 + o), v(xm, y1, z1 + o), v(xm, y1, z0 - o), v(x0 - o, y0, z0 - o), tile)
+    m.tri(v(x1, y0, z0), v(x0, y0, z0), v(xm, y1 - 0.15, z0), end)
+    m.tri(v(x0, y0, z1), v(x1, y0, z1), v(xm, y1 - 0.15, z1), end)
+}
+
+fn wall_colour(k: u32) -> simkit.Mat {
+    let n = k % 5
+    if n == 0 {
+        col(0.72, 0.56, 0.30)
+    } else if n == 1 {
+        col(0.28, 0.55, 0.40)
+    } else if n == 2 {
+        col(0.70, 0.30, 0.28)
+    } else if n == 3 {
+        col(0.80, 0.78, 0.70)
+    } else {
+        col(0.30, 0.46, 0.68)
+    }
+}
+
+fn tile_colour(k: u32) -> simkit.Mat {
+    let n = k % 3
+    if n == 0 {
+        col(0.07, 0.09, 0.15)
+    } else if n == 1 {
+        col(0.30, 0.07, 0.03)
+    } else {
+        col(0.16, 0.09, 0.05)
+    }
+}
+
+/// Windows with white frames and a sill on one wall. `face` 0 is -z, 1 +z, 2 -x, 3 +x.
+fn window(mut m: simkit.Mesh, x: f32, y: f32, z: f32, face: u32) {
+    let fx: f32 = if face == 2 { -1.0 } else if face == 3 { 1.0 } else { 0.0 }
+    let fz: f32 = if face == 0 { -1.0 } else if face == 1 { 1.0 } else { 0.0 }
+    let ax = std.f32.abs(fz)
+    let az = std.f32.abs(fx)
+    let w: f32 = 0.55
+    m.block(x - ax * w - az * 0.04, y - 0.5, z - az * w - ax * 0.04, x + ax * w + az * 0.04, y + 0.5, z + az * w + ax * 0.04, white())
+    let gx = x + fx * 0.05
+    let gz = z + fz * 0.05
+    m.block(gx - ax * 0.44 - az * 0.02, y - 0.39, gz - az * 0.44 - ax * 0.02, gx + ax * 0.44 + az * 0.02, y + 0.39, gz + az * 0.44 + ax * 0.02, glass())
+    m.block(gx + fx * 0.03 - ax * 0.03 - az * 0.01, y - 0.39, gz + fz * 0.03 - az * 0.03 - ax * 0.01, gx + fx * 0.03 + ax * 0.03 + az * 0.01, y + 0.39, gz + fz * 0.03 + az * 0.03 + ax * 0.01, white())
+    m.block(x + fx * 0.1 - ax * 0.66 - az * 0.12, y - 0.6, z + fz * 0.1 - az * 0.66 - ax * 0.12, x + fx * 0.1 + ax * 0.66 + az * 0.12, y - 0.5, z + fz * 0.1 + az * 0.66 + ax * 0.12, col(0.55, 0.5, 0.42))
+}
+
+fn flowers(mut m: simkit.Mesh, x: f32, z: f32, along_x: bool, mut rng: simkit.Rng) {
+    for k in 0..7 {
+        let d = k.to_f32() * 0.34 - 1.0
+        let px: f32 = if along_x { x + d } else { x }
+        let pz: f32 = if along_x { z } else { z + d }
+        let pick = rng.unit()
+        let c: simkit.Mat = if pick < 0.33 { col(0.8, 0.05, 0.08) } else if pick < 0.66 { col(0.9, 0.65, 0.02) } else { col(0.45, 0.12, 0.65) }
+        ball(mut m, v(px, 0.16, pz), 0.2, 0.18, 0.2, 6, 4, col(0.05, 0.2, 0.02))
+        ball(mut m, v(px + rng.range(-0.08, 0.08), 0.36, pz + rng.range(-0.08, 0.08)), 0.11, 0.09, 0.11, 6, 3, c)
+    }
+}
+
+/// A house `hx` by `hz` half wide with walls `h` high; `k` picks its colours.
+fn house(mut m: simkit.Mesh, x: f32, z: f32, hx: f32, hz: f32, h: f32, rise: f32, k: u32, mut rng: simkit.Rng) {
+    let wall = wall_colour(k)
+    m.block(x - hx, 0.0, z - hz, x + hx, h, z + hz, wall)
+    m.block(x - hx - 0.06, 0.0, z - hz - 0.06, x + hx + 0.06, 0.35, z + hz + 0.06, col(0.3, 0.27, 0.23))
+    let ridge_x = (k / 2) % 2 == 0
+    if ridge_x {
+        roof_x(mut m, x - hx, z - hz, x + hx, z + hz, h, h + rise, tile_colour(k), wall)
+    } else {
+        roof_z(mut m, x - hx, z - hz, x + hx, z + hz, h, h + rise, tile_colour(k), wall)
+    }
+    let y = std.f32.min(h * 0.6, 1.7)
+    let floors: u32 = if h > 5.0 { 2 } else { 1 }
+    for f in 0..floors {
+        let wy = y + f.to_f32() * 2.6
+        window(mut m, x - hx * 0.55, wy, z - hz, 0)
+        window(mut m, x + hx * 0.55, wy, z - hz, 0)
+        window(mut m, x - hx * 0.55, wy, z + hz, 1)
+        window(mut m, x + hx * 0.55, wy, z + hz, 1)
+        window(mut m, x - hx, wy, z, 2)
+        window(mut m, x + hx, wy, z, 3)
+    }
+    // A door on the side that faces the middle of the village.
+    let fz: f32 = if z > 0.0 { -1.0 } else { 1.0 }
+    let dz = z + fz * (hz + 0.04)
+    m.block(x - 0.5, 0.0, dz - 0.05, x + 0.5, 1.75, dz + 0.05, tile_colour(k + 1))
+    ball(mut m, v(x + 0.3, 0.95, dz + fz * 0.08), 0.06, 0.06, 0.06, 6, 4, gold())
+    m.block(x - 0.75, 0.0, dz + fz * 0.05 - 0.3, x + 0.75, 0.12, dz + fz * 0.05 + 0.3, col(0.35, 0.32, 0.28))
+    flowers(mut m, x - hx * 0.55, z + fz * (hz + 0.45), true, mut rng)
+    flowers(mut m, x + hx * 0.55, z + fz * (hz + 0.45), true, mut rng)
+}
+
+fn chimney(mut m: simkit.Mesh, x: f32, z: f32, from: f32, to: f32) {
+    m.block(x - 0.35, from, z - 0.35, x + 0.35, to, z + 0.35, col(0.35, 0.1, 0.05))
+    m.block(x - 0.45, to - 0.18, z - 0.45, x + 0.45, to, z + 0.45, col(0.45, 0.4, 0.35))
+    m.block(x - 0.2, to, z - 0.2, x + 0.2, to + 0.05, z + 0.2, dark())
+}
+
+fn tree(mut m: simkit.Mesh, x: f32, z: f32, size: f32, mut rng: simkit.Rng) {
+    let green = rng.range(0.75, 1.25)
+    let leaf = col(0.07 * green, 0.27 * green, 0.035)
+    m.cylinder(v(x, 0.0, z), 0.22 * size, 0.16 * size, 1.6 * size, 7, col(0.14, 0.07, 0.03))
+    ball(mut m, v(x, 2.4 * size, z), 1.3 * size, 1.2 * size, 1.3 * size, 9, 6, leaf)
+    ball(mut m, v(x + 0.7 * size, 2.0 * size, z + 0.2), 0.8 * size, 0.75 * size, 0.8 * size, 7, 5, col(0.1 * green, 0.34 * green, 0.04))
+    ball(mut m, v(x - 0.3 * size, 3.25 * size, z - 0.3), 0.75 * size, 0.7 * size, 0.75 * size, 7, 5, col(0.13 * green, 0.4 * green, 0.045))
+}
+
+/// Grass in patches of slightly different greens.
+fn ground(mut m: simkit.Mesh, mut rng: simkit.Rng) {
+    for i in 0..32 {
+        for j in 0..26 {
+            let x = -80.0 + i.to_f32() * 5.0
+            let z = -65.0 + j.to_f32() * 5.0
+            let t = rng.range(0.86, 1.12)
+            let y = rng.range(0.95, 1.05)
+            m.floor(x, z, x + 5.0, z + 5.0, 0.0, col(0.11 * t * y, 0.33 * t, 0.035))
+        }
+    }
+    // Daisies and tufts.
+    for _ in 0..420 {
+        let x = rng.range(-66.0, 66.0)
+        let z = rng.range(-52.0, 52.0)
+        if !on_road(x, z, 1.0) && (x - POND_X) * (x - POND_X) + z * z > 90.0 {
+            let c: simkit.Mat = if rng.unit() < 0.5 { col(0.85, 0.85, 0.75) } else { col(0.16, 0.45, 0.04) }
+            m.cylinder(v(x, 0.0, z), 0.12, 0.0, 0.22, 4, c)
+        }
+    }
+    // Hills round the edge.
+    for i in 0..26 {
+        let a = i.to_f32() / 26.0 * simkit.TAU
+        let r = rng.range(20.0, 34.0)
+        let t = rng.range(0.8, 1.2)
+        ball(mut m, v(std.f32.sin(a) * 118.0, -3.0, std.f32.cos(a) * 100.0), r, rng.range(9.0, 17.0), r, 12, 6, col(0.09 * t, 0.26 * t, 0.07))
+    }
+}
+
+/// True within `spare` of a road.
+pub fn on_road(x: f32, z: f32, spare: f32) -> bool {
+    let w = ROAD + spare
+    let ax = std.f32.abs(x)
+    let az = std.f32.abs(z)
+    let side = std.f32.abs(ax - LOOP_X) < w && az < LOOP_Z + w
+    let top = std.f32.abs(az - LOOP_Z) < w && ax < LOOP_X + w
+    let middle = ax < w && az < LOOP_Z + w
+    let apron = ax < w && z > -46.0 && z < 0.0
+    side || top || middle || apron
+}
+
+fn roads(mut m: simkit.Mesh) {
+    let tar = gloss(0.095, 0.09, 0.085, 0.75, 0.0)
+    let kerb = col(0.42, 0.4, 0.36)
+    let line = col(0.8, 0.78, 0.68)
+    let w = ROAD
+    for s in 0..2 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        // Top and bottom, then left and right of the loop. Heights differ so none fight.
+        let z = k * LOOP_Z
+        m.floor(-LOOP_X, z - w, LOOP_X, z + w, 0.030, tar)
+        let x = k * LOOP_X
+        m.floor(x - w, -LOOP_Z, x + w, LOOP_Z, 0.032, tar)
+        for c in 0..2 {
+            let kz: f32 = if c == 0 { -1.0 } else { 1.0 }
+            // Rounded outer corner.
+            for i in 0..8 {
+                let a = i.to_f32() / 8.0 * simkit.PI * 0.5
+                let b = (i + 1).to_f32() / 8.0 * simkit.PI * 0.5
+                let p = v(x + k * std.f32.cos(a) * w, 0.034, kz * LOOP_Z + kz * std.f32.sin(a) * w)
+                let q = v(x + k * std.f32.cos(b) * w, 0.034, kz * LOOP_Z + kz * std.f32.sin(b) * w)
+                let o = v(x, 0.034, kz * LOOP_Z)
+                if k * kz > 0.0 {
+                    m.tri(o, q, p, tar)
+                } else {
+                    m.tri(o, p, q, tar)
+                }
+            }
+        }
+    }
+    m.floor(-w, -LOOP_Z, w, LOOP_Z, 0.036, tar)
+    m.floor(-w, -46.0, w, -LOOP_Z, 0.038, tar)
+    // Kerbs.
+    for s in 0..2 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        m.block(-LOOP_X, 0.0, k * (LOOP_Z + w) - 0.2, LOOP_X, 0.14, k * (LOOP_Z + w) + 0.2, kerb)
+        m.block(k * (LOOP_X + w) - 0.2, 0.0, -LOOP_Z, k * (LOOP_X + w) + 0.2, 0.14, LOOP_Z, kerb)
+        m.block(-LOOP_X + w, 0.0, k * (LOOP_Z - w) - 0.2, -w, 0.14, k * (LOOP_Z - w) + 0.2, kerb)
+        m.block(w, 0.0, k * (LOOP_Z - w) - 0.2, LOOP_X - w, 0.14, k * (LOOP_Z - w) + 0.2, kerb)
+        m.block(k * (LOOP_X - w) - 0.2, 0.0, -LOOP_Z + w, k * (LOOP_X - w) + 0.2, 0.14, LOOP_Z - w, kerb)
+        m.block(k * w - 0.2, 0.0, -LOOP_Z + w, k * w + 0.2, 0.14, LOOP_Z - w, kerb)
+    }
+    // Dashes down the middle of every road.
+    let x = -LOOP_X + 3.0
+    while x < LOOP_X - 3.0 {
+        m.floor(x, -LOOP_Z - 0.12, x + 2.0, -LOOP_Z + 0.12, 0.05, line)
+        m.floor(x, LOOP_Z - 0.12, x + 2.0, LOOP_Z + 0.12, 0.05, line)
+        x += 4.5
+    }
+    let z = -LOOP_Z + 7.0
+    while z < LOOP_Z - 7.0 {
+        m.floor(-LOOP_X - 0.12, z, -LOOP_X + 0.12, z + 2.0, 0.05, line)
+        m.floor(LOOP_X - 0.12, z, LOOP_X + 0.12, z + 2.0, 0.05, line)
+        m.floor(-0.12, z, 0.12, z + 2.0, 0.05, line)
+        z += 4.5
+    }
+}
+
+fn station(mut m: simkit.Mesh) {
+    let brick = col(0.42, 0.11, 0.06)
+    m.block(-7.0, 0.0, -69.00, 7.0, 5.0, -60.00, brick)
+    roof_x(mut m, -7.0, -69.00, 7.0, -60.00, 5.0, 7.2, col(0.07, 0.09, 0.15), brick)
+    // Two big doors, open and dark inside, with cream frames.
+    for s in 0..2 {
+        let x: f32 = if s == 0 { -3.4 } else { 3.4 }
+        m.block(x - 2.5, 0.0, -60.00, x + 2.5, 3.9, -59.90, white())
+        m.block(x - 2.2, 0.0, -59.90, x + 2.2, 3.6, -59.85, red())
+        for r in 0..3 {
+            let y = 0.9 + r.to_f32() * 0.9
+            m.block(x - 2.2, y, -59.85, x + 2.2, y + 0.07, -59.83, gloss(0.3, 0.01, 0.006, 0.4, 0.0))
+        }
+        for w in 0..3 {
+            let wx = x - 1.45 + w.to_f32() * 1.45
+            m.block(wx - 0.5, 2.85, -59.85, wx + 0.5, 3.4, -59.82, glass())
+        }
+    }
+    // Bell tower with a gold bell.
+    m.block(-9.6, 0.0, -67.00, -7.0, 9.0, -64.00, brick)
+    for s in 0..4 {
+        let x: f32 = if s % 2 == 0 { -9.55 } else { -7.05 }
+        let z: f32 = if s < 2 { -66.95 } else { -64.05 }
+        m.block(x - 0.15, 9.0, z - 0.15, x + 0.15, 10.8, z + 0.15, white())
+    }
+    ball(mut m, v(-8.3, 10.0, -65.50), 0.6, 0.65, 0.6, 12, 7, gold())
+    m.cylinder(v(-8.3, 10.8, -65.50), 2.1, 0.0, 1.8, 4, col(0.3, 0.07, 0.03))
+    // A yard.
+    m.floor(-9.0, -60.00, 9.0, -41.0, 0.02, col(0.2, 0.18, 0.16))
+}
+
+fn clock_tower(mut m: simkit.Mesh) {
+    m.block(-24.0, 0.0, 6.0, -20.0, 12.0, 10.0, col(0.62, 0.48, 0.28))
+    m.block(-24.3, 12.0, 5.7, -19.7, 12.5, 10.3, white())
+    m.cylinder(v(-22.0, 12.5, 8.0), 3.2, 0.0, 4.0, 8, col(0.05, 0.18, 0.2))
+    ball(mut m, v(-22.0, 16.7, 8.0), 0.3, 0.3, 0.3, 8, 5, gold())
+    // A face on each side, hands at ten past ten.
+    for f in 0..4 {
+        let a = f.to_f32() * simkit.PI * 0.5
+        let n = v(std.f32.sin(a), 0.0, std.f32.cos(a))
+        let t = v(std.f32.cos(a), 0.0, -std.f32.sin(a))
+        let c = v(-22.0, 10.0, 8.0).add(n.scale(2.04))
+        for i in 0..20 {
+            let p = i.to_f32() / 20.0 * simkit.TAU
+            let q = (i + 1).to_f32() / 20.0 * simkit.TAU
+            m.tri(c, c.add(t.scale(std.f32.cos(p) * 1.3)).add(v(0.0, std.f32.sin(p) * 1.3, 0.0)), c.add(t.scale(std.f32.cos(q) * 1.3)).add(v(0.0, std.f32.sin(q) * 1.3, 0.0)), white())
+        }
+        let o = c.add(n.scale(0.06))
+        rod(mut m, o, o.add(t.scale(-0.55)).add(v(0.0, 0.35, 0.0)), 0.07, dark())
+        rod(mut m, o, o.add(t.scale(0.8)).add(v(0.0, 0.55, 0.0)), 0.05, dark())
+    }
+}
+
+fn pond(mut m: simkit.Mesh, mut rng: simkit.Rng) {
+    let water = gloss(0.03, 0.2, 0.32, 0.05, 0.3)
+    let c = v(POND_X, 0.06, POND_Z)
+    for i in 0..36 {
+        let a = i.to_u32().to_f32() / 36.0 * simkit.TAU
+        let b = (i.to_u32() + 1).to_f32() / 36.0 * simkit.TAU
+        let p = v(std.f32.sin(a), 0.0, std.f32.cos(a))
+        let q = v(std.f32.sin(b), 0.0, std.f32.cos(b))
+        m.tri(c, c.add(p.scale(POND_R - 0.4)), c.add(q.scale(POND_R - 0.4)), water)
+        let s = rng.range(0.3, 0.55)
+        ball(mut m, v(POND_X + std.f32.sin(a) * (POND_R - 0.2), 0.08, POND_Z + std.f32.cos(a) * (POND_R - 0.2)), s, s * 0.7, s, 7, 4, col(0.3, 0.28, 0.25))
+    }
+    for _ in 0..7 {
+        let x = POND_X + rng.range(-5.0, 5.0)
+        let z = POND_Z + rng.range(-5.0, 5.0)
+        m.cylinder(v(x, 0.07, z), 0.45, 0.45, 0.03, 9, col(0.05, 0.3, 0.05))
+        ball(mut m, v(x, 0.16, z), 0.12, 0.09, 0.12, 6, 4, col(0.85, 0.4, 0.5))
+    }
+}
+
+fn stall(mut m: simkit.Mesh, x: f32, z: f32, cloth: simkit.Mat) {
+    m.block(x - 1.3, 0.7, z - 0.7, x + 1.3, 0.9, z + 0.7, col(0.25, 0.13, 0.05))
+    for s in 0..4 {
+        let px: f32 = if s % 2 == 0 { x - 1.2 } else { x + 1.2 }
+        let pz: f32 = if s < 2 { z - 0.6 } else { z + 0.6 }
+        m.block(px - 0.06, 0.0, pz - 0.06, px + 0.06, 2.3, pz + 0.06, col(0.25, 0.13, 0.05))
+    }
+    for k in 0..6 {
+        let a = x - 1.45 + k.to_f32() * 0.483
+        let c: simkit.Mat = if k % 2 == 0 { cloth } else { white() }
+        m.quad(v(a, 2.3, z - 0.95), v(a, 2.75, z), v(a + 0.483, 2.75, z), v(a + 0.483, 2.3, z - 0.95), c)
+        m.quad(v(a + 0.483, 2.3, z + 0.95), v(a + 0.483, 2.75, z), v(a, 2.75, z), v(a, 2.3, z + 0.95), c)
+    }
+    for k in 0..9 {
+        let px = x - 1.0 + (k % 5).to_f32() * 0.5
+        let pz = z - 0.3 + (k / 5).to_f32() * 0.5
+        ball(mut m, v(px, 1.05, pz), 0.18, 0.18, 0.18, 7, 4, if k % 3 == 0 { col(0.8, 0.1, 0.03) } else if k % 3 == 1 { col(0.85, 0.5, 0.02) } else { col(0.2, 0.5, 0.03) })
+    }
+}
+
+/// Flags on a string from `a` to `b`.
+fn bunting(mut m: simkit.Mesh, a: simkit.V3, b: simkit.V3) {
+    let was = a
+    for k in 1..15 {
+        let t = k.to_f32() / 14.0
+        let p = a.lerp(b, t)
+        let at = v(p.x, p.y - std.f32.sin(t * simkit.PI) * 0.8, p.z)
+        rod(mut m, was, at, 0.02, dark())
+        let c: simkit.Mat = if k % 3 == 0 { col(0.8, 0.04, 0.03) } else if k % 3 == 1 { col(0.9, 0.65, 0.02) } else { col(0.03, 0.3, 0.75) }
+        let mid = was.lerp(at, 0.5)
+        m.tri(was, mid.add(v(0.0, -0.6, 0.0)), at, c)
+        m.tri(was, at, mid.add(v(0.0, -0.6, 0.0)), c)
+        was = at
+    }
+}
+
+/// The building each smoke comes from, by call.
+fn smoke_houses(mut m: simkit.Mesh, mut rng: simkit.Rng) {
+    for n in 0..LEVELS {
+        let l = level(n)
+        for i in 0..l.src.len() {
+            let s = l.src[i]
+            let h = walls_under(s.y)
+            if !(n == 4 && i == 1) {
+                let z: f32 = if n == 4 { s.z + 2.5 } else { s.z }
+                let hz: f32 = if n == 4 { 5.0 } else { 2.6 }
+                house(mut m, s.x, z, 2.6, hz, h, s.y - 1.0 - h, n + 1, mut rng)
+            }
+            chimney(mut m, s.x, s.z, h, s.y - 0.4)
+        }
+    }
+}
+
+pub fn village_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(42)
+    ground(mut m, mut rng)
+    roads(mut m)
+    let c = cottages()
+    for i in 0..c.len() / 2 {
+        let k = i.to_u32()
+        let x = c[i * 2]
+        let z = c[i * 2 + 1]
+        let h = 2.6 + rng.range(0.0, 0.6)
+        house(mut m, x, z, 3.0, 2.5, h, 1.8, k, mut rng)
+        if k % 2 == 0 {
+            chimney(mut m, x + 1.6, z, h, h + 2.3)
+        }
+    }
+    smoke_houses(mut m, mut rng)
+    // The barn whose tall roof call nine reaches over.
+    m.block(39.4, 0.0, -20.0, 42.6, 6.0, -10.0, col(0.36, 0.06, 0.03))
+    roof_z(mut m, 39.4, -20.0, 42.6, -10.0, 6.0, 9.0, col(0.16, 0.09, 0.05), col(0.36, 0.06, 0.03))
+    barn_trim(mut m)
+    station(mut m)
+    clock_tower(mut m)
+    pond(mut m, mut rng)
+    let pitches = stalls()
+    stall(mut m, pitches[0], pitches[1], col(0.8, 0.04, 0.03))
+    stall(mut m, pitches[2], pitches[3], col(0.03, 0.3, 0.75))
+    stall(mut m, pitches[4], pitches[5], col(0.9, 0.55, 0.02))
+    bunting(mut m, v(-6.0, 9.6, -20.0), v(6.0, 9.6, -20.0))
+    bunting(mut m, v(-6.0, 9.6, 4.0), v(6.0, 9.6, 4.0))
+    bunting(mut m, v(-6.0, 9.6, 22.0), v(6.0, 9.6, 22.0))
+    for s in 0..6 {
+        let x: f32 = if s % 2 == 0 { -6.0 } else { 6.0 }
+        let z: f32 = if s < 2 { -20.0 } else if s < 4 { 4.0 } else { 22.0 }
+        m.cylinder(v(x, 0.0, z), 0.12, 0.08, 9.7, 6, white())
+    }
+    let wood = trees()
+    for i in 0..wood.len() {
+        tree(mut m, wood[i].x, wood[i].z, wood[i].y, mut rng)
+    }
+    // Hedges outside the loop.
+    for k in 0..60 {
+        let t = -59.0 + k.to_f32() * 2.0
+        if std.f32.abs(t) > 9.0 {
+            ball(mut m, v(t, 0.5, -37.0), 1.1, 0.7, 0.55, 8, 4, col(0.05, 0.2, 0.025))
+            ball(mut m, v(t, 0.5, 36.6), 1.1, 0.7, 0.55, 8, 4, col(0.06, 0.23, 0.025))
+        }
+    }
+    m
+}
+
+pub fn clear_of(solid: Vec<Block>, x: f32, z: f32, spare: f32) -> bool {
+    for i in 0..solid.len() {
+        let b = solid[i]
+        if x > b.x0 - spare && x < b.x1 + spare && z > b.z0 - spare && z < b.z1 + spare {
+            return false
+        }
+    }
+    true
+}
+
+/// The yellow bay: a filled, edged box 9 by 4, centred on the origin along z.
+pub fn bay_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let y = lamp(0.95, 0.68, 0.02, 0.35)
+    for s in 0..2 {
+        let k: f32 = if s == 0 { -1.0 } else { 1.0 }
+        m.floor(k * 2.0 - 0.18, -4.5, k * 2.0 + 0.18, 4.5, 0.07, y)
+        m.floor(-2.0, k * 4.5 - 0.18, 2.0, k * 4.5 + 0.18, 0.072, y)
+    }
+    for k in 0..3 {
+        let z = -2.4 + k.to_f32() * 2.2
+        m.tri(v(-1.2, 0.07, z), v(0.0, 0.07, z + 1.2), v(0.0, 0.07, z + 0.5), y)
+        m.tri(v(1.2, 0.07, z), v(0.0, 0.07, z + 0.5), v(0.0, 0.07, z + 1.2), y)
+    }
+    m
+}
+
+/// Boards, windows, a braced door and white edges so the barn reads as a barn.
+fn barn_trim(mut m: simkit.Mesh) {
+    for side in 0..2 {
+        let x0: f32 = if side == 0 { 39.3 } else { 42.6 }
+        for k in 0..11 {
+            let z = -20.0 + k.to_u32().to_f32()
+            m.block(x0, 0.0, z - 0.06, x0 + 0.1, 6.0, z + 0.06, col(0.5, 0.11, 0.06))
+        }
+        m.block(x0 - 0.04, 5.7, -20.15, x0 + 0.14, 6.05, -9.85, white())
+        m.block(x0 - 0.04, 0.0, -20.15, x0 + 0.14, 0.45, -9.85, col(0.22, 0.2, 0.18))
+        for k in 0..2 {
+            let z: f32 = if k == 0 { -18.0 } else { -12.0 }
+            m.block(x0 - 0.08, 2.4, z - 0.9, x0 + 0.18, 4.2, z + 0.9, white())
+            m.block(x0 - 0.12, 2.6, z - 0.7, x0 + 0.22, 4.0, z + 0.7, col(0.04, 0.09, 0.16))
+            m.block(x0 - 0.16, 2.6, z - 0.06, x0 + 0.26, 4.0, z + 0.06, white())
+        }
+        m.block(x0 - 0.1, 0.0, -16.7, x0 + 0.2, 3.9, -13.3, white())
+        m.block(x0 - 0.14, 0.0, -16.45, x0 + 0.24, 3.65, -13.55, col(0.2, 0.09, 0.04))
+        m.block(x0 - 0.18, 0.0, -15.08, x0 + 0.28, 3.65, -14.92, white())
+        m.block(x0 - 0.18, 1.75, -16.45, x0 + 0.28, 1.95, -13.55, white())
+    }
+    for k in 0..2 {
+        let x: f32 = if k == 0 { 39.3 } else { 42.45 }
+        m.block(x, 0.0, -20.12, x + 0.25, 6.0, -19.9, white())
+        m.block(x, 0.0, -10.1, x + 0.25, 6.0, -9.88, white())
+    }
+}
