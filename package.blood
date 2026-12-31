@@ -2,5 +2,5 @@ Package {
     name: "harbour"
     version: "0.1.0"
     caps: []
-    ffi: Ffi { symbols: ["hr_init", "hr_program_count", "hr_shader", "hr_uniforms", "hr_mesh_count", "hr_mesh", "hr_frame", "hr_stats"] }
+    ffi: Ffi { symbols: ["hr_init", "hr_program_count", "hr_shader", "hr_uniforms", "hr_mesh_count", "hr_mesh", "hr_frame", "hr_stats", "hr_hud"] }
 }

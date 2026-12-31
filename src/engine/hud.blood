@@ -1,0 +1,136 @@
+namespace harbour
+
+// On-screen controls and the objective arrow. Layout is in CSS pixels.
+
+pub const BTN_LEFT: u32 = 0
+pub const BTN_RIGHT: u32 = 1
+pub const BTN_GAS: u32 = 2
+pub const BTN_BRAKE: u32 = 3
+pub const BTN_DRIFT: u32 = 4
+pub const BTN_CAMERA: u32 = 5
+pub const BTN_RESET: u32 = 6
+
+@derive(Copy)
+pub struct Button { id: u32, x: f32, y: f32, r: f32 }
+
+pub fn touch_layout(inp: Input) -> bool { inp.touch || inp.width < 700.0 || inp.height < 480.0 }
+
+pub fn buttons(width: f32, height: f32) -> Vec<Button> {
+    let r = clampf(std.f32.min(width, height) * 0.11, 28.0, 52.0)
+    let base = height - 46.0 - r
+    let small = r * 0.55
+    let out: Vec<Button> = []
+    out.push(Button { id: BTN_LEFT, x: 12.0 + r, y: base, r: r })
+    out.push(Button { id: BTN_RIGHT, x: 24.0 + r * 3.0, y: base, r: r })
+    out.push(Button { id: BTN_GAS, x: width - 12.0 - r, y: base - r * 0.4, r: r })
+    out.push(Button { id: BTN_BRAKE, x: width - 22.0 - r * 3.0, y: base, r: r * 0.9 })
+    out.push(Button { id: BTN_DRIFT, x: width - 12.0 - r, y: base - r * 2.55, r: r * 0.75 })
+    out.push(Button { id: BTN_CAMERA, x: width - 12.0 - small, y: 12.0 + small, r: small })
+    out.push(Button { id: BTN_RESET, x: width - 24.0 - small * 3.0, y: 12.0 + small, r: small })
+    out
+}
+
+pub const NO_POINTER: u64 = 99
+
+/// Bit set of the buttons under any pointer, and whether some pointer is free for the camera.
+pub struct Touches {
+    held: u32
+    free: u64
+}
+
+pub fn read_touches(inp: Input) -> Touches {
+    let t = Touches { held: 0, free: NO_POINTER }
+    let layout = buttons(inp.width, inp.height)
+    let shown = touch_layout(inp)
+    for i in 0..inp.px.len() {
+        let hit = false
+        if shown {
+            for b in layout {
+                let dx = inp.px[i] - b.x
+                let dy = inp.py[i] - b.y
+                if dx * dx + dy * dy < b.r * b.r * 1.6 {
+                    t.held = t.held | (1 << b.id)
+                    hit = true
+                }
+            }
+        }
+        if !hit && t.free == NO_POINTER {
+            t.free = i
+        }
+    }
+    t
+}
+
+pub fn disc_mesh() -> Mesh {
+    let m = mesh_new()
+    let white = paint(1.0, 1.0, 1.0)
+    for i in 0..28 {
+        let a = i.to_u32().to_f32() / 28.0 * TAU
+        let b = (i.to_u32() + 1).to_f32() / 28.0 * TAU
+        m.tri(v3(0.0, 0.0, 0.0), v3(std.f32.cos(a), std.f32.sin(a), 0.0), v3(std.f32.cos(b), std.f32.sin(b), 0.0), white)
+    }
+    m
+}
+
+/// Arrow head pointing up.
+pub fn arrow_mesh() -> Mesh {
+    let m = mesh_new()
+    let white = paint(1.0, 1.0, 1.0)
+    m.tri(v3(0.0, 1.0, 0.0), v3(-0.85, -0.6, 0.0), v3(0.0, -0.2, 0.0), white)
+    m.tri(v3(0.0, 1.0, 0.0), v3(0.0, -0.2, 0.0), v3(0.85, -0.6, 0.0), white)
+    m
+}
+
+fn mark(mut d: Draw, mut out: [f32], inp: Input, mesh: u32, x: f32, y: f32, r: f32, turn: f32) {
+    d.vec4(mut out, U_HUD, x / inp.width * 2.0 - 1.0, 1.0 - y / inp.height * 2.0, r / inp.width * 2.0, r / inp.height * 2.0)
+    d.float(mut out, U_ROT, turn)
+    d.mesh(mut out, mesh)
+}
+
+/// `bearing` is the angle to the next drop, clockwise from straight ahead on screen.
+pub fn draw_hud(mut d: Draw, mut out: [f32], inp: Input, held: u32, bearing: f32) {
+    d.state(mut out, false, false, 1, 0)
+    d.program(mut out, PROG_HUD)
+    let top: f32 = if inp.height < 480.0 { 74.0 } else { 108.0 }
+    d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.55)
+    mark(mut d, mut out, inp, MESH_DISC, inp.width * 0.5, top, 25.0, 0.0)
+    d.vec4(mut out, U_TINT, 0.25, 1.0, 0.82, 1.0)
+    mark(mut d, mut out, inp, MESH_ARROW, inp.width * 0.5, top, 18.0, -bearing)
+    if !touch_layout(inp) {
+        return
+    }
+    for b in buttons(inp.width, inp.height) {
+        let on = (held & (1 << b.id)) != 0
+        if on {
+            d.vec4(mut out, U_TINT, 1.0, 0.55, 0.12, 0.75)
+        } else {
+            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.45)
+        }
+        mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, b.r, 0.0)
+        d.vec4(mut out, U_TINT, 1.0, 0.96, 0.90, 0.92)
+        let k = b.r * 0.5
+        if b.id == BTN_LEFT {
+            mark(mut d, mut out, inp, MESH_ARROW, b.x, b.y, k, PI * 0.5)
+        } else if b.id == BTN_RIGHT {
+            mark(mut d, mut out, inp, MESH_ARROW, b.x, b.y, k, -PI * 0.5)
+        } else if b.id == BTN_GAS {
+            mark(mut d, mut out, inp, MESH_ARROW, b.x, b.y, k, 0.0)
+        } else if b.id == BTN_BRAKE {
+            mark(mut d, mut out, inp, MESH_ARROW, b.x, b.y, k, PI)
+        } else if b.id == BTN_DRIFT {
+            mark(mut d, mut out, inp, MESH_ARROW, b.x - k * 0.55, b.y, k * 0.8, 0.8)
+            mark(mut d, mut out, inp, MESH_ARROW, b.x + k * 0.55, b.y, k * 0.8, -0.8)
+        } else if b.id == BTN_CAMERA {
+            // A lens: ring and pupil.
+            mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, k, 0.0)
+            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 1.0)
+            mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, k * 0.5, 0.0)
+        } else {
+            mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, k, 0.0)
+            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 1.0)
+            mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, k * 0.62, 0.0)
+            d.vec4(mut out, U_TINT, 1.0, 0.96, 0.90, 1.0)
+            mark(mut d, mut out, inp, MESH_ARROW, b.x, b.y - k * 0.8, k * 0.55, -PI * 0.5)
+        }
+    }
+}

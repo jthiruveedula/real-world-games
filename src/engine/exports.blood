@@ -76,3 +76,11 @@ pub fn export_stats(h: u64, mut out: [f32]) -> u32 {
     std.hot.box_put(h, move w)
     2
 }
+
+@export("hr_hud")
+pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.hud_text(touch > 0)
+    std.hot.box_put(h, move w)
+    copy_text(text, mut out)
+}

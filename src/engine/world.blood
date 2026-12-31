@@ -9,21 +9,35 @@ pub const MESH_WATER: u32 = 21
 pub const MESH_SKY: u32 = 22
 pub const MESH_BODY: u32 = 23
 pub const MESH_WHEEL: u32 = 24
+pub const MESH_DISC: u32 = 25
+pub const MESH_ARROW: u32 = 26
+pub const MESH_BEACON: u32 = 27
+pub const MESH_PARCEL: u32 = 28
 
 pub struct World {
     city: City
     extra: Vec<Mesh>
     time: f32
-    orbit_yaw: f32
-    orbit_pitch: f32
-    drag_x: f32
-    drag_y: f32
-    dragging: bool
-    drawn: u64
+    now: Vehicle
+    before: Vehicle
+    backlog: f32
     car: Car
+    rig: Rig
+    drops: Delivery
+    held: u32
+    was_camera: bool
+    was_reset: bool
+    drawn: u64
+    compact: bool
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
+
+fn start_vehicle() -> Vehicle {
+    let at = loop_at(92.0)
+    let p = at.beside(3.0, 0.0)
+    vehicle_at(p.x, p.z, at.yaw)
+}
 
 pub fn world_new(seed: u32) -> World {
     let extra: Vec<Mesh> = []
@@ -31,7 +45,12 @@ pub fn world_new(seed: u32) -> World {
     extra.push(sky_mesh())
     extra.push(pickup_body())
     extra.push(pickup_wheel())
-    World { city: build_city(seed), extra: move extra, time: 0.0, orbit_yaw: 0.75, orbit_pitch: 0.24, drag_x: 0.0, drag_y: 0.0, dragging: false, drawn: 0, car: car_at(loop_at(92.0)) }
+    extra.push(disc_mesh())
+    extra.push(arrow_mesh())
+    extra.push(beacon_mesh())
+    extra.push(parcel_mesh())
+    let start = start_vehicle()
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false }
 }
 
 fn water_mesh() -> Mesh {
@@ -63,36 +82,74 @@ fn sky_mesh() -> Mesh {
     m
 }
 
-fn World.drag_camera(mut w: World, inp: Input) {
-    if inp.pointer_count > 0 {
-        let p = inp.pointer_x
-        let q = inp.pointer_y
-        if w.dragging {
-            w.orbit_yaw -= (p - w.drag_x) * 0.006
-            w.orbit_pitch = clampf(w.orbit_pitch + (q - w.drag_y) * 0.004, 0.08, 1.2)
-        }
-        w.drag_x = p
-        w.drag_y = q
-        w.dragging = true
-    } else {
-        w.dragging = false
-    }
-}
-
 pub fn World.update(mut w: World, inp: Input) {
+    w.compact = touch_layout(inp)
     w.time += inp.dt
-    w.drag_camera(inp)
-    if !w.dragging {
-        w.orbit_yaw += inp.dt * 0.12
+    let touches = read_touches(inp)
+    w.held = touches.held
+    let down = w.held
+    let c = inp.keys
+    c.left = c.left || (down & (1 << BTN_LEFT)) != 0
+    c.right = c.right || (down & (1 << BTN_RIGHT)) != 0
+    c.throttle = c.throttle || (down & (1 << BTN_GAS)) != 0
+    c.back = c.back || (down & (1 << BTN_BRAKE)) != 0
+    c.handbrake = c.handbrake || (down & (1 << BTN_DRIFT)) != 0
+    let camera = inp.camera_key || (down & (1 << BTN_CAMERA)) != 0
+    if camera && !w.was_camera {
+        w.rig.toggle()
     }
+    w.was_camera = camera
+    let reset = inp.reset_key || (down & (1 << BTN_RESET)) != 0
+    if reset && !w.was_reset {
+        // Put the truck back on the road without losing the round.
+        let start = start_vehicle()
+        w.now = start
+        w.before = start
+        w.rig.ready = false
+    }
+    w.was_reset = reset
+    // Fixed ticks, with the leftover time blending the two newest states.
+    w.backlog += inp.dt
+    let v = w.now
+    while w.backlog >= TICK {
+        w.before = v
+        v.step(c, w.city.colliders)
+        w.drops.visit(v.x, v.z)
+        w.backlog -= TICK
+    }
+    w.now = v
+    w.car = car_pose(w.before, w.now, w.backlog / TICK)
+    w.rig.follow(w.car, w.now.speed(), inp, touches.free, w.city.colliders)
 }
 
-pub fn World.camera(w: World) -> Camera {
-    let target = w.car.pos.add(v3(0.0, 1.2, 0.0))
-    let dist: f32 = 11.0
-    let cp = std.f32.cos(w.orbit_pitch)
-    let eye = target.add(v3(std.f32.sin(w.orbit_yaw) * cp * dist, std.f32.sin(w.orbit_pitch) * dist, std.f32.cos(w.orbit_yaw) * cp * dist))
-    Camera { eye: eye, target: target, fov: 0.85 }
+pub fn World.camera(w: World) -> Camera { w.rig.camera(w.now.speed()) }
+
+/// Clockwise angle from the camera's forward to the next drop.
+pub fn World.bearing(w: World) -> f32 {
+    let cam = w.camera()
+    let f = cam.target.sub(cam.eye)
+    let t = w.drops.target().sub(w.car.pos)
+    let ahead = t.x * f.x + t.z * f.z
+    let aside = -t.x * f.z + t.z * f.x
+    std.f32.atan2(aside, ahead)
+}
+
+/// Lines of text for the host to show as they are.
+pub fn World.hud_text(w: World, touch: bool) -> str {
+    let kmh = (w.now.speed() * 3.6).to_u32_sat()
+    let t = w.drops.target()
+    let dx = t.x - w.now.x
+    let dz = t.z - w.now.z
+    let metres = std.f32.sqrt(dx * dx + dz * dz).to_u32_sat()
+    let n = w.drops.done
+    let gear: str = if w.now.u < -0.3 { "R" } else { "D" }
+    let s = ""
+    s.push("$kmh km/h  $gear")
+    s.push("\nNext drop $metres m  ·  $n delivered")
+    if !touch && !w.compact && w.time < 14.0 {
+        s.push("\nWASD or arrows drive · Space drift · C camera · R reset")
+    }
+    s
 }
 
 pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
@@ -162,6 +219,18 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.vec3(mut out, U_SUN, sun_dir())
     d.float(mut out, U_TIME, w.time)
     d.mesh(mut out, MESH_SKY)
-    w.drawn = drawn + 1
+    // The drop point: a parcel turning inside a column of light.
+    let stop = w.drops.target()
+    d.state(mut out, true, true, 0, 1)
+    d.program(mut out, PROG_LIT)
+    d.matrix(mut out, U_MODEL, m4_yaw(stop.add(v3(0.0, 2.6 + std.f32.sin(w.time * 2.4) * 0.25, 0.0)), w.time * 1.4))
+    d.mesh(mut out, MESH_PARCEL)
+    d.state(mut out, true, false, 2, 0)
+    d.vec4(mut out, U_TINT, 1.0, 1.0, 1.0, 0.30)
+    d.matrix(mut out, U_MODEL, m4_yaw(stop, w.time * 0.6))
+    d.mesh(mut out, MESH_BEACON)
+    d.matrix(mut out, U_MODEL, m4_identity())
+    draw_hud(mut d, mut out, inp, w.held, w.bearing())
+    w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()
     d.end(mut out)
 }

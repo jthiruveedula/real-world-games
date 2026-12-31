@@ -1,6 +1,6 @@
 namespace harbour
 
-// Where the pickup is and how to draw it.
+// The pose of the pickup as drawn: blended between the last two physics ticks.
 
 @derive(Copy)
 pub struct Car {
@@ -8,20 +8,41 @@ pub struct Car {
     yaw: f32
     steer: f32
     spin: f32
+    heave: f32
+    pitch: f32
+    roll: f32
 }
 
-pub fn car_at(s: Station) -> Car { Car { pos: s.beside(3.0, 0.0), yaw: s.yaw, steer: 0.0, spin: 0.0 } }
+pub fn car_pose(a: Vehicle, b: Vehicle, t: f32) -> Car {
+    Car {
+        pos: v3(lerpf(a.x, b.x, t), 0.0, lerpf(a.z, b.z, t)),
+        yaw: a.yaw + wrap_angle(b.yaw - a.yaw) * t,
+        // The mesh turns towards +x (the driver's left) for positive angles.
+        steer: -lerpf(a.steer, b.steer, t),
+        spin: a.spin + wrap_angle(b.spin - a.spin) * t,
+        heave: lerpf(a.heave, b.heave, t),
+        pitch: lerpf(a.pitch, b.pitch, t),
+        roll: lerpf(a.roll, b.roll, t),
+    }
+}
 
-pub fn Car.body_matrix(c: Car) -> M4 { m4_yaw(c.pos, c.yaw) }
+/// Body: heading, then lean and dive about a point near the centre of gravity.
+pub fn Car.body_matrix(c: Car) -> M4 {
+    let pivot: f32 = 0.85
+    let heading = m4_yaw(v3(c.pos.x, c.heave + pivot, c.pos.z), c.yaw)
+    let lean = m4_rot_x(v3(0.0, 0.0, 0.0), c.pitch).mul(m4_rot_z(v3(0.0, 0.0, 0.0), c.roll))
+    let drop = m4_yaw(v3(0.0, -pivot, 0.0), 0.0)
+    heading.mul(lean.mul(drop))
+}
 
-/// Wheels 0 and 1 are the steering front pair.
+/// Wheels 0 and 1 are the steering front pair. They stay on the ground.
 pub fn Car.wheel_matrix(c: Car, i: u32) -> M4 {
     let x: f32 = if i % 2 == 0 { HALF_TRACK } else { -HALF_TRACK }
     let front = i < 2
     let z = if front { AXLE_FRONT } else { AXLE_REAR }
     let turn = if front { c.steer } else { 0.0 }
     let hub = m4_yaw(v3(x, WHEEL_RADIUS, z), turn)
-    c.body_matrix().mul(hub.mul(m4_rot_x(v3(0.0, 0.0, 0.0), c.spin)))
+    m4_yaw(c.pos, c.yaw).mul(hub.mul(m4_rot_x(v3(0.0, 0.0, 0.0), c.spin)))
 }
 
 pub fn draw_car(mut d: Draw, mut out: [f32], c: Car) {

@@ -2,30 +2,52 @@ namespace harbour
 
 // Input block from the host:
 // [dt, width, height, touch, keyCount, key*8, unused, pointerCount, (id, x, y)*5]
+// Keys are DOM key codes; pointers are in CSS pixels.
 
 pub const INPUT_FLOATS: u64 = 32
 pub const MAX_STEP: f32 = 0.05
 
-@derive(Copy)
 pub struct Input {
     dt: f32
     width: f32
     height: f32
     touch: bool
-    pointer_count: u32
-    pointer_x: f32
-    pointer_y: f32
+    keys: Controls
+    camera_key: bool
+    reset_key: bool
+    px: Vec<f32>
+    py: Vec<f32>
 }
 
 pub fn read_input(raw: [f32]) -> Input {
-    let n = raw[14].to_u32_sat()
-    Input {
-        dt: clampf(raw[0], 0.0, MAX_STEP),
-        width: raw[1],
-        height: raw[2],
-        touch: raw[3] > 0.5,
-        pointer_count: n,
-        pointer_x: if n > 0 { raw[16] } else { 0.0 },
-        pointer_y: if n > 0 { raw[17] } else { 0.0 },
+    let keys = no_controls()
+    let camera_key = false
+    let reset_key = false
+    let count = std.num.min(raw[4].to_u32_sat(), 8)
+    for i in 0..count.to_u64() {
+        let k = raw[5 + i].to_u32_sat()
+        if k == 87 || k == 38 {
+            keys.throttle = true
+        } else if k == 83 || k == 40 {
+            keys.back = true
+        } else if k == 65 || k == 37 {
+            keys.left = true
+        } else if k == 68 || k == 39 {
+            keys.right = true
+        } else if k == 32 {
+            keys.handbrake = true
+        } else if k == 67 {
+            camera_key = true
+        } else if k == 82 {
+            reset_key = true
+        }
     }
+    let px: Vec<f32> = []
+    let py: Vec<f32> = []
+    let pointers = std.num.min(raw[14].to_u32_sat(), 5)
+    for i in 0..pointers.to_u64() {
+        px.push(raw[16 + i * 3])
+        py.push(raw[17 + i * 3])
+    }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, px: move px, py: move py }
 }

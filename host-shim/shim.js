@@ -127,6 +127,8 @@
     }
   };
 
+  const hud = document.getElementById('hud'), textAt = alloc(256), decoder = new TextDecoder();
+  let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
   window.harbour = { stats, x, game };
   let last = 0, running = 0;
@@ -161,6 +163,11 @@
     replay(new Float32Array(x.memory.buffer, outAt, used));
     stats.cpu += (performance.now() - t0 - stats.cpu) * 0.05;
     stats.frames++;
+    if (now - hudAt >= 100) {
+      hudAt = now;
+      const n = x.hr_hud(game, touch ? 1 : 0, textAt, 256);
+      hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
+    }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
       stats.frames = 0;

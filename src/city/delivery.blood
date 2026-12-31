@@ -1,0 +1,67 @@
+namespace harbour
+
+// The delivery round: drive into the glowing column, the next one lights up.
+
+pub const DROP_RADIUS: f32 = 4.2
+
+pub struct Delivery {
+    stops: Vec<V3>
+    next: u64
+    done: u32
+}
+
+pub fn delivery_new() -> Delivery {
+    let stops: Vec<V3> = []
+    stops.push(loop_at(148.0).beside(3.0, 0.0))
+    stops.push(loop_at(250.0).beside(3.0, 0.0))
+    stops.push(v3(52.0, 0.0, -2.5))
+    stops.push(v3(2.5, 0.0, 24.0))
+    stops.push(loop_at(40.0).beside(3.0, 0.0))
+    stops.push(v3(-62.0, 0.0, 2.5))
+    stops.push(loop_at(420.0).beside(3.0, 0.0))
+    stops.push(v3(-2.5, 0.0, -28.0))
+    stops.push(loop_at(330.0).beside(3.0, 0.0))
+    Delivery { stops: move stops, next: 0, done: 0 }
+}
+
+pub fn Delivery.target(d: Delivery) -> V3 { d.stops[d.next] }
+
+pub fn Delivery.visit(mut d: Delivery, x: f32, z: f32) {
+    let t = d.target()
+    let dx = x - t.x
+    let dz = z - t.z
+    if dx * dx + dz * dz < DROP_RADIUS * DROP_RADIUS {
+        d.done += 1
+        d.next = (d.next + 1) % d.stops.len()
+    }
+}
+
+/// Soft column of light over the drop point, drawn with additive blending.
+pub fn beacon_mesh() -> Mesh {
+    let m = mesh_new()
+    let edge = glow(0.16, 0.80, 0.62, 2.2)
+    let sides: u32 = 24
+    for i in 0..sides {
+        let a = i.to_f32() / sides.to_f32() * TAU
+        let b = (i + 1).to_f32() / sides.to_f32() * TAU
+        let c0 = v3(std.f32.cos(a) * DROP_RADIUS, 0.05, std.f32.sin(a) * DROP_RADIUS)
+        let c1 = v3(std.f32.cos(b) * DROP_RADIUS, 0.05, std.f32.sin(b) * DROP_RADIUS)
+        let up = v3(0.0, 0.9, 0.0)
+        m.quad(c0, c1, c1.add(up), c0.add(up), edge)
+        let p0 = c0.scale(0.42)
+        let p1 = c1.scale(0.42)
+        let high = v3(0.0, 9.0, 0.0)
+        m.quad(p0, p1, p1.add(high), p0.add(high), glow(0.10, 0.45, 0.38, 1.0))
+    }
+    m
+}
+
+pub fn parcel_mesh() -> Mesh {
+    let m = mesh_new()
+    let card = surface(0.80, 0.56, 0.30, 0.8, 0.0)
+    let tape = glow(0.20, 0.92, 0.72, 0.8)
+    m.block(-0.6, -0.45, -0.6, 0.6, 0.45, 0.6, card)
+    m.block(-0.12, -0.47, -0.62, 0.12, 0.47, 0.62, tape)
+    m.block(-0.62, -0.47, -0.12, 0.62, 0.47, 0.12, tape)
+    m
+}

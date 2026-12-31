@@ -1,0 +1,253 @@
+namespace harbour
+
+// Pickup dynamics at a fixed rate: a two-axle tyre model with load transfer,
+// a friction circle, body-on-springs and collision against the city's boxes.
+// Body frame: u forwards, s to the right, r = yaw rate clockwise seen from above.
+
+pub const TICK: f32 = 0.0083333333
+
+const MASS: f32 = 2000.0
+const INERTIA: f32 = 3900.0
+const CG_FRONT: f32 = 1.55
+const CG_REAR: f32 = 1.45
+const CG_HEIGHT: f32 = 0.72
+const GRIP: f32 = 1.05
+const GRAVITY: f32 = 9.81
+const ENGINE_FORCE: f32 = 12500.0
+const ENGINE_POWER: f32 = 210000.0
+const REVERSE_FORCE: f32 = 7000.0
+const BRAKE_FORCE: f32 = 19000.0
+const MAX_REVERSE: f32 = 9.0
+pub const BODY_RADIUS: f32 = 1.12
+
+@derive(Copy)
+pub struct Controls {
+    throttle: bool
+    back: bool
+    left: bool
+    right: bool
+    handbrake: bool
+}
+
+pub fn no_controls() -> Controls { Controls { throttle: false, back: false, left: false, right: false, handbrake: false } }
+
+@derive(Copy)
+pub struct Vehicle {
+    x: f32
+    z: f32
+    yaw: f32
+    u: f32
+    s: f32
+    r: f32
+    steer: f32
+    spin: f32
+    ax: f32
+    ay: f32
+    heave: f32
+    heave_v: f32
+    pitch: f32
+    pitch_v: f32
+    roll: f32
+    roll_v: f32
+    impact: f32
+}
+
+pub fn vehicle_at(x: f32, z: f32, yaw: f32) -> Vehicle {
+    Vehicle { x: x, z: z, yaw: yaw, u: 0.0, s: 0.0, r: 0.0, steer: 0.0, spin: 0.0, ax: 0.0, ay: 0.0, heave: 0.0, heave_v: 0.0, pitch: 0.0, pitch_v: 0.0, roll: 0.0, roll_v: 0.0, impact: 0.0 }
+}
+
+pub fn Vehicle.speed(v: Vehicle) -> f32 { std.f32.sqrt(v.u * v.u + v.s * v.s) }
+pub fn Vehicle.forward(v: Vehicle) -> V3 { v3(std.f32.sin(v.yaw), 0.0, std.f32.cos(v.yaw)) }
+pub fn Vehicle.rightward(v: Vehicle) -> V3 { v3(-std.f32.cos(v.yaw), 0.0, std.f32.sin(v.yaw)) }
+pub fn Vehicle.sliding(v: Vehicle) -> bool { std.f32.abs(v.s) > 2.2 }
+
+fn sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
+
+/// One fixed tick.
+pub fn Vehicle.step(mut v: Vehicle, c: Controls, boxes: Vec<Box2>) {
+    let dt = TICK
+    // Steering: less lock the faster you go, and a limited rate of turn.
+    let want: f32 = (if c.right { 1.0 } else { 0.0 }) - (if c.left { 1.0 } else { 0.0 })
+    let quick = std.f32.abs(v.u) / 16.0
+    let lock: f32 = if c.handbrake { 0.58 } else { 0.60 / (1.0 + quick * quick * 2.0) }
+    let delta = want * lock
+    v.steer += clampf(delta - v.steer, -2.4 * dt, 2.4 * dt)
+
+    // Pedals: "back" brakes while rolling forwards, then drives in reverse.
+    let drive: f32 = 0.0
+    let brake: f32 = 0.0
+    if c.throttle {
+        if v.u < -0.5 {
+            brake = BRAKE_FORCE
+        } else {
+            drive = std.f32.min(ENGINE_FORCE, ENGINE_POWER / std.f32.max(std.f32.abs(v.u), 1.0))
+        }
+    }
+    if c.back {
+        if v.u > 0.5 {
+            brake = BRAKE_FORCE
+            drive = 0.0
+        } else if !c.throttle && v.u > -MAX_REVERSE {
+            drive = -REVERSE_FORCE
+        }
+    }
+    if !c.throttle && !c.back {
+        brake = 1200.0
+    }
+
+    // Weight moves back under power and forward under braking.
+    let wheelbase = CG_FRONT + CG_REAR
+    let weight = MASS * GRAVITY
+    let shift = MASS * v.ax * CG_HEIGHT / wheelbase
+    let load_front = clampf(weight * CG_REAR / wheelbase - shift, weight * 0.15, weight * 0.85)
+    let load_rear = weight - load_front
+    let grip_front = GRIP * load_front
+    let grip_rear: f32 = GRIP * load_rear * (if c.handbrake { 0.42 } else { 1.0 })
+
+    let moving = sign(v.u)
+    let braking: f32 = if std.f32.abs(v.u) > 0.05 { brake * moving } else { 0.0 }
+    let fx_front = clampf(drive * 0.4 - braking * 0.6, -grip_front, grip_front)
+    let rear_brake: f32 = if c.handbrake { braking * 0.4 + grip_rear * 0.7 * moving } else { braking * 0.4 }
+    let fx_rear = clampf(drive * 0.6 - rear_brake, -grip_rear, grip_rear)
+
+    // Lateral tyre force saturates smoothly and shares grip with the pedals.
+    let ref_u = std.f32.max(std.f32.abs(v.u), 2.5)
+    let slip_front = std.f32.atan2(v.s + CG_FRONT * v.r, ref_u) - v.steer * moving
+    let slip_rear = std.f32.atan2(v.s - CG_REAR * v.r, ref_u)
+    let room_front = std.f32.sqrt(std.f32.max(grip_front * grip_front - fx_front * fx_front * 0.8, grip_front * grip_front * 0.1))
+    let room_rear = std.f32.sqrt(std.f32.max(grip_rear * grip_rear - fx_rear * fx_rear * 0.8, grip_rear * grip_rear * 0.1))
+    let fy_front = -room_front * std.f32.tanh(8.0 * slip_front)
+    let fy_rear = -room_rear * std.f32.tanh(10.0 * slip_rear)
+
+    let drag = 0.85 * v.u * std.f32.abs(v.u) + 12.0 * v.u
+    let force_x = fx_front * std.f32.cos(v.steer) - fy_front * std.f32.sin(v.steer) + fx_rear - drag
+    let force_y = fy_front * std.f32.cos(v.steer) + fx_front * std.f32.sin(v.steer) + fy_rear
+    let ax = force_x / MASS
+    let ay = force_y / MASS
+    let torque = CG_FRONT * (fy_front * std.f32.cos(v.steer) + fx_front * std.f32.sin(v.steer)) - CG_REAR * fy_rear
+
+    let u0 = v.u
+    let du = (ax + v.s * v.r) * dt
+    let ds = (ay - v.u * v.r) * dt
+    v.u += du
+    v.s += ds
+    v.r += torque / INERTIA * dt
+    // Brakes stop the truck; they never push it the other way.
+    if brake > 0.0 && !c.handbrake && drive == 0.0 && u0 * v.u < 0.0 {
+        v.u = 0.0
+    }
+
+    // Below walking pace the slip model is stiff, so roll the wheels instead.
+    let blend = clampf((std.f32.abs(v.u) - 1.0) / 4.0, 0.0, 1.0)
+    let r_roll = v.u * std.f32.tan(v.steer) / wheelbase
+    v.r = lerpf(r_roll, v.r, blend)
+    v.s = lerpf(r_roll * CG_REAR, v.s, blend)
+
+    if !c.throttle && !c.back && std.f32.abs(v.u) < 0.35 && std.f32.abs(v.s) < 0.35 {
+        v.u = 0.0
+        v.s = 0.0
+        v.r = 0.0
+    }
+
+    let f = v.forward()
+    let side = v.rightward()
+    v.x += (f.x * v.u + side.x * v.s) * dt
+    v.z += (f.z * v.u + side.z * v.s) * dt
+    v.yaw = wrap_angle(v.yaw - v.r * dt)
+    v.spin = std.f32.rem_euclid(v.spin + v.u / WHEEL_RADIUS * dt, TAU)
+
+    v.impact = std.f32.max(v.impact - dt * 4.0, 0.0)
+    v.collide(boxes)
+
+    // Accelerations felt by the body, smoothed a little.
+    v.ax = smooth_to(v.ax, ax, 12.0, dt)
+    v.ay = smooth_to(v.ay, ay, 12.0, dt)
+    v.suspend()
+}
+
+/// Sprung body: nose dips on the brakes, leans out of corners, bobs on bumps.
+fn Vehicle.suspend(mut v: Vehicle) {
+    let dt = TICK
+    let felt: f32 = if v.speed() > 0.1 { 1.0 } else { 0.0 }
+    let pitch_to = clampf(-v.ax * 0.0065, -0.075, 0.075) * felt
+    let roll_to = clampf(-v.ay * 0.0085, -0.095, 0.095) * felt
+    v.pitch_v += ((pitch_to - v.pitch) * 95.0 - v.pitch_v * 10.0) * dt
+    v.pitch += v.pitch_v * dt
+    v.roll_v += ((roll_to - v.roll) * 75.0 - v.roll_v * 8.5) * dt
+    v.roll += v.roll_v * dt
+    // Paving joints: a small repeatable bump that grows with speed.
+    let bump = std.f32.sin(v.x * 1.7) * std.f32.sin(v.z * 1.3) * std.f32.min(v.speed(), 20.0) * 0.012
+    v.heave_v += ((0.0 - v.heave) * 140.0 - v.heave_v * 12.0 + bump * 20.0) * dt
+    v.heave += v.heave_v * dt
+}
+
+/// Three circles along the truck against the city's boxes.
+fn Vehicle.collide(mut v: Vehicle, boxes: Vec<Box2>) {
+    for i in 0..3 {
+        let along = (i.to_u32().to_f32() - 1.0) * 1.55
+        for b in boxes {
+            v.push_out(b, along)
+        }
+    }
+}
+
+fn Vehicle.push_out(mut v: Vehicle, b: Box2, along: f32) {
+    let f = v.forward()
+    let cx = v.x + f.x * along
+    let cz = v.z + f.z * along
+    if cx < b.x0 - BODY_RADIUS || cx > b.x1 + BODY_RADIUS || cz < b.z0 - BODY_RADIUS || cz > b.z1 + BODY_RADIUS {
+        return
+    }
+    let nx: f32 = 0.0
+    let nz: f32 = 0.0
+    let depth: f32 = 0.0
+    let px = clampf(cx, b.x0, b.x1)
+    let pz = clampf(cz, b.z0, b.z1)
+    let dx = cx - px
+    let dz = cz - pz
+    let d = std.f32.sqrt(dx * dx + dz * dz)
+    if d >= BODY_RADIUS {
+        return
+    }
+    if d > 0.0001 {
+        nx = dx / d
+        nz = dz / d
+        depth = BODY_RADIUS - d
+    } else {
+        // Centre inside the box: leave by the nearest face.
+        let west = cx - b.x0
+        let east = b.x1 - cx
+        let north = cz - b.z0
+        let south = b.z1 - cz
+        let least = std.f32.min(std.f32.min(west, east), std.f32.min(north, south))
+        if least == west {
+            nx = -1.0
+        } else if least == east {
+            nx = 1.0
+        } else if least == north {
+            nz = -1.0
+        } else {
+            nz = 1.0
+        }
+        depth = least + BODY_RADIUS
+    }
+    v.x += nx * depth
+    v.z += nz * depth
+    let side = v.rightward()
+    let wx = f.x * v.u + side.x * v.s
+    let wz = f.z * v.u + side.z * v.s
+    let into = wx * nx + wz * nz
+    if into >= 0.0 {
+        return
+    }
+    // Cancel the speed into the wall with a little bounce, keeping most of the slide.
+    let ox = (wx - nx * into * 1.25) * 0.995
+    let oz = (wz - nz * into * 1.25) * 0.995
+    v.u = ox * f.x + oz * f.z
+    v.s = ox * side.x + oz * side.z
+    // A hit on the nose or tail also turns the truck.
+    let push_right = nx * side.x + nz * side.z
+    v.r += clampf(push_right * along * (-into) * 0.07, -1.0, 1.0)
+    v.impact = std.f32.max(v.impact, std.f32.min(-into / 10.0, 1.0))
+    v.heave_v += std.f32.min(-into, 12.0) * 0.03
+}
