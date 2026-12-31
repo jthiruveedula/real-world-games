@@ -1,0 +1,111 @@
+namespace tractor
+
+// Paths for the autopilot: a line of points followed by pure pursuit.
+
+pub struct Path { pts: Vec<P2>, at: u64 }
+
+pub fn path_new() -> Path {
+    let pts: Vec<P2> = []
+    Path { pts: move pts, at: 0 }
+}
+
+pub fn Path.clear(mut p: Path) {
+    let pts: Vec<P2> = []
+    p.pts = move pts
+    p.at = 0
+}
+
+/// Points every half metre from the last one to `to`.
+pub fn Path.line(mut p: Path, to: P2) {
+    if p.pts.len() == 0 {
+        p.pts.push(to)
+        return
+    }
+    let from = p.pts[p.pts.len() - 1]
+    let d = to.sub(from)
+    let n = std.f32.floor(d.len() / 0.5).to_u32() + 1
+    for i in 1..n + 1 {
+        p.pts.push(from.add(d.scale(i.to_f32() / n.to_f32())))
+    }
+}
+
+/// Half a turn from one row to the next, bulging towards `dir` (+1 is +z). Rows closer
+/// together than the tractor can turn get a wider loop that swings out first.
+fn Path.headland(mut p: Path, from_x: f32, to_x: f32, z: f32, dir: f32) {
+    let gap = std.f32.abs(to_x - from_x)
+    let s: f32 = if to_x > from_x { 1.0 } else { -1.0 }
+    let r = std.f32.max(gap * 0.5, 3.9)
+    let lift: f32 = if gap * 0.5 < 3.9 { 3.0 } else { 0.0 }
+    let cx = (from_x + to_x) * 0.5
+    let cz = z + dir * lift
+    p.line(p2(cx - s * r, cz))
+    for i in 1..25 {
+        let a = i.to_f32() / 24.0 * simkit.PI
+        p.line(p2(cx - s * r * std.f32.cos(a), cz + dir * r * std.f32.sin(a)))
+    }
+    p.line(p2(to_x, z))
+}
+
+/// Centre line of lane `i`, 0 to 7.
+pub fn lane_x(i: u32) -> f32 { -10.5 + 3.0 * i.to_f32() }
+
+/// Up and down the lanes in the given order, running four metres past each end.
+pub fn row_path(mut p: Path, start: P2, lanes: Vec<u32>, z0: f32, z1: f32) {
+    p.clear()
+    p.line(start)
+    let up = true
+    let low = z0 - 4.0
+    let high = z1 + 4.0
+    let n = lanes.len()
+    for i in 0..n {
+        let x = lane_x(lanes[i])
+        let end = if up { high } else { low }
+        if i == 0 {
+            p.line(p2(x, low))
+        }
+        p.line(p2(x, end))
+        if i + 1 < n {
+            let dir: f32 = if up { 1.0 } else { -1.0 }
+            p.headland(x, lane_x(lanes[i + 1]), end, dir)
+        }
+        up = !up
+    }
+}
+
+/// The point about `ahead` metres along the path from where the tractor has got to.
+pub fn Path.target(mut p: Path, at: P2, ahead: f32) -> P2 {
+    let n = p.pts.len()
+    if n == 0 {
+        return at
+    }
+    let best = p.at
+    let near: f32 = 1000000.0
+    let i = p.at
+    while i < n && i < p.at + 16 {
+        let d = p.pts[i].sub(at).len()
+        if d < near {
+            near = d
+            best = i
+        }
+        i += 1
+    }
+    p.at = best
+    let left = ahead
+    let j = best
+    while j + 1 < n && left > 0.0 {
+        left -= p.pts[j + 1].sub(p.pts[j]).len()
+        j += 1
+    }
+    let out = p.pts[j]
+    // Past the end, carry straight on so the last metres are not cut short.
+    if left > 0.0 && n > 1 {
+        let d = p.pts[n - 1].sub(p.pts[n - 2])
+        out = out.add(d.scale(left / std.f32.max(d.len(), 0.001)))
+    }
+    out
+}
+
+pub fn Path.done(p: Path, at: P2) -> bool {
+    let n = p.pts.len()
+    n == 0 || (p.at + 3 >= n && p.pts[n - 1].sub(at).len() < 1.6)
+}

@@ -1,0 +1,103 @@
+namespace tractor
+
+// The farm around the field: what lies under the wheels and what the tractor must not hit.
+
+pub const HALF_X: f32 = 32.0
+pub const HALF_Z: f32 = 30.0
+pub const BARN_X: f32 = -22.0
+pub const BARN_DOOR_Z: f32 = -19.0
+pub const SILO_X: f32 = -28.0
+pub const SILO_Z: f32 = -13.0
+pub const HOUSE_X: f32 = 22.0
+pub const HOUSE_Z: f32 = -22.0
+pub const POND_X: f32 = 24.0
+pub const POND_Z: f32 = 20.0
+pub const MILL_X: f32 = 25.0
+pub const MILL_Z: f32 = 2.0
+pub const SCARE_X: f32 = 15.0
+pub const SCARE_Z: f32 = 19.0
+pub const OAK_X: f32 = 1.5
+pub const OAK_Z: f32 = 0.0
+
+/// Mud patch centre and radius; level 5 lays a wide one across the headland.
+pub fn mud_at(level: u32) -> P2 { if level == 5 { p2(0.0, 13.5) } else { p2(-18.0, 6.0) } }
+pub fn mud_radius(level: u32) -> f32 { if level == 5 { 4.0 } else { 2.5 } }
+
+pub fn on_lane(at: P2) -> bool {
+    (at.x > -24.5 && at.x < -19.5 && at.z > -19.0 && at.z < 4.0) || (at.x > -30.0 && at.x < -13.0 && at.z > -15.5 && at.z < -10.5)
+}
+
+/// Rolling drag and softness under a point.
+pub fn ground_under(at: P2, field: Field, level: u32, rain: bool) -> Ground {
+    let g = ground_flat()
+    g.mu = 0.10
+    g.soft = 0.2
+    let c = cell_of(at)
+    let state = if c < CELLS { field.state[c.to_u64()] } else { MEADOW }
+    if on_lane(at) {
+        g.mu = 0.03
+        g.soft = 0.0
+    } else if state == PLOUGHED {
+        g.mu = 0.14
+        g.soft = 1.0
+    } else if state == SOWN || state == SPROUT {
+        g.mu = 0.14
+        g.soft = 0.8
+    } else if state != MEADOW {
+        g.soft = 0.3
+    }
+    if at.sub(mud_at(level)).len() < mud_radius(level) {
+        g.mu = 0.14
+        g.soft = 1.0
+    }
+    if rain {
+        g.soft = std.f32.min(1.0, g.soft + 0.2)
+    }
+    g
+}
+
+fn ease(dist: f32, stop: f32, free: f32) -> f32 { simkit.clampf((dist - stop) / (free - stop), 0.0, 1.0) }
+
+fn circle_gap(p: P2, x: f32, z: f32, r: f32) -> f32 { p.sub(p2(x, z)).len() - r }
+
+fn box_gap(p: P2, x0: f32, z0: f32, x1: f32, z1: f32) -> f32 {
+    let dx = std.f32.max(std.f32.max(x0 - p.x, p.x - x1), 0.0)
+    let dz = std.f32.max(std.f32.max(z0 - p.z, p.z - z1), 0.0)
+    std.f32.sqrt(dx * dx + dz * dz)
+}
+
+/// 1 in open ground, falling to 0 just short of anything solid.
+pub fn room_at(p: P2, level: u32) -> f32 {
+    let edge = std.f32.min(HALF_X - std.f32.abs(p.x), HALF_Z - std.f32.abs(p.z))
+    let k = ease(edge, 0.3, 2.0)
+    k = std.f32.min(k, ease(circle_gap(p, POND_X, POND_Z, 5.0), 0.3, 2.0))
+    k = std.f32.min(k, ease(circle_gap(p, SILO_X, SILO_Z, 2.2), 0.2, 1.4))
+    k = std.f32.min(k, ease(circle_gap(p, MILL_X, MILL_Z, 1.8), 0.3, 2.0))
+    k = std.f32.min(k, ease(circle_gap(p, SCARE_X, SCARE_Z, 0.4), 0.3, 2.0))
+    k = std.f32.min(k, ease(box_gap(p, 18.0, -25.0, 26.0, -19.0), 0.3, 2.0))
+    k = std.f32.min(k, ease(box_gap(p, 17.0, -14.0, 29.0, -6.0), 0.3, 2.0))
+    // The barn: two side walls and the back, with a six metre door facing +z.
+    k = std.f32.min(k, ease(box_gap(p, -26.4, -28.0, -25.0, BARN_DOOR_Z), 0.1, 0.9))
+    k = std.f32.min(k, ease(box_gap(p, -19.0, -28.0, -17.6, BARN_DOOR_Z), 0.1, 0.9))
+    k = std.f32.min(k, ease(box_gap(p, -26.4, -28.5, -17.6, -26.0), 0.1, 0.9))
+    if level == 8 {
+        k = std.f32.min(k, ease(circle_gap(p, OAK_X, OAK_Z, 0.8), 0.2, 1.2))
+    }
+    k
+}
+
+/// The speed allowed going `way` (+1 forwards, -1 back), from the corners that lead.
+/// Moving away from something is always free, since only the leading corners count.
+pub fn room_for(t: Truck, way: f32, level: u32) -> f32 {
+    let k: f32 = 1.0
+    if way >= 0.0 {
+        let nose = t.rear().add(fwd(t.yaw).scale(3.0))
+        let s = side(t.yaw).scale(0.9)
+        k = std.f32.min(room_at(nose.add(s), level), room_at(nose.sub(s), level))
+    } else {
+        let tail = t.trailer_axle().sub(fwd(t.trail).scale(1.1))
+        let s = side(t.trail).scale(1.0)
+        k = std.f32.min(room_at(tail.add(s), level), room_at(tail.sub(s), level))
+    }
+    k
+}

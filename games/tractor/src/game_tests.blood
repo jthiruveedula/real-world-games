@@ -1,0 +1,66 @@
+namespace tractor
+
+fn run(mut g: Game, i: Intent, secs: f32) {
+    let n = (secs / TICK).to_u32()
+    for _ in 0..n {
+        g.tick(i)
+    }
+}
+
+/// Hold a chick's finger down until the job is done. Returns the seconds it took.
+/// Hold a chick's finger down until the job is done. Returns the seconds it took,
+/// or 900 if the tractor left the farm or jackknifed.
+fn play_chick(level: u32) -> f32 {
+    let g = game_new(CHICK, level, 1)
+    let i = intent_none()
+    i.wake = true
+    let t: f32 = 0.0
+    while g.phase != PH_DONE && t < 900.0 {
+        g.tick(i)
+        t += TICK
+        if std.f32.abs(g.truck.x) >= HALF_X || std.f32.abs(g.truck.z) >= HALF_Z || std.f32.abs(g.truck.jack()) > JACK_LIMIT + 0.001 {
+            return 900.0
+        }
+    }
+    t
+}
+
+test "a chick finishes job 1" {
+    assert(play_chick(1) < 900.0)
+}
+
+test "a chick finishes job 2" {
+    assert(play_chick(2) < 900.0)
+}
+
+test "a chick finishes job 3" {
+    assert(play_chick(3) < 900.0)
+}
+
+test "a chick finishes job 4" {
+    assert(play_chick(4) < 900.0)
+}
+
+test "a chick finishes job 5" {
+    assert(play_chick(5) < 900.0)
+}
+
+test "a chick finishes job 6" {
+    assert(play_chick(6) < 900.0)
+}
+
+test "a chick finishes job 7" {
+    assert(play_chick(7) < 900.0)
+}
+
+test "a chick finishes job 8" {
+    assert(play_chick(8) < 900.0)
+}
+
+test "a chick finishes job 9" {
+    assert(play_chick(9) < 900.0)
+}
+
+test "a chick finishes job 10" {
+    assert(play_chick(10) < 900.0)
+}

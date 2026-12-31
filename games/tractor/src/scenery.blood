@@ -1,0 +1,385 @@
+namespace tractor
+
+// Everything that stands still, and the small animals and weather that do not.
+
+fn leaf(k: f32) -> simkit.Mat { simkit.paint(0.05 * k, 0.22 * k, 0.025 * k) }
+fn wood() -> simkit.Mat { simkit.paint(0.16, 0.08, 0.03) }
+fn cream() -> simkit.Mat { simkit.paint(0.75, 0.68, 0.50) }
+fn roof() -> simkit.Mat { simkit.surface(0.45, 0.05, 0.03, 0.7, 0.0) }
+fn white() -> simkit.Mat { simkit.paint(0.80, 0.80, 0.76) }
+fn black() -> simkit.Mat { simkit.paint(0.02, 0.02, 0.02) }
+
+/// The meadow, in patches of slightly different greens, with the lane and the pond bank.
+pub fn ground() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(7)
+    for j in 0..20 {
+        for i in 0..22 {
+            let x0 = -44.0 + i.to_f32() * 4.0
+            let z0 = -40.0 + j.to_f32() * 4.0
+            let k = rng.range(0.86, 1.16)
+            m.floor(x0, z0, x0 + 4.0, z0 + 4.0, 0.0, simkit.paint(0.09 * k, 0.25 * k, 0.03 * k))
+        }
+    }
+    let lane = simkit.paint(0.30, 0.19, 0.10)
+    m.floor(-24.5, -19.0, -19.5, 4.0, 0.02, lane)
+    m.floor(-30.0, -15.5, -13.0, -10.5, 0.024, lane)
+    m.floor(19.0, -19.0, 21.0, -15.5, 0.02, lane)
+    m.floor(-13.0, -17.5, 21.0, -15.8, 0.022, lane.tint(1.05))
+    flat_ring(mut m, v(POND_X, 0.03, POND_Z), 4.8, 5.8, 28, simkit.paint(0.22, 0.17, 0.08))
+    // Tufts and flowers round the edges.
+    for i in 0..420 {
+        let x = rng.range(-31.0, 31.0)
+        let z = rng.range(-29.0, 29.0)
+        if std.f32.abs(x) > 13.0 || std.f32.abs(z) > 20.0 {
+            if !on_lane(p2(x, z)) && p2(x, z).sub(p2(POND_X, POND_Z)).len() > 6.0 {
+                if i % 3 == 0 {
+                    let kind = i % 9
+                    let petal = if kind == 0 { simkit.paint(0.90, 0.75, 0.05) } else if kind == 3 { simkit.paint(0.85, 0.85, 0.85) } else { simkit.paint(0.80, 0.12, 0.30) }
+                    m.tri(v(x - 0.12, 0.22, z), v(x, 0.22, z + 0.12), v(x + 0.12, 0.22, z), petal)
+                    m.tri(v(x + 0.12, 0.22, z), v(x, 0.22, z - 0.12), v(x - 0.12, 0.22, z), petal)
+                } else {
+                    let h = rng.range(0.18, 0.34)
+                    m.tri(v(x - 0.16, 0.0, z), v(x + 0.02, h, z), v(x + 0.06, 0.0, z), leaf(1.6))
+                    m.tri(v(x, 0.0, z), v(x + 0.18, h * 0.8, z), v(x + 0.2, 0.0, z), leaf(1.3))
+                }
+            }
+        }
+    }
+    m
+}
+
+pub fn mud(r: f32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let brown = simkit.surface(0.09, 0.045, 0.02, 0.18, 0.0)
+    flat_ring(mut m, v(0.0, 0.05, 0.0), 0.0, r, 20, brown)
+    let rng = simkit.rng_seed(31)
+    for _ in 0..7 {
+        let a = rng.range(0.0, simkit.TAU)
+        let d = rng.range(0.6, 1.05) * r
+        flat_ring(mut m, v(std.f32.cos(a) * d, 0.055, std.f32.sin(a) * d), 0.0, rng.range(0.3, 0.7), 10, brown)
+    }
+    m
+}
+
+pub fn water() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    flat_ring(mut m, v(POND_X, 0.06, POND_Z), 0.0, 5.0, 32, simkit.surface(0.03, 0.18, 0.32, 0.06, 0.2))
+    for i in 0..5 {
+        let x = POND_X - 3.0 + i.to_f32() * 1.4
+        let z = POND_Z + (if i % 2 == 0 { 2.6 } else { -2.9 })
+        flat_ring(mut m, v(x, 0.08, z), 0.0, 0.4, 9, leaf(1.5))
+    }
+    m
+}
+
+/// A ripple, scaled and faded by where it is placed.
+pub fn ripple() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    flat_ring(mut m, v(0.0, 0.0, 0.0), 0.88, 1.0, 24, simkit.glow(0.5, 0.75, 0.85, 0.15))
+    m
+}
+
+fn gable(mut m: simkit.Mesh, x0: f32, x1: f32, z0: f32, z1: f32, y: f32, rise: f32, wall: simkit.Mat, tiles: simkit.Mat) {
+    let mx = (x0 + x1) * 0.5
+    m.tri(v(x0, y, z1), v(x1, y, z1), v(mx, y + rise, z1), wall)
+    m.tri(v(x1, y, z0), v(x0, y, z0), v(mx, y + rise, z0), wall)
+    let e = 0.45
+    let lip = y - rise * e / (mx - x0)
+    m.quad(v(x0 - e, lip, z1 + e), v(mx, y + rise + 0.05, z1 + e), v(mx, y + rise + 0.05, z0 - e), v(x0 - e, lip, z0 - e), tiles)
+    m.quad(v(x1 + e, lip, z0 - e), v(mx, y + rise + 0.05, z0 - e), v(mx, y + rise + 0.05, z1 + e), v(x1 + e, lip, z1 + e), tiles)
+    // Undersides, so the roof is not see-through from below.
+    m.quad(v(x0 - e, lip, z0 - e), v(mx, y + rise, z0 - e), v(mx, y + rise, z1 + e), v(x0 - e, lip, z1 + e), wall.tint(0.5))
+    m.quad(v(x1 + e, lip, z1 + e), v(mx, y + rise, z1 + e), v(mx, y + rise, z0 - e), v(x1 + e, lip, z0 - e), wall.tint(0.5))
+}
+
+pub fn barn() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let wall = simkit.paint(0.42, 0.06, 0.04)
+    let trim = white()
+    m.floor(-25.6, -27.6, -18.4, -19.0, 0.03, simkit.paint(0.20, 0.14, 0.07))
+    m.block(-25.8, 0.0, -28.0, -25.2, 4.0, -19.0, wall)
+    m.block(-18.8, 0.0, -28.0, -18.2, 4.0, -19.0, wall)
+    m.block(-25.2, 0.0, -28.0, -18.8, 4.0, -27.4, wall.tint(0.7))
+    m.block(-25.2, 3.3, -19.4, -18.8, 4.0, -19.0, wall)
+    gable(mut m, -25.8, -18.2, -28.0, -19.0, 4.0, 2.4, wall, roof())
+    for k in 0..2 {
+        let x: f32 = if k == 0 { -25.9 } else { -18.95 }
+        m.block(x, 0.0, -19.05, x + 0.85, 0.12, -18.9, trim)
+        m.block(x, 3.9, -19.05, x + 0.85, 4.05, -18.9, trim)
+        beam(mut m, v(x + 0.05, 0.1, -18.93), v(x + 0.80, 3.9, -18.93), 0.06, trim)
+    }
+    m.block(-25.3, 3.28, -19.05, -18.7, 3.45, -18.9, trim)
+    flat_window(mut m, -22.0, 4.7, -18.97)
+    // Bales by the side wall.
+    for i in 0..3 {
+        let z = -20.5 - i.to_f32() * 1.3
+        m.block(-17.9, 0.0, z - 1.0, -16.9, 0.7, z, simkit.paint(0.70, 0.45, 0.07))
+    }
+    m.block(-17.85, 0.7, -22.6, -16.95, 1.35, -21.6, simkit.paint(0.76, 0.50, 0.08))
+    m
+}
+
+fn flat_window(mut m: simkit.Mesh, x: f32, y: f32, z: f32) {
+    m.block(x - 0.6, y - 0.45, z - 0.04, x + 0.6, y + 0.45, z, white())
+    m.block(x - 0.48, y - 0.34, z, x + 0.48, y + 0.34, z + 0.02, black())
+    m.block(x - 0.04, y - 0.4, z + 0.02, x + 0.04, y + 0.4, z + 0.04, white())
+}
+
+/// One leaf of the barn door, hinged on the y axis at the origin and reaching along +x.
+pub fn barn_door() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let wall = simkit.paint(0.50, 0.08, 0.05)
+    m.block(0.0, 0.05, -0.06, 3.1, 3.25, 0.06, wall)
+    beam(mut m, v(0.1, 0.2, 0.09), v(3.0, 3.1, 0.09), 0.07, white())
+    beam(mut m, v(0.1, 3.1, 0.09), v(3.0, 0.2, 0.09), 0.07, white())
+    m.block(0.0, 0.05, 0.05, 3.1, 0.22, 0.12, white())
+    m.block(0.0, 3.08, 0.05, 3.1, 3.25, 0.12, white())
+    m
+}
+
+pub fn lamp(lit: bool) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let glass = if lit { simkit.glow(1.0, 0.70, 0.25, 2.5) } else { simkit.paint(0.35, 0.30, 0.20) }
+    ball(mut m, v(-22.0, 3.6, -18.75), 0.22, 0.26, 0.22, 5, 10, glass)
+    m.cylinder(v(-22.0, 3.84, -18.75), 0.28, 0.05, 0.18, 8, black())
+    m
+}
+
+pub fn silo() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let tin = simkit.surface(0.45, 0.48, 0.52, 0.4, 0.6)
+    m.cylinder(v(SILO_X, 0.0, SILO_Z), 2.0, 2.0, 7.0, 18, tin)
+    for i in 0..4 {
+        m.cylinder(v(SILO_X, 0.4 + i.to_f32() * 2.1, SILO_Z), 2.07, 2.07, 0.14, 18, tin.tint(0.6))
+    }
+    ball(mut m, v(SILO_X, 7.0, SILO_Z), 2.0, 1.3, 2.0, 6, 18, roof())
+    // A spout towards the lane.
+    beam(mut m, v(SILO_X + 1.9, 2.6, SILO_Z), v(SILO_X + 3.2, 1.9, SILO_Z), 0.18, tin.tint(0.7))
+    m.block(SILO_X + 1.96, 0.6, SILO_Z - 0.35, SILO_X + 2.02, 5.8, SILO_Z + 0.35, black())
+    m
+}
+
+/// One stripe of grain showing in the silo's window, one unit high.
+pub fn silo_fill() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(SILO_X + 2.0, 0.0, SILO_Z - 0.28, SILO_X + 2.07, 1.0, SILO_Z + 0.28, simkit.glow(0.95, 0.60, 0.04, 0.35))
+    m
+}
+
+pub fn farmhouse() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(19.0, 0.0, -25.0, 25.0, 3.4, -20.0, cream())
+    gable(mut m, 19.0, 25.0, -25.0, -20.0, 3.4, 2.2, cream(), roof().tint(0.8))
+    m.block(23.3, 4.4, -23.5, 24.2, 6.2, -22.6, simkit.paint(0.30, 0.10, 0.06))
+    m.block(21.5, 0.0, -20.02, 22.5, 2.1, -19.95, wood())
+    flat_window(mut m, 20.2, 1.8, -19.97)
+    flat_window(mut m, 23.8, 1.8, -19.97)
+    flat_window(mut m, 22.0, 3.8, -19.97)
+    m
+}
+
+pub fn mill_tower() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.cylinder(v(MILL_X, 0.0, MILL_Z), 1.6, 0.95, 6.0, 8, cream())
+    m.cylinder(v(MILL_X, 6.0, MILL_Z), 1.2, 0.0, 1.4, 8, roof())
+    m.block(MILL_X - 0.45, 0.0, MILL_Z + 1.4, MILL_X + 0.45, 1.6, MILL_Z + 1.56, wood())
+    beam(mut m, v(MILL_X, 5.6, MILL_Z + 0.8), v(MILL_X, 5.6, MILL_Z + 1.6), 0.16, wood())
+    m
+}
+
+/// Four sails turning about z through the origin.
+pub fn mill_sails() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..4 {
+        let a = i.to_f32() * 1.5708
+        let dx = std.f32.cos(a)
+        let dy = std.f32.sin(a)
+        beam(mut m, v(0.0, 0.0, 0.0), v(dx * 3.6, dy * 3.6, 0.0), 0.08, wood())
+        let p = v(dx * 0.8, dy * 0.8, 0.02)
+        let q = v(dx * 3.5, dy * 3.5, 0.02)
+        let s = v(-dy * 0.75, dx * 0.75, 0.0)
+        m.quad(p, q, q.add(s), p.add(s), white())
+        m.quad(p.add(s), q.add(s), q, p, white())
+    }
+    ball(mut m, v(0.0, 0.0, 0.1), 0.28, 0.28, 0.2, 4, 8, roof())
+    m
+}
+
+fn tree(mut m: simkit.Mesh, x: f32, z: f32, size: f32, shade: f32) {
+    m.cylinder(v(x, 0.0, z), 0.18 * size, 0.13 * size, 1.4 * size, 6, wood())
+    ball(mut m, v(x, 2.0 * size, z), 1.05 * size, 0.95 * size, 1.05 * size, 4, 8, leaf(shade))
+    ball(mut m, v(x + 0.45 * size, 2.55 * size, z - 0.2 * size), 0.65 * size, 0.6 * size, 0.65 * size, 4, 7, leaf(shade * 1.25))
+}
+
+/// The orchard, the hedges, the fences and the trees along the edge.
+pub fn greenery() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(19)
+    for i in 0..4 {
+        for j in 0..3 {
+            let x = 18.5 + i.to_f32() * 3.2
+            let z = -13.0 + j.to_f32() * 3.0
+            tree(mut m, x, z, 0.85, 1.1)
+            for k in 0..3 {
+                let a = k.to_f32() * 2.1 + i.to_f32()
+                ball(mut m, v(x + std.f32.cos(a) * 0.82, 1.8 + 0.2 * k.to_f32(), z + std.f32.sin(a) * 0.82), 0.12, 0.12, 0.12, 3, 6, simkit.paint(0.75, 0.03, 0.02))
+            }
+        }
+    }
+    for i in 0..42 {
+        let x = -32.6 + i.to_f32() * 1.6
+        ball(mut m, v(x, 0.35, HALF_Z + 0.6), 1.0, rng.range(0.6, 0.95), 0.6, 3, 7, leaf(rng.range(0.7, 1.0)))
+        ball(mut m, v(x, 0.35, -HALF_Z - 0.6), 1.0, rng.range(0.7, 1.1), 0.6, 3, 7, leaf(rng.range(0.7, 1.0)))
+    }
+    for i in 0..38 {
+        let z = -29.4 + i.to_f32() * 1.6
+        ball(mut m, v(HALF_X + 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 7, leaf(rng.range(0.7, 1.0)))
+        ball(mut m, v(-HALF_X - 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 7, leaf(rng.range(0.7, 1.0)))
+    }
+    for i in 0..22 {
+        let x = -38.0 + i.to_f32() * 3.6 + rng.range(-1.0, 1.0)
+        tree(mut m, x, HALF_Z + rng.range(3.0, 7.0), rng.range(1.2, 2.1), rng.range(0.75, 1.15))
+    }
+    for i in 0..9 {
+        let z = -30.0 + i.to_f32() * 7.5
+        tree(mut m, -HALF_X - rng.range(3.0, 6.0), z, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
+        tree(mut m, HALF_X + rng.range(3.0, 6.0), z + 3.0, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
+    }
+    // A post and rail fence either side of the field's long edges.
+    for k in 0..2 {
+        let x: f32 = if k == 0 { -14.6 } else { 14.6 }
+        for i in 0..11 {
+            let z = -9.0 + i.to_f32() * 2.0
+            m.block(x - 0.08, 0.0, z - 0.08, x + 0.08, 0.85, z + 0.08, wood())
+        }
+        m.block(x - 0.04, 0.55, -9.0, x + 0.04, 0.68, 11.0, wood().tint(1.4))
+    }
+    m
+}
+
+/// Rounded hills beyond the hedge.
+pub fn hills() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let rng = simkit.rng_seed(5)
+    for i in 0..16 {
+        let a = i.to_f32() / 16.0 * simkit.TAU
+        let c = v(std.f32.cos(a) * 82.0, -2.0, std.f32.sin(a) * 76.0)
+        let k = rng.range(0.8, 1.15)
+        ball(mut m, c, rng.range(20.0, 28.0), rng.range(7.0, 13.0), rng.range(16.0, 24.0), 4, 10, simkit.paint(0.08 * k, 0.21 * k, 0.07 * k))
+    }
+    m
+}
+
+pub fn scarecrow() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let x = SCARE_X
+    let z = SCARE_Z
+    m.block(x - 0.06, 0.0, z - 0.06, x + 0.06, 1.4, z + 0.06, wood())
+    m.block(x - 0.9, 1.45, z - 0.05, x + 0.9, 1.55, z + 0.05, wood())
+    ball(mut m, v(x, 1.35, z), 0.32, 0.45, 0.22, 4, 8, simkit.paint(0.05, 0.15, 0.45))
+    ball(mut m, v(x, 2.0, z), 0.25, 0.25, 0.25, 5, 10, simkit.paint(0.75, 0.55, 0.20))
+    m.cylinder(v(x, 2.18, z), 0.42, 0.40, 0.05, 12, simkit.paint(0.30, 0.10, 0.04))
+    m.cylinder(v(x, 2.22, z), 0.2, 0.0, 0.4, 10, simkit.paint(0.30, 0.10, 0.04))
+    ball(mut m, v(x - 0.09, 2.03, z - 0.23), 0.035, 0.035, 0.035, 3, 6, black())
+    ball(mut m, v(x + 0.09, 2.03, z - 0.23), 0.035, 0.035, 0.035, 3, 6, black())
+    m
+}
+
+pub fn oak() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.cylinder(v(OAK_X, 0.0, OAK_Z), 0.55, 0.36, 2.0, 9, wood())
+    ball(mut m, v(OAK_X, 3.3, OAK_Z), 1.7, 1.4, 1.7, 5, 10, leaf(0.9))
+    ball(mut m, v(OAK_X + 1.0, 3.8, OAK_Z + 0.3), 1.0, 0.9, 1.0, 4, 8, leaf(1.15))
+    ball(mut m, v(OAK_X - 0.9, 3.9, OAK_Z - 0.4), 1.1, 1.0, 1.1, 4, 8, leaf(1.05))
+    m
+}
+
+/// A sheep standing at the origin, facing +z.
+pub fn sheep() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    ball(mut m, v(0.0, 0.62, 0.0), 0.36, 0.34, 0.55, 4, 9, simkit.paint(0.82, 0.80, 0.72))
+    ball(mut m, v(0.0, 0.85, 0.55), 0.17, 0.19, 0.22, 4, 8, black())
+    ball(mut m, v(0.0, 1.02, 0.50), 0.14, 0.08, 0.14, 3, 6, simkit.paint(0.82, 0.80, 0.72))
+    for k in 0..4 {
+        let x: f32 = if k % 2 == 0 { -0.2 } else { 0.2 }
+        let z: f32 = if k < 2 { -0.3 } else { 0.3 }
+        m.block(x - 0.05, 0.0, z - 0.05, x + 0.05, 0.4, z + 0.05, black())
+    }
+    m
+}
+
+pub fn duck() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let yellow = simkit.paint(0.92, 0.70, 0.04)
+    ball(mut m, v(0.0, 0.18, 0.0), 0.22, 0.18, 0.34, 4, 8, yellow)
+    ball(mut m, v(0.0, 0.46, 0.22), 0.14, 0.14, 0.14, 4, 8, yellow)
+    m.tri(v(-0.07, 0.45, 0.33), v(0.07, 0.45, 0.33), v(0.0, 0.42, 0.50), simkit.paint(0.90, 0.28, 0.01))
+    m.tri(v(-0.07, 0.45, 0.33), v(0.0, 0.42, 0.50), v(0.07, 0.45, 0.33), simkit.paint(0.90, 0.28, 0.01))
+    ball(mut m, v(-0.08, 0.50, 0.33), 0.025, 0.025, 0.025, 3, 5, black())
+    ball(mut m, v(0.08, 0.50, 0.33), 0.025, 0.025, 0.025, 3, 5, black())
+    m
+}
+
+/// A white bird with its wings up or down.
+pub fn bird(up: f32) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.glow(0.92, 0.93, 0.95, 0.15)
+    ball(mut m, v(0.0, 0.0, 0.0), 0.09, 0.09, 0.22, 3, 6, w)
+    ball(mut m, v(0.0, 0.07, 0.18), 0.07, 0.07, 0.07, 3, 6, w)
+    m.tri(v(-0.03, 0.07, 0.24), v(0.03, 0.07, 0.24), v(0.0, 0.05, 0.34), simkit.paint(0.90, 0.35, 0.02))
+    for k in 0..2 {
+        let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+        let a = v(s * 0.06, 0.03, 0.08)
+        let b = v(s * 0.46, up, -0.06)
+        let c = v(s * 0.06, 0.03, -0.12)
+        m.tri(a, b, c, w)
+        m.tri(a, c, b, w)
+    }
+    m
+}
+
+/// A small hen to ride on the trailer.
+pub fn hen() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.paint(0.80, 0.55, 0.25)
+    ball(mut m, v(0.0, 0.2, 0.0), 0.18, 0.18, 0.26, 4, 8, w)
+    ball(mut m, v(0.0, 0.44, 0.17), 0.11, 0.11, 0.11, 4, 7, w)
+    ball(mut m, v(0.0, 0.57, 0.17), 0.04, 0.06, 0.08, 3, 6, simkit.paint(0.80, 0.03, 0.02))
+    m.tri(v(-0.04, 0.43, 0.27), v(0.04, 0.43, 0.27), v(0.0, 0.41, 0.36), simkit.paint(0.90, 0.45, 0.01))
+    m.tri(v(-0.04, 0.43, 0.27), v(0.0, 0.41, 0.36), v(0.04, 0.43, 0.27), simkit.paint(0.90, 0.45, 0.01))
+    m
+}
+
+pub fn cloud(rain: bool) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let c = if rain { simkit.glow(0.30, 0.34, 0.42, 0.25) } else { simkit.glow(0.90, 0.92, 0.96, 0.45) }
+    ball(mut m, v(0.0, 0.0, 0.0), 2.4, 1.0, 1.4, 4, 10, c)
+    ball(mut m, v(1.9, -0.2, 0.2), 1.5, 0.7, 1.0, 4, 8, c)
+    ball(mut m, v(-1.9, -0.25, -0.1), 1.4, 0.65, 1.0, 4, 8, c)
+    ball(mut m, v(0.4, 0.55, 0.0), 1.3, 0.9, 1.0, 4, 8, c)
+    m
+}
+
+/// A speck for clods, grain, smoke and confetti, about one unit across.
+pub fn speck(mat: simkit.Mat) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    ball(mut m, v(0.0, 0.0, 0.0), 0.5, 0.5, 0.5, 3, 5, mat)
+    m
+}
+
+/// The ring round the tractor before a child first touches it.
+pub fn call_ring() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    flat_ring(mut m, v(0.0, 0.0, 0.0), 0.86, 1.0, 40, simkit.glow(1.0, 1.0, 0.95, 1.2))
+    m
+}
+
+/// A fat arrow lying over the ground, pointing along +z.
+pub fn way_arrow() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let w = simkit.glow(1.0, 0.85, 0.10, 0.9)
+    m.tri(v(-1.0, 0.0, 0.2), v(0.0, 0.0, 1.4), v(1.0, 0.0, 0.2), w)
+    m.floor(-0.4, -1.2, 0.4, 0.2, 0.0, w)
+    m
+}

@@ -1,0 +1,588 @@
+namespace tractor
+
+// The rules: ten jobs, three helpers, and what the tractor does each tick.
+
+pub const CHICK: u32 = 0
+pub const DOG: u32 = 1
+pub const HORSE: u32 = 2
+
+pub const PH_PLOUGH: u32 = 0
+pub const PH_SOW: u32 = 1
+pub const PH_GROW: u32 = 2
+pub const PH_HARVEST: u32 = 3
+pub const PH_SILO: u32 = 4
+pub const PH_BARN_GO: u32 = 5
+pub const PH_BARN_IN: u32 = 6
+pub const PH_DONE: u32 = 7
+
+pub const LEVELS: u32 = 10
+pub const SILO_STOP_X: f32 = -22.0
+pub const SILO_STOP_Z: f32 = -11.0
+
+// Sounds the tick asks to be played once.
+pub const EV_HORN: u32 = 1
+pub const EV_CLUNK: u32 = 2
+pub const EV_CHIME: u32 = 4
+pub const EV_CHIRP: u32 = 8
+pub const EV_BAA: u32 = 16
+pub const EV_QUACK: u32 = 32
+
+/// What the player is asking for, gathered once a frame.
+@derive(Copy)
+pub struct Intent {
+    go: f32
+    steer: f32
+    brake: bool
+    /// Keys or buttons are being held.
+    held: bool
+    aim: bool
+    at: P2
+    /// A chick's touch: keep the tractor going.
+    wake: bool
+    /// Metres to the side a chick's touch pushes the line, positive right.
+    nudge: f32
+    tool: bool
+}
+
+pub fn intent_none() -> Intent { Intent { go: 0.0, steer: 0.0, brake: false, held: false, aim: false, at: p2(0.0, 0.0), wake: false, nudge: 0.0, tool: false } }
+
+pub struct Game {
+    stage: u32
+    level: u32
+    step_no: u32
+    phase: u32
+    phase_t: f32
+    time: f32
+    truck: Truck
+    before: Truck
+    field: Field
+    tracks: Tracks
+    path: Path
+    life: Life
+    lane0: u32
+    lane1: u32
+    z0: f32
+    z1: f32
+    /// Seconds a chick's tractor still drives on by itself.
+    awake: f32
+    started: bool
+    nudge: f32
+    lowered: bool
+    blocked: f32
+    unstick: f32
+    unstick_go: f32
+    unstick_steer: f32
+    folded: bool
+    silo: f32
+    stripes: u32
+    door: f32
+    events: u32
+    strayed: f32
+    strayed_n: f32
+    star: bool
+    worked: f32
+}
+
+pub fn job_step(level: u32, k: u32) -> u32 {
+    if level == 2 || level == 9 {
+        return if k == 0 { PH_SOW } else if k == 1 { PH_GROW } else { PH_DONE }
+    }
+    if level == 3 {
+        return if k == 0 { PH_HARVEST } else if k == 1 { PH_SILO } else { PH_DONE }
+    }
+    if level == 6 {
+        return if k == 0 { PH_HARVEST } else if k == 1 { PH_BARN_GO } else if k == 2 { PH_BARN_IN } else { PH_DONE }
+    }
+    if level == 7 {
+        return if k == 0 || k == 2 { PH_HARVEST } else if k == 1 || k == 3 { PH_SILO } else { PH_DONE }
+    }
+    if level == 10 {
+        let whole: [u32; 6] = [PH_PLOUGH, PH_SOW, PH_GROW, PH_HARVEST, PH_BARN_GO, PH_BARN_IN]
+        return if k < 6 { whole[k.to_u64()] } else { PH_DONE }
+    }
+    if k == 0 { PH_PLOUGH } else { PH_DONE }
+}
+
+fn job_order(lane0: u32, lane1: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let n = lane1 - lane0 + 1
+    if n == 8 {
+        let all: [u32; 8] = [0, 3, 6, 1, 4, 7, 2, 5]
+        for i in 0..8 {
+            out.push(all[i])
+        }
+    } else if n == 6 {
+        let six: [u32; 6] = [0, 3, 1, 4, 2, 5]
+        for i in 0..6 {
+            out.push(lane0 + six[i])
+        }
+    } else if n == 4 {
+        let four: [u32; 4] = [1, 3, 0, 2]
+        for i in 0..4 {
+            out.push(lane0 + four[i])
+        }
+    } else {
+        for i in 0..n {
+            out.push(lane0 + i)
+        }
+    }
+    out
+}
+
+pub fn game_new(stage: u32, level: u32, seed: u32) -> Game {
+    let g = Game {
+        stage: stage
+        level: 1
+        step_no: 0
+        phase: PH_PLOUGH
+        phase_t: 0.0
+        time: 0.0
+        truck: truck_at(0.0, 0.0, 0.0)
+        before: truck_at(0.0, 0.0, 0.0)
+        field: field_new()
+        tracks: tracks_new()
+        path: path_new()
+        life: life_new(seed)
+        lane0: 2
+        lane1: 5
+        z0: -8.0
+        z1: 8.0
+        awake: 0.0
+        started: false
+        nudge: 0.0
+        lowered: false
+        blocked: 0.0
+        unstick: 0.0
+        unstick_go: 0.0
+        unstick_steer: 0.0
+        folded: false
+        silo: 0.0
+        stripes: 1
+        door: 0.0
+        events: 0
+        strayed: 0.0
+        strayed_n: 0.0
+        star: false
+        worked: 0.0
+    }
+    g.open(level)
+    g
+}
+
+/// Lay out a job from the beginning.
+pub fn Game.open(mut g: Game, level: u32) {
+    g.level = level
+    g.step_no = 0
+    g.lane0 = 2
+    g.lane1 = 5
+    g.z0 = -15.0
+    g.z1 = 15.0
+    let state = STUBBLE
+    if level <= 3 {
+        g.z0 = -8.0
+        g.z1 = 8.0
+    }
+    if level == 2 {
+        state = PLOUGHED
+    } else if level == 3 || level == 6 || level == 7 {
+        state = RIPE
+    } else if level == 4 {
+        g.lane0 = 0
+        g.lane1 = 7
+    } else if level == 8 || level == 9 {
+        g.lane0 = 1
+        g.lane1 = 6
+        if level == 9 {
+            state = PLOUGHED
+        }
+    }
+    g.field.plot(g.lane0, g.lane1, g.z0, g.z1, state)
+    if level == 8 {
+        for c in 0..CELLS {
+            if p2(cell_x(c), cell_z(c)).sub(p2(OAK_X, OAK_Z)).len() < 2.0 {
+                g.field.target[c.to_u64()] = false
+                g.field.state[c.to_u64()] = MEADOW
+            }
+        }
+    }
+    if level == 7 {
+        g.field.narrow(2, 3)
+        g.lane1 = 3
+    }
+    g.tracks.clear()
+    let order = job_order(g.lane0, g.lane1)
+    g.truck = truck_at(lane_x(order[0]), g.z0 - 3.0, 0.0)
+    g.before = g.truck
+    g.awake = 0.0
+    g.started = false
+    g.blocked = 0.0
+    g.unstick = 0.0
+    g.folded = false
+    g.door = 0.0
+    g.strayed = 0.0
+    g.strayed_n = 0.0
+    g.star = false
+    g.worked = 0.0
+    g.enter(job_step(level, 0))
+}
+
+pub fn tool_of(phase: u32) -> u32 { if phase == PH_SOW || phase == PH_GROW { TOOL_SEED } else if phase == PH_HARVEST || phase == PH_SILO || phase == PH_BARN_GO || phase == PH_BARN_IN { TOOL_REAP } else { TOOL_PLOUGH } }
+
+/// True while the job is one the tool does on the soil.
+pub fn field_phase(phase: u32) -> bool { phase == PH_PLOUGH || phase == PH_SOW || phase == PH_HARVEST }
+
+fn Game.plan_rows(mut g: Game) {
+    let order = job_order(g.lane0, g.lane1)
+    row_path(mut g.path, g.truck.rear(), order, g.z0, g.z1)
+    if g.level == 8 {
+        bend_round_oak(mut g.path)
+    }
+}
+
+fn bend_round_oak(mut p: Path) {
+    for i in 0..p.pts.len() {
+        let q = p.pts[i]
+        let dz = std.f32.abs(q.z - OAK_Z)
+        let dx = q.x - OAK_X
+        if dz < 9.0 && std.f32.abs(dx) < 3.4 {
+            let k = simkit.clampf((9.0 - dz) / 5.0, 0.0, 1.0)
+            let want: f32 = if dx > -0.1 { 3.4 } else { -3.4 }
+            p.pts[i] = p2(q.x + (want - dx) * k, q.z)
+        }
+    }
+}
+
+fn Game.route(mut g: Game, points: Vec<P2>) {
+    g.path.clear()
+    g.path.line(g.truck.rear())
+    for q in points {
+        g.path.line(q)
+    }
+}
+
+pub fn Game.enter(mut g: Game, phase: u32) {
+    g.phase = phase
+    g.phase_t = 0.0
+    g.path.clear()
+    g.lowered = field_phase(phase) && g.stage != HORSE
+    if phase == PH_PLOUGH && g.level == 10 {
+        g.truck.load = 0.0
+    }
+    if field_phase(phase) {
+        g.plan_rows()
+    } else if phase == PH_SILO {
+        let to: Vec<P2> = [p2(-15.0, -18.0), p2(-21.0, -16.0), p2(SILO_STOP_X, -8.0), p2(SILO_STOP_X, 3.0)]
+        g.route(to)
+    } else if phase == PH_BARN_GO {
+        let to: Vec<P2> = [p2(-12.0, -10.0), p2(-17.0, -15.0), p2(-22.0, -12.0), p2(-22.0, -4.0), p2(-22.0, -1.0)]
+        g.route(to)
+    } else if phase == PH_DONE {
+        g.events = g.events | EV_CHIME | EV_QUACK | EV_BAA
+        g.star = g.stage == HORSE && g.strayed_n > 50.0 && g.strayed / g.strayed_n < 0.3
+    }
+}
+
+pub fn Game.next_step(mut g: Game) {
+    g.step_no += 1
+    let next = job_step(g.level, g.step_no)
+    if g.level == 7 && g.step_no == 2 {
+        g.field.narrow(4, 5)
+        g.lane0 = 4
+        g.lane1 = 5
+    }
+    g.enter(next)
+}
+
+/// The next job after this one.
+pub fn Game.next_level(mut g: Game) {
+    let next = if g.level >= LEVELS { 1 } else { g.level + 1 }
+    g.open(next)
+}
+
+pub fn result_state(phase: u32) -> u32 { if phase == PH_PLOUGH { PLOUGHED } else if phase == PH_SOW { SOWN } else { CUT } }
+fn source_state(phase: u32) -> u32 { if phase == PH_PLOUGH { STUBBLE } else if phase == PH_SOW { PLOUGHED } else { RIPE } }
+
+/// Rows of this job that are finished, and how many there are.
+pub fn Game.rows_done(g: Game) -> (u32, u32) {
+    let want = result_state(g.phase)
+    let done: u32 = 0
+    for lane in g.lane0..g.lane1 + 1 {
+        let all: u32 = 0
+        let got: u32 = 0
+        for j in 0..ROWS {
+            for i in 0..3 {
+                let c = (j * COLS + lane * 3 + i.to_u32()).to_u64()
+                if g.field.target[c] {
+                    all += 1
+                    if g.field.state[c] == want {
+                        got += 1
+                    }
+                }
+            }
+        }
+        if all > 0 && got * 10 >= all * 9 {
+            done += 1
+        }
+    }
+    (done, g.lane1 - g.lane0 + 1)
+}
+
+pub fn Game.in_barn(g: Game) -> bool {
+    let a = g.truck.trailer_axle()
+    a.z < -21.5 && a.x > -24.6 && a.x < -19.4
+}
+
+pub fn Game.ready_to_back(g: Game) -> bool {
+    let t = g.truck
+    t.z > -12.0 && t.z < 2.0 && std.f32.abs(t.x - BARN_X) < 3.0 && std.f32.abs(t.yaw) < 0.6 && std.f32.abs(t.trailer_axle().x - BARN_X) < 3.0
+}
+
+fn Game.top_speed(g: Game) -> f32 { if g.stage == CHICK { 2.8 } else if g.stage == DOG { 3.5 } else { 4.0 } }
+
+/// Steering that follows the planned path, for the autopilot.
+fn Game.follow(mut g: Game) -> Drive {
+    if g.path.done(g.truck.rear()) && field_phase(g.phase) {
+        g.plan_rows()
+    }
+    let aim = g.path.target(g.truck.rear(), 3.0)
+    let off = g.nudge
+    let steer = pursue(g.truck, aim.add(side(g.truck.yaw).scale(off)))
+    let go: f32 = if g.path.done(g.truck.rear()) { 0.0 } else { 1.0 }
+    Drive { go: go, steer: steer, brake: go == 0.0 }
+}
+
+/// A gentle hand on a dog's steering when it is nearly lined up with a row.
+fn Game.row_help(g: Game, d: Drive) -> Drive {
+    if !field_phase(g.phase) || d.go <= 0.0 {
+        return d
+    }
+    let t = g.truck
+    let up = std.f32.abs(t.yaw) < 0.44
+    let downward = std.f32.abs(t.yaw) > simkit.PI - 0.44
+    if !(up || downward) || std.f32.abs(t.z) > g.z1 + 1.0 {
+        return d
+    }
+    for lane in g.lane0..g.lane1 + 1 {
+        let x = lane_x(lane)
+        if std.f32.abs(t.x - x) < 1.2 {
+            let aim = p2(x, t.z + (if up { 4.0 } else { -4.0 }))
+            let want = pursue(t, aim)
+            return Drive { go: d.go, steer: d.steer * 0.4 + want * 0.6, brake: d.brake }
+        }
+    }
+    d
+}
+
+/// What to do with the wheel and the pedals this tick.
+fn Game.wants(mut g: Game, i: Intent) -> Drive {
+    if g.phase == PH_DONE || g.phase == PH_GROW || (g.phase == PH_SILO && g.silo > 0.0) {
+        return Drive { go: 0.0, steer: 0.0, brake: true }
+    }
+    if g.stage == CHICK {
+        if g.awake <= 0.0 {
+            return Drive { go: 0.0, steer: g.truck.steer, brake: true }
+        }
+        if g.phase == PH_BARN_IN {
+            let t = g.truck
+            return Drive { go: -0.8, steer: assist_steer(t, dock_angle(t, BARN_X)), brake: g.in_barn() }
+        }
+        return g.follow()
+    }
+    let d = drive_none()
+    if i.held {
+        d = Drive { go: i.go, steer: i.steer * STEER_MAX, brake: i.brake }
+    } else if i.aim {
+        d = drive_to(g.truck, i.at)
+    }
+    if g.stage == DOG {
+        if d.go < 0.0 {
+            let target: f32 = if d.steer > 0.1 { -0.45 } else if d.steer < -0.1 { 0.45 } else if g.phase == PH_BARN_IN { dock_angle(g.truck, BARN_X) } else { 0.0 }
+            d.steer = assist_steer(g.truck, target)
+        } else {
+            d = g.row_help(d)
+        }
+    }
+    d
+}
+
+/// Gentle correction for the two younger helpers: back off and turn when stuck.
+fn Game.ease_off(mut g: Game, d: Drive) -> Drive {
+    if g.unstick > 0.0 {
+        g.unstick -= TICK
+        return Drive { go: g.unstick_go, steer: g.unstick_steer, brake: false }
+    }
+    if g.stage != HORSE && std.f32.abs(d.go) > 0.2 {
+        let way: f32 = if d.go > 0.0 { 1.0 } else { -1.0 }
+        if room_for(g.truck, way, g.level) < 0.04 {
+            g.blocked += TICK
+            if g.blocked > 0.6 {
+                g.blocked = 0.0
+                g.unstick = 1.6
+                g.unstick_go = -way * 0.7
+                // Turn so the nose ends up pointing nearer the middle of the farm.
+                let home = p2(0.0, 0.0).sub(g.truck.rear())
+                let right = home.dot(side(g.truck.yaw))
+                g.unstick_steer = if (right > 0.0) == (way > 0.0) { -STEER_MAX } else { STEER_MAX }
+            }
+        } else {
+            g.blocked = 0.0
+        }
+    }
+    d
+}
+
+pub fn Game.tick(mut g: Game, i: Intent) {
+    g.time += TICK
+    g.phase_t += TICK
+    g.before = g.truck
+    if i.wake {
+        if !g.started {
+            g.events = g.events | EV_HORN
+        }
+        g.started = true
+        g.awake = 6.0
+    } else {
+        g.awake -= TICK
+    }
+    if i.nudge != 0.0 {
+        g.nudge = simkit.clampf(i.nudge, -1.0, 1.0)
+    } else {
+        g.nudge -= g.nudge * TICK * 0.8
+    }
+    if i.held || i.aim {
+        g.started = true
+    }
+    if i.tool && g.stage == HORSE && field_phase(g.phase) {
+        g.lowered = !g.lowered
+        g.events = g.events | EV_CLUNK
+    }
+    let d = g.ease_off(g.wants(i))
+    let rain = g.level == 9
+    let ground = ground_under(g.truck.rear(), g.field, g.level, rain)
+    ground.vmax = g.top_speed()
+    ground.plough = g.lowered && tool_of(g.phase) == TOOL_PLOUGH
+    let way: f32 = if g.truck.v > 0.05 || d.go > 0.0 { 1.0 } else { -1.0 }
+    if g.truck.v < -0.05 {
+        way = -1.0
+    }
+    // The barn and silo approaches run close to walls; the path already keeps clear.
+    ground.cap = room_for(g.truck, way, g.level)
+    let folded = g.truck.step(d, ground)
+    if folded && !g.folded {
+        g.events = g.events | EV_CLUNK
+    }
+    g.folded = folded || (g.folded && d.go < 0.0)
+    g.tracks.roll(g.truck, ground.soft)
+    g.work()
+    g.advance(d)
+}
+
+fn Game.work(mut g: Game) {
+    if !field_phase(g.phase) || !g.lowered || g.truck.v <= 0.1 {
+        return
+    }
+    let n = g.field.work(tool_of(g.phase), g.truck.rear(), g.truck.yaw)
+    if n == 0 {
+        return
+    }
+    g.worked = 0.3
+    g.tracks.wipe(g.field.fresh)
+    for c in g.field.fresh {
+        let at = v(cell_x(c), 0.2, cell_z(c))
+        if g.phase == PH_PLOUGH {
+            g.life.puff(SPECK_CLOD, at, 0.9, 2.6, 0.14, 0.7)
+        } else if g.phase == PH_HARVEST && c % 2 == 0 {
+            let a = g.truck.trailer_axle()
+            g.life.throw(SPECK_GRAIN, at.add(v(0.0, 0.7, 0.0)), v(a.x, 1.5, a.z), 0.8)
+        }
+    }
+    let fresh: Vec<u32> = []
+    g.field.fresh = move fresh
+    if g.stage == HORSE && std.f32.abs(g.truck.z) < g.z1 - 1.0 {
+        let near: f32 = 100.0
+        for lane in g.lane0..g.lane1 + 1 {
+            near = std.f32.min(near, std.f32.abs(g.truck.x - lane_x(lane)))
+        }
+        g.strayed += near * TICK * 120.0
+        g.strayed_n += TICK * 120.0
+    }
+}
+
+fn Game.advance(mut g: Game, d: Drive) {
+    g.worked = std.f32.max(0.0, g.worked - TICK)
+    let want_door: f32 = if g.phase == PH_BARN_GO || g.phase == PH_BARN_IN || (g.phase == PH_DONE && (g.level == 6 || g.level == 10)) { 1.0 } else { 0.0 }
+    g.door = simkit.smooth_to(g.door, want_door, 1.6, TICK)
+    if field_phase(g.phase) {
+        let share = g.field.share(result_state(g.phase))
+        if g.phase == PH_HARVEST {
+            g.truck.load = std.f32.max(g.truck.load, share)
+        }
+        if share >= 0.9 {
+            // A gust finishes the last few patches.
+            for c in 0..CELLS {
+                if g.field.target[c.to_u64()] && g.field.state[c.to_u64()] == source_state(g.phase) && c % 3 == 0 {
+                    g.life.puff(SPECK_GLINT, v(cell_x(c), 0.6, cell_z(c)), 0.3, 1.0, 0.16, 1.0)
+                }
+            }
+            g.field.turn(source_state(g.phase), result_state(g.phase), -15.0, 15.0)
+            let fresh: Vec<u32> = []
+            g.field.fresh = move fresh
+            if g.phase == PH_HARVEST {
+                g.truck.load = 1.0
+            }
+            g.events = g.events | EV_CHIME
+            g.next_step()
+        }
+    } else if g.phase == PH_GROW {
+        let sweep = g.z0 + g.phase_t / 2.0 * (g.z1 - g.z0)
+        if g.phase_t > 0.8 {
+            g.field.turn(SOWN, SPROUT, g.z0, sweep)
+        }
+        if g.phase_t > 3.0 {
+            g.field.turn(SPROUT, RIPE, g.z0, g.z0 + (g.phase_t - 3.0) / 2.0 * (g.z1 - g.z0))
+        }
+        if g.phase_t > 5.4 {
+            g.field.turn(SOWN, RIPE, -15.0, 15.0)
+            g.field.turn(SPROUT, RIPE, -15.0, 15.0)
+            g.events = g.events | EV_CHIME
+            g.next_step()
+        }
+        let fresh: Vec<u32> = []
+        g.field.fresh = move fresh
+    } else if g.phase == PH_SILO {
+        let near = g.truck.trailer_axle().sub(p2(SILO_STOP_X, SILO_STOP_Z)).len() < 4.0
+        if near && g.silo <= 0.0 && g.truck.load > 0.0 {
+            g.silo = 0.001
+        }
+        if g.silo > 0.0 {
+            g.silo += TICK
+            g.truck.load = std.f32.max(0.0, g.truck.load - TICK / 2.4)
+            let a = g.truck.trailer_axle()
+            if g.silo < 2.3 {
+                g.life.throw(SPECK_GRAIN, v(a.x, 1.6, a.z), v(SILO_X + 2.2, 2.4, SILO_Z), 0.7)
+            }
+            if g.silo > 2.8 {
+                g.silo = 0.0
+                g.truck.load = 0.0
+                g.stripes += 1
+                g.events = g.events | EV_CHIME
+                g.next_step()
+            }
+        } else if g.stage == CHICK && g.path.done(g.truck.rear()) {
+            g.enter(PH_SILO)
+        }
+    } else if g.phase == PH_BARN_GO {
+        let arrived = if g.stage == CHICK { g.path.done(g.truck.rear()) } else { g.ready_to_back() && g.truck.v <= 0.05 }
+        if g.in_barn() {
+            g.next_step()
+            g.next_step()
+        } else if arrived || (g.stage != CHICK && g.ready_to_back() && d.go < 0.0) {
+            g.events = g.events | EV_HORN
+            g.next_step()
+        }
+    } else if g.phase == PH_BARN_IN {
+        if g.in_barn() && std.f32.abs(g.truck.v) < 1.6 {
+            g.next_step()
+        }
+    }
+}

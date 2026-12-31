@@ -1,0 +1,158 @@
+namespace tractor
+
+// Tractor and trailer motion. Pure functions of state and input, tested headless.
+// Forward is (sin psi, cos psi); the vehicle's right is (-cos psi, sin psi).
+
+pub const TICK: f32 = 0.0083333333
+pub const WHEELBASE: f32 = 2.4
+pub const HITCH: f32 = 0.7
+pub const DRAWBAR: f32 = 2.5
+pub const STEER_MAX: f32 = 0.61
+const STEER_RATE: f32 = 1.5
+pub const VMAX_REV: f32 = 1.5
+pub const JACK_LIMIT: f32 = 1.05
+pub const JACK_WARN: f32 = 0.85
+
+@derive(Copy)
+pub struct P2 { x: f32, z: f32 }
+pub fn p2(x: f32, z: f32) -> P2 { P2 { x: x, z: z } }
+pub fn P2.add(a: P2, b: P2) -> P2 { p2(a.x + b.x, a.z + b.z) }
+pub fn P2.sub(a: P2, b: P2) -> P2 { p2(a.x - b.x, a.z - b.z) }
+pub fn P2.scale(a: P2, k: f32) -> P2 { p2(a.x * k, a.z * k) }
+pub fn P2.dot(a: P2, b: P2) -> f32 { a.x * b.x + a.z * b.z }
+pub fn P2.len(a: P2) -> f32 { std.f32.sqrt(a.x * a.x + a.z * a.z) }
+pub fn fwd(yaw: f32) -> P2 { p2(std.f32.sin(yaw), std.f32.cos(yaw)) }
+pub fn side(yaw: f32) -> P2 { p2(-std.f32.cos(yaw), std.f32.sin(yaw)) }
+
+/// The state of the tractor and its trailer. `x,z` is the middle of the rear axle.
+@derive(Copy)
+pub struct Truck {
+    x: f32
+    z: f32
+    yaw: f32
+    v: f32
+    steer: f32
+    trail: f32
+    load: f32
+    sink: f32
+}
+
+pub fn truck_at(x: f32, z: f32, yaw: f32) -> Truck { Truck { x: x, z: z, yaw: yaw, v: 0.0, steer: 0.0, trail: yaw, load: 0.0, sink: 0.0 } }
+
+/// What the driver or autopilot wants: `go` -1..1, `steer` angle (positive is right).
+@derive(Copy)
+pub struct Drive { go: f32, steer: f32, brake: bool }
+
+pub fn drive_none() -> Drive { Drive { go: 0.0, steer: 0.0, brake: false } }
+
+/// The ground under the tractor and the limits of the moment.
+@derive(Copy)
+pub struct Ground { mu: f32, soft: f32, vmax: f32, cap: f32, plough: bool, no_clamp: bool }
+
+pub fn ground_flat() -> Ground { Ground { mu: 0.10, soft: 0.3, vmax: 4.0, cap: 1.0, plough: false, no_clamp: false } }
+
+/// Trailer angle behind the tractor: positive means the tail is out to the tractor's left.
+pub fn Truck.jack(t: Truck) -> f32 { simkit.wrap_angle(t.yaw - t.trail) }
+
+pub fn Truck.rear(t: Truck) -> P2 { p2(t.x, t.z) }
+pub fn Truck.hitch_at(t: Truck) -> P2 { t.rear().sub(fwd(t.yaw).scale(HITCH)) }
+pub fn Truck.trailer_axle(t: Truck) -> P2 { t.hitch_at().sub(fwd(t.trail).scale(DRAWBAR)) }
+
+/// One fixed tick. True when the trailer has folded as far as it goes while reversing.
+pub fn Truck.step(mut t: Truck, d: Drive, g: Ground) -> bool {
+    let want = simkit.clampf(d.steer, -STEER_MAX, STEER_MAX)
+    t.steer += simkit.clampf(want - t.steer, -STEER_RATE * TICK, STEER_RATE * TICK)
+    let cap = std.f32.max(1.0, g.vmax * (1.0 - 0.35 * g.soft))
+    if g.plough {
+        cap = cap * 0.7
+    }
+    let input = simkit.clampf(d.go, -1.0, 1.0)
+    let vt = input * cap
+    if input < 0.0 {
+        vt = input * std.f32.min(cap, VMAX_REV)
+        let j = std.f32.abs(t.jack())
+        if !g.no_clamp && j > JACK_WARN {
+            vt = vt * simkit.clampf((JACK_LIMIT - j) / (JACK_LIMIT - JACK_WARN), 0.0, 1.0)
+        }
+    }
+    vt = vt * g.cap
+    if d.brake {
+        vt = 0.0
+    }
+    let against = vt * t.v < 0.0
+    let slowing = against || std.f32.abs(vt) < std.f32.abs(t.v) - 0.000001
+    let a: f32 = if slowing {
+        (if against || d.brake { 3.0 } else { 1.5 }) + g.mu * 9.81
+    } else {
+        1.5 / (1.0 + 0.5 * t.load)
+    }
+    // A wall close in front stops the tractor at once rather than gently.
+    if g.cap < 0.05 && slowing {
+        a = 12.0
+    }
+    t.v += simkit.clampf(vt - t.v, -a * TICK, a * TICK)
+    let turn = -t.v * std.f32.tan(t.steer) / WHEELBASE
+    let j = t.jack()
+    let swing = (t.v * std.f32.sin(j) - HITCH * turn * std.f32.cos(j)) / DRAWBAR
+    t.x += t.v * std.f32.sin(t.yaw) * TICK
+    t.z += t.v * std.f32.cos(t.yaw) * TICK
+    t.yaw = simkit.wrap_angle(t.yaw + turn * TICK)
+    t.trail = simkit.wrap_angle(t.trail + swing * TICK)
+    let settle = 0.08 * g.soft * (1.0 + 0.5 * t.load)
+    t.sink += (settle - t.sink) * (1.0 - std.f32.exp(-TICK / 0.25))
+    let folded = false
+    if !g.no_clamp {
+        let now = t.jack()
+        if std.f32.abs(now) >= JACK_LIMIT {
+            let lim: f32 = if now > 0.0 { JACK_LIMIT } else { -JACK_LIMIT }
+            t.trail = simkit.wrap_angle(t.yaw - lim)
+        }
+        if input < 0.0 && std.f32.abs(now) >= JACK_LIMIT - 0.03 {
+            t.v = 0.0
+            folded = true
+        }
+    }
+    folded
+}
+
+/// Steering that brings the trailer angle to `target` while reversing.
+pub fn assist_steer(t: Truck, target: f32) -> f32 {
+    let j = t.jack()
+    let turn = (t.v * std.f32.sin(j) / DRAWBAR - 2.0 * (j - target)) / (1.0 + HITCH * std.f32.cos(j) / DRAWBAR)
+    let u = if std.f32.abs(t.v) > 0.3 { t.v } else { -0.3 }
+    simkit.clampf(std.f32.atan(-turn * WHEELBASE / u), -STEER_MAX, STEER_MAX)
+}
+
+/// The trailer angle that backs the trailer onto the line `x = line`, the door facing +z.
+pub fn dock_angle(t: Truck, line: f32) -> f32 {
+    let e = t.trailer_axle().x - line
+    let aim = std.f32.atan(e / 3.0)
+    simkit.clampf(-(DRAWBAR / 1.2) * simkit.wrap_angle(aim - t.trail), -0.6, 0.6)
+}
+
+/// Pure pursuit towards a point ahead.
+pub fn pursue(t: Truck, target: P2) -> f32 {
+    let to = target.sub(t.rear())
+    let dist2 = std.f32.max(to.dot(to), 0.25)
+    let across = to.dot(side(t.yaw))
+    if to.dot(fwd(t.yaw)) < 0.0 {
+        return if across >= 0.0 { STEER_MAX } else { -STEER_MAX }
+    }
+    simkit.clampf(std.f32.atan(2.0 * WHEELBASE * across / dist2), -STEER_MAX, STEER_MAX)
+}
+
+/// Drive towards a pressed spot; stops within 1.5 m.
+pub fn drive_to(t: Truck, target: P2) -> Drive {
+    let to = target.sub(t.rear())
+    let dist = to.len()
+    if dist < 1.5 {
+        return Drive { go: 0.0, steer: t.steer, brake: true }
+    }
+    let b = std.f32.atan2(to.dot(side(t.yaw)), to.dot(fwd(t.yaw)))
+    let steer: f32 = if std.f32.abs(b) > 1.5708 { if b >= 0.0 { STEER_MAX } else { -STEER_MAX } } else { std.f32.atan(2.0 * WHEELBASE * std.f32.sin(b) / dist) }
+    // A spot close beside the tractor lies inside its turning circle: pull ahead first.
+    if dist < 6.9 && std.f32.abs(b) > 1.2 {
+        steer = 0.0
+    }
+    Drive { go: simkit.clampf((dist - 1.0) / 3.0, 0.35, 1.0), steer: steer, brake: false }
+}
