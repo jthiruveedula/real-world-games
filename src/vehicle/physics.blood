@@ -231,6 +231,11 @@ fn Vehicle.push_out(mut v: Vehicle, b: Box2, along: f32) {
         }
         depth = least + BODY_RADIUS
     }
+    v.shove(f, nx, nz, depth, along)
+}
+
+/// Move out of a contact along its normal and lose the speed into it.
+fn Vehicle.shove(mut v: Vehicle, f: V3, nx: f32, nz: f32, depth: f32, along: f32) {
     v.x += nx * depth
     v.z += nz * depth
     let side = v.rightward()
@@ -250,4 +255,18 @@ fn Vehicle.push_out(mut v: Vehicle, b: Box2, along: f32) {
     v.r += clampf(push_right * along * (-into) * 0.07, -1.0, 1.0)
     v.impact = std.f32.max(v.impact, std.f32.min(-into / 10.0, 1.0))
     v.heave_v += std.f32.min(-into, 12.0) * 0.03
+}
+
+/// Contact with a round obstacle such as one end of a traffic car.
+pub fn Vehicle.bump(mut v: Vehicle, x: f32, z: f32, radius: f32) {
+    for i in 0..3 {
+        let along = (i.to_u32().to_f32() - 1.0) * 1.55
+        let f = v.forward()
+        let dx = v.x + f.x * along - x
+        let dz = v.z + f.z * along - z
+        let d = std.f32.sqrt(dx * dx + dz * dz)
+        if d < BODY_RADIUS + radius && d > 0.0001 {
+            v.shove(f, dx / d, dz / d, BODY_RADIUS + radius - d, along)
+        }
+    }
 }

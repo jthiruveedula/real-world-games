@@ -1,0 +1,25 @@
+namespace harbour
+
+test "a traffic car stops behind the parked truck" {
+    let t = traffic_new()
+    let start = t.cars[0].dist
+    let block = lane_pose(start + 30.0, 1.0)
+    for _ in 0..1200 {
+        t.step(block.x, block.z, 0.0, 0.0)
+    }
+    assert(t.cars[0].speed < 0.2)
+    assert(start + 30.0 - t.cars[0].dist > 4.5)
+}
+
+test "a walker gets out of the way" {
+    let t = traffic_new()
+    let w = t.walkers[0]
+    let px = w.x + 0.5
+    let pz = w.z
+    for _ in 0..180 {
+        t.step(px, pz, 0.0, 0.0)
+    }
+    let dx = t.walkers[0].x - px
+    let dz = t.walkers[0].z - pz
+    assert(std.f32.sqrt(dx * dx + dz * dz) > 3.0)
+}

@@ -13,6 +13,7 @@ pub const MESH_DISC: u32 = 25
 pub const MESH_ARROW: u32 = 26
 pub const MESH_BEACON: u32 = 27
 pub const MESH_PARCEL: u32 = 28
+pub const MESH_TRAFFIC: u32 = 29
 
 pub struct World {
     city: City
@@ -29,6 +30,7 @@ pub struct World {
     was_reset: bool
     drawn: u64
     compact: bool
+    traffic: Traffic
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -49,8 +51,9 @@ pub fn world_new(seed: u32) -> World {
     extra.push(arrow_mesh())
     extra.push(beacon_mesh())
     extra.push(parcel_mesh())
+    traffic_meshes(mut extra)
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new() }
 }
 
 fn water_mesh() -> Mesh {
@@ -114,6 +117,14 @@ pub fn World.update(mut w: World, inp: Input) {
     while w.backlog >= TICK {
         w.before = v
         v.step(c, w.city.colliders)
+        let ahead = v.forward()
+        let side = v.rightward()
+        w.traffic.step(v.x, v.z, ahead.x * v.u + side.x * v.s, ahead.z * v.u + side.z * v.s)
+        for other in w.traffic.cars {
+            let pose = lane_pose(other.dist, other.dir)
+            v.bump(pose.x + std.f32.sin(pose.yaw), pose.z + std.f32.cos(pose.yaw), AI_RADIUS)
+            v.bump(pose.x - std.f32.sin(pose.yaw), pose.z - std.f32.cos(pose.yaw), AI_RADIUS)
+        }
         w.drops.visit(v.x, v.z)
         w.backlog -= TICK
     }
@@ -178,6 +189,8 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
         }
     }
     draw_car(mut d, mut out, w.car)
+    let blend = w.backlog / TICK
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
     d.pass(mut out, 0, 0)
     d.state(mut out, true, true, 0, 1)
     d.program(mut out, PROG_LIT)
@@ -199,6 +212,14 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     }
     draw_car(mut d, mut out, w.car)
     drawn += w.extra[2].triangles() + w.extra[3].triangles() * 4
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    for other in w.traffic.cars {
+        drawn += w.extra[8 + other.paint.to_u64()].triangles()
+    }
+    for one in w.traffic.walkers {
+        drawn += w.extra[12 + one.coat.to_u64()].triangles() + w.extra[16].triangles() * 2
+    }
+    drawn += w.extra[17].triangles() + w.extra[18].triangles() + w.extra[19].triangles()
     d.program(mut out, PROG_WATER)
     d.matrix(mut out, U_VP, vp)
     d.vec3(mut out, U_CAM, cam.eye)
