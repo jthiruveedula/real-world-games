@@ -84,6 +84,19 @@ drawn on the pane, and the glass mirrors the sky. No new triangles.
 Files: `src/city/interior.blood`, `src/city/interior_tests.blood`,
 `src/city/buildings.blood`, `src/engine/shaders.blood`.
 
+## Layer 11: the lighthouse beam
+
+Added: two opposite beams turning about the lantern, dipping towards the road.
+Each is a cone; only its far side is drawn, and the fragment shader marches ten
+steps of the view ray through it, adding up light scattered by drifting mist.
+Stronger in rain. Banks of mist lie on the water beyond the lighthouse end.
+It shows from the normal chase camera wherever the lighthouse is ahead, above
+all driving seaward up the west side of the loop. It is not shadowed: anything in
+front of the cone's far side hides that stretch of beam entirely.
+
+Files: `src/weather/beam.blood`, `src/weather/beam_tests.blood`,
+`src/engine/shaders.blood`, `src/engine/world.blood`.
+
 ## Frame rate after layer 9
 
 Apple M5 Mac, headless Chrome, rain on, counting `requestAnimationFrame` over

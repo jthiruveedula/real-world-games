@@ -39,6 +39,7 @@ pub struct World {
     spray_id: u32
     glow_id: u32
     car_glow_id: u32
+    beam_id: u32
     braking: bool
 }
 
@@ -69,8 +70,10 @@ pub fn world_new(seed: u32) -> World {
     extra.push(city_glow_mesh())
     let car_glow_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(car_glow_mesh())
+    let beam_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(beam_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, braking: false }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, backlog: 0.0, car: car_pose(start, start, 0.0), rig: rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false }
 }
 
 fn water_mesh() -> Mesh {
@@ -323,6 +326,16 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, U_MODEL, m4_identity())
     w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0)
     drawn += w.extra[w.glow_id.to_u64() - MESH_EXTRA.to_u64()].triangles() + 8
+    // The lighthouse beam: added light, hidden by anything nearer than its far side.
+    d.state(mut out, true, false, 2, 2)
+    d.program(mut out, PROG_BEAM)
+    d.matrix(mut out, U_VP, vp)
+    d.matrix(mut out, U_MODEL, beam_model(w.time))
+    d.vec3(mut out, U_CAM, cam.eye)
+    d.float(mut out, U_TIME, std.f32.rem_euclid(w.time, 600.0))
+    d.vec4(mut out, U_TINT, 1.0, 0.82, 0.55, 0.28 + 0.10 * w.wet)
+    d.mesh(mut out, w.beam_id)
+    drawn += w.extra[w.beam_id.to_u64() - MESH_EXTRA.to_u64()].triangles()
     let spray = spray_strength(w.wet, w.now.speed())
     if spray > 0.001 {
         d.state(mut out, true, false, 1, 0)
