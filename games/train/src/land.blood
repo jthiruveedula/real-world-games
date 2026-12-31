@@ -1,0 +1,343 @@
+namespace train
+
+// The ground, the line and everything that stands still beside it.
+
+const STEP: f32 = 4.0
+const HALF_X: f32 = 220.0
+const HALF_Z: f32 = 132.0
+
+/// Valley floor the whole line is measured from; rails sit a little above the grass.
+pub const SEA: f32 = -0.45
+
+/// Rail bed points every few metres, kept so the ground can be shaped round them.
+pub fn line_points() -> Vec<simkit.V3> {
+    let all: Vec<simkit.V3> = []
+    for i in 0..233 {
+        all.push(track_point(PATH_MAIN, i.to_u32().to_f32() * 4.0))
+    }
+    for i in 0..40 {
+        let s = 45.0 - 60.0 + i.to_u32().to_f32() * 4.0
+        all.push(track_point(PATH_A, s))
+        all.push(track_point(PATH_B, s))
+    }
+    for i in 0..30 {
+        all.push(track_point(PATH_LOOP, S_P3 + i.to_u32().to_f32() * 4.0))
+    }
+    all
+}
+
+/// Flat distance to the nearest rail and the height of the rails there.
+pub fn near_line(line: Vec<simkit.V3>, x: f32, z: f32) -> (f32, f32) {
+    let best: f32 = 1000000.0
+    let height: f32 = 0.0
+    for p in line {
+        let dx = p.x - x
+        let dz = p.z - z
+        let d = dx * dx + dz * dz
+        if d < best {
+            best = d
+            height = p.y
+        }
+    }
+    (std.f32.sqrt(best), height)
+}
+
+fn bump(x: f32, z: f32) -> f32 { std.f32.sin(x * 0.071 + 1.3) * std.f32.sin(z * 0.093 + 0.4) + 0.5 * std.f32.sin(x * 0.19 - z * 0.13) }
+
+/// The hills before the line cuts them: a peak in the middle, rolling ground elsewhere.
+fn wild(x: f32, z: f32) -> f32 {
+    let dx = (x - 20.0) / 130.0
+    let dz = z / 62.0
+    let k = std.f32.max(1.0 - dx * dx - dz * dz, 0.0)
+    let h = 52.0 * k * std.f32.sqrt(k) + bump(x, z) * (1.2 + 5.0 * k)
+    let out = simkit.clampf((std.f32.max(std.f32.abs(x) - 182.0, std.f32.abs(z) - 100.0)) / 30.0, 0.0, 1.0)
+    let lx = x - 196.0
+    let lz = z - 104.0
+    if lx * lx + lz * lz < 700.0 {
+        return -2.2
+    }
+    h + out * (6.0 + 5.0 * std.f32.abs(bump(x * 0.6, z * 0.6)))
+}
+
+/// Height of the ground, banked up or cut down to meet the rails.
+pub fn ground_at(line: Vec<simkit.V3>, x: f32, z: f32) -> f32 {
+    let near = near_line(line, x, z)
+    let w = simkit.clampf((near.0 - 5.0) / 18.0, 0.0, 1.0)
+    let bed = near.1 + SEA
+    let h = simkit.lerpf(bed, wild(x, z), w * w * (3.0 - 2.0 * w))
+    // The climb on the east side runs over a trestle, so the ground stays low there.
+    if x > 150.0 && std.f32.abs(z) < 24.0 {
+        let gap = simkit.clampf((24.0 - std.f32.abs(z)) / 8.0, 0.0, 1.0)
+        return simkit.lerpf(h, -0.6, gap)
+    }
+    h
+}
+
+fn ground_colour(y: f32, rise: f32, mottle: f32) -> simkit.Mat {
+    if y > 40.0 && rise < 0.95 {
+        return col(0.80, 0.84, 0.90)
+    }
+    if y > 27.0 || rise > 0.85 {
+        return col(0.17, 0.14, 0.12).tint(0.95 + 0.12 * mottle)
+    }
+    if y < -1.0 {
+        return col(0.22, 0.17, 0.08)
+    }
+    let warm = simkit.clampf(mottle, 0.0, 1.0)
+    col(0.095 + 0.07 * warm, 0.30 + 0.05 * warm, 0.045).tint(0.96 + 0.07 * mottle)
+}
+
+/// The heightfield, smooth enough to read as hills, faceted enough to read as a toy.
+pub fn terrain_mesh(line: Vec<simkit.V3>) -> simkit.Mesh {
+    let across: u64 = 111
+    let down: u64 = 67
+    let heights: Vec<f32> = []
+    for j in 0..down {
+        for i in 0..across {
+            let x = -HALF_X + i.to_u32().to_f32() * STEP
+            let z = -HALF_Z + j.to_u32().to_f32() * STEP
+            heights.push(ground_at(line, x, z))
+        }
+    }
+    let m = simkit.mesh_new()
+    for j in 0..down - 1 {
+        for i in 0..across - 1 {
+            let x = -HALF_X + i.to_u32().to_f32() * STEP
+            let z = -HALF_Z + j.to_u32().to_f32() * STEP
+            let a = heights[j * across + i]
+            let b = heights[(j + 1) * across + i]
+            let c = heights[(j + 1) * across + i + 1]
+            let d = heights[j * across + i + 1]
+            let mottle = bump(x * 1.7, z * 1.9)
+            let rise = std.f32.max(std.f32.max(std.f32.abs(a - c), std.f32.abs(b - d)) / STEP - 0.25, 0.0)
+            let mat = ground_colour((a + b + c + d) * 0.25, rise, mottle)
+            m.quad(simkit.v3(x, a, z), simkit.v3(x, b, z + STEP), simkit.v3(x + STEP, c, z + STEP), simkit.v3(x + STEP, d, z), mat)
+        }
+    }
+    // A wide skirt so no edge of the world is ever seen, and peaks far off.
+    let low: f32 = 4.0
+    let grass = col(0.09, 0.26, 0.06)
+    m.floor(-900.0, -900.0, 900.0, -HALF_Z, low, grass)
+    m.floor(-900.0, HALF_Z, 900.0, 900.0, low, grass)
+    m.floor(-900.0, -HALF_Z, -HALF_X, HALF_Z, low, grass)
+    m.floor(HALF_X, -HALF_Z, 900.0, HALF_Z, low, grass)
+    for i in 0..19 {
+        let a = i.to_u32().to_f32() / 19.0 * simkit.TAU + 0.2
+        let far = 340.0 + 50.0 * bump(i.to_u32().to_f32() * 9.0, 3.0)
+        let tall = 70.0 + 30.0 * bump(i.to_u32().to_f32() * 5.0, 7.0)
+        let at = simkit.v3(std.f32.sin(a) * far, 0.0, std.f32.cos(a) * far)
+        m.cylinder(at, 90.0, 34.0, tall * 0.65, 9, col(0.07, 0.12, 0.15))
+        m.cylinder(at.add(simkit.v3(0.0, tall * 0.65, 0.0)), 34.0, 0.0, tall * 0.38, 9, col(0.72, 0.78, 0.90))
+    }
+    m
+}
+
+/// A flat strip between two sideways offsets, following a path.
+fn strip(mut m: simkit.Mesh, path: u32, from: f32, to: f32, left: f32, right: f32, lift: f32, mat: simkit.Mat) {
+    let count = ((to - from) / 2.5).to_u32_sat() + 1
+    for i in 0..count {
+        let s0 = from + (to - from) * i.to_f32() / count.to_f32()
+        let s1 = from + (to - from) * (i + 1).to_f32() / count.to_f32()
+        let a = track_point(path, s0)
+        let b = track_point(path, s1)
+        let f = b.sub(a).norm()
+        let side = simkit.v3(f.z, 0.0, -f.x).norm()
+        let up = simkit.v3(0.0, lift, 0.0)
+        m.quad(a.add(side.scale(left)).add(up), a.add(side.scale(right)).add(up), b.add(side.scale(right)).add(up), b.add(side.scale(left)).add(up), mat)
+    }
+}
+
+fn run_of_track(mut m: simkit.Mesh, path: u32, from: f32, to: f32) {
+    // Gravel, then sleepers, then two bright rails.
+    strip(mut m, path, from, to, 1.9, -1.9, -0.30, col(0.21, 0.18, 0.15))
+    let count = ((to - from) / 1.7).to_u32_sat()
+    for i in 0..count {
+        let s = from + 1.7 * i.to_f32() + 0.5
+        let at = track_point(path, s)
+        let f = track_point(path, s + 0.5).sub(track_point(path, s - 0.5)).norm()
+        m.obox(at.add(simkit.v3(0.0, -0.22, 0.0)), 1.3, 0.07, 0.28, std.f32.atan2(f.x, f.z), col(0.13, 0.065, 0.03))
+    }
+    let rail = shiny(0.42, 0.42, 0.46, 0.35, 0.8)
+    strip(mut m, path, from, to, 0.82, 0.70, 0.0, rail)
+    strip(mut m, path, from, to, -0.70, -0.82, 0.0, rail)
+    strip(mut m, path, from, to, 0.70, 0.70, -0.14, rail)
+}
+
+pub fn track_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    run_of_track(mut m, PATH_MAIN, 0.0, LINE)
+    run_of_track(mut m, PATH_A, 45.0 - 60.0, S_P1)
+    run_of_track(mut m, PATH_B, 45.0 - 60.0, S_P2)
+    run_of_track(mut m, PATH_LOOP, S_P3, S_LOOP_END)
+    // Buffers at the ends of the two sidings.
+    for path in 1..3 {
+        let at = track_point(path.to_u32(), 45.0 + BUFFER_X - 0.8)
+        box_at(mut m, at.x, at.y + 0.55, at.z, 0.25, 0.55, 1.2, col(0.55, 0.03, 0.02))
+    }
+    m
+}
+
+fn pine(mut m: simkit.Mesh, at: simkit.V3, size: f32, shade: f32) {
+    m.cylinder(at, 0.28 * size, 0.2 * size, 1.1 * size, 5, col(0.09, 0.045, 0.02))
+    let leaf = col(0.022, 0.12 * shade, 0.05)
+    m.cylinder(at.add(simkit.v3(0.0, 0.9 * size, 0.0)), 1.6 * size, 0.0, 2.6 * size, 7, leaf)
+    m.cylinder(at.add(simkit.v3(0.0, 2.2 * size, 0.0)), 1.15 * size, 0.0, 2.2 * size, 7, leaf.tint(1.12))
+}
+
+/// A house with a pitched roof, windows and a chimney.
+fn chalet(mut m: simkit.Mesh, at: simkit.V3, roof: simkit.Mat) {
+    let x = at.x
+    let y = at.y
+    let z = at.z
+    box_at(mut m, x, y + 1.5, z, 3.0, 1.5, 2.2, col(0.55, 0.36, 0.17))
+    let a = simkit.v3(x - 3.5, y + 2.8, z - 2.8)
+    let b = simkit.v3(x - 3.5, y + 2.8, z + 2.8)
+    let c = simkit.v3(x + 3.5, y + 2.8, z + 2.8)
+    let d = simkit.v3(x + 3.5, y + 2.8, z - 2.8)
+    let e = simkit.v3(x - 3.5, y + 5.0, z)
+    let f = simkit.v3(x + 3.5, y + 5.0, z)
+    m.quad(a, e, f, d, roof)
+    m.quad(b, c, f, e, roof)
+    m.tri(a, b, e, roof)
+    m.tri(c, d, f, roof)
+    for i in 0..3 {
+        let wx = x - 1.9 + 1.9 * i.to_u32().to_f32()
+        box_at(mut m, wx, y + 1.6, z + 2.22, 0.45, 0.55, 0.04, shiny(0.90, 0.62, 0.20, 0.3, 0.0))
+        box_at(mut m, wx, y + 1.6, z - 2.22, 0.45, 0.55, 0.04, shiny(0.90, 0.62, 0.20, 0.3, 0.0))
+    }
+    box_at(mut m, x + 1.8, y + 4.6, z + 0.9, 0.35, 0.8, 0.35, col(0.30, 0.10, 0.06))
+}
+
+/// The colour of a station: its flag, its roof and the wagons bound for it.
+pub fn station_colour(id: u32) -> simkit.V3 {
+    if id == ST_SUMMIT { simkit.v3(0.95, 0.35, 0.85) } else if id == ST_HALT { simkit.v3(1.0, 0.72, 0.02) } else if id == ST_WATER { simkit.v3(0.05, 0.75, 0.90) } else { simkit.v3(0.15, 0.85, 0.20) }
+}
+
+fn station_mat(id: u32) -> simkit.Mat {
+    let c = station_colour(id)
+    col(c.x, c.y, c.z)
+}
+
+/// A platform beside the line with a little shelter in the station's colour.
+/// `side` is +1 or -1 across the line.
+fn platform(mut m: simkit.Mesh, id: u32, path: u32, side: f32) {
+    let s = station_s(id)
+    let stone = col(0.42, 0.38, 0.32)
+    strip(mut m, path, s - 16.0, s + 8.0, side * 2.1, side * 5.4, 0.35, stone)
+    strip(mut m, path, s - 16.0, s + 8.0, side * 2.1, side * 2.5, 0.37, col(0.9, 0.82, 0.25))
+    let at = track_point(path, s - 6.0)
+    let f = track_point(path, s - 5.0).sub(track_point(path, s - 7.0)).norm()
+    let out = simkit.v3(f.z, 0.0, -f.x).norm().scale(side)
+    let yaw = std.f32.atan2(f.x, f.z)
+    let house = at.add(out.scale(7.0))
+    m.obox(house.add(simkit.v3(0.0, 1.4, 0.0)), 1.7, 1.5, 4.0, yaw, col(0.70, 0.55, 0.35))
+    m.obox(house.add(simkit.v3(0.0, 3.2, 0.0)), 2.6, 0.22, 4.9, yaw, station_mat(id))
+    m.obox(house.add(simkit.v3(0.0, 3.7, 0.0)), 1.5, 0.28, 4.2, yaw, station_mat(id).tint(0.85))
+    // A tall post with a big flag, to be seen from far away.
+    let post = at.add(out.scale(3.8))
+    m.cylinder(post, 0.14, 0.14, 6.0, 6, col(0.7, 0.7, 0.72))
+    m.obox(post.add(f.scale(1.3)).add(simkit.v3(0.0, 5.3, 0.0)), 0.06, 0.75, 1.25, yaw, station_mat(id))
+    // The stop board at the mark itself.
+    let board = track_point(path, s + 4.0).add(out.scale(2.6))
+    m.cylinder(board, 0.08, 0.08, 1.8, 5, col(0.1, 0.1, 0.1))
+    m.obox(board.add(simkit.v3(0.0, 2.1, 0.0)), 0.55, 0.55, 0.1, yaw, station_mat(id))
+}
+
+/// Timber legs under the climb on the east side.
+fn trestle(mut m: simkit.Mesh) {
+    let wood = col(0.22, 0.11, 0.045)
+    for i in 0..10 {
+        let s = 254.0 + 5.0 * i.to_u32().to_f32()
+        let at = track_point(PATH_MAIN, s)
+        let h = at.y + 0.6
+        box_at(mut m, at.x - 1.5, at.y - 0.4 - h * 0.5, at.z, 0.22, h * 0.5, 0.22, wood)
+        box_at(mut m, at.x + 1.5, at.y - 0.4 - h * 0.5, at.z, 0.22, h * 0.5, 0.22, wood)
+        box_at(mut m, at.x, at.y - 0.55, at.z, 2.0, 0.18, 0.3, wood)
+        box_at(mut m, at.x, at.y * 0.5 - 0.2, at.z, 1.6, 0.12, 0.16, wood)
+    }
+    strip(mut m, PATH_MAIN, 248.0, 306.0, 1.9, -1.9, -0.55, wood)
+}
+
+fn water_tower(mut m: simkit.Mesh) {
+    let at = track_point(PATH_MAIN, station_s(ST_WATER) + 2.0).add(simkit.v3(0.0, -0.4, -7.0))
+    let wood = col(0.20, 0.10, 0.04)
+    for i in 0..4 {
+        let dx: f32 = if i % 2 == 0 { -1.3 } else { 1.3 }
+        let dz: f32 = if i / 2 == 0 { -1.3 } else { 1.3 }
+        box_at(mut m, at.x + dx, at.y + 2.4, at.z + dz, 0.18, 2.4, 0.18, wood)
+    }
+    m.cylinder(at.add(simkit.v3(0.0, 4.6, 0.0)), 2.2, 2.2, 2.6, 12, station_mat(ST_WATER))
+    m.cylinder(at.add(simkit.v3(0.0, 7.2, 0.0)), 2.5, 0.0, 1.4, 12, col(0.25, 0.05, 0.02))
+    box_at(mut m, at.x, at.y + 5.0, at.z + 3.2, 0.2, 0.2, 1.6, col(0.05, 0.05, 0.06))
+}
+
+/// Stations, houses, woods, rocks and flowers.
+pub fn scenery_mesh(line: Vec<simkit.V3>) -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    platform(mut m, ST_VALLEY, PATH_MAIN, 1.0)
+    platform(mut m, ST_WATER, PATH_MAIN, 1.0)
+    platform(mut m, ST_SUMMIT, PATH_MAIN, -1.0)
+    platform(mut m, ST_HALT, PATH_MAIN, -1.0)
+    water_tower(mut m)
+    trestle(mut m)
+    let red = col(0.42, 0.05, 0.02)
+    let blue = col(0.05, 0.09, 0.22)
+    chalet(mut m, simkit.v3(-30.0, ground_at(line, -30.0, 63.0), 63.0), red)
+    chalet(mut m, simkit.v3(22.0, ground_at(line, 22.0, 101.0), 101.0), blue)
+    chalet(mut m, simkit.v3(-64.0, ground_at(line, -64.0, 106.0), 106.0), red)
+    chalet(mut m, simkit.v3(112.0, ground_at(line, 112.0, 100.0), 100.0), red)
+    chalet(mut m, simkit.v3(-142.0, ground_at(line, -142.0, 8.0), 8.0), blue)
+    chalet(mut m, simkit.v3(52.0, ground_at(line, 52.0, -103.0), -103.0), red)
+    // Woods: thrown down at random, kept only well clear of the line, houses and platforms.
+    let r = simkit.rng_seed(71)
+    let planted: u32 = 0
+    for _ in 0..1400 {
+        let x = r.range(-215.0, 215.0)
+        let z = r.range(-128.0, 128.0)
+        let size = r.range(0.7, 1.45)
+        let shade = r.range(0.75, 1.25)
+        if planted >= 300 {
+            continue
+        }
+        let near = near_line(line, x, z)
+        // The yard and the valley front stay open so the train is always in view.
+        if near.0 < 14.0 || (std.f32.abs(x + 10.0) < 100.0 && z > 40.0) {
+            continue
+        }
+        let y = ground_at(line, x, z)
+        if y > 30.0 || y < -1.0 {
+            continue
+        }
+        pine(mut m, simkit.v3(x, y - 0.2, z), size, shade)
+        planted += 1
+    }
+    for i in 0..60 {
+        let x = r.range(-150.0, 160.0)
+        let z = r.range(-60.0, 60.0)
+        let size = r.range(0.7, 2.2)
+        if near_line(line, x, z).0 < 9.0 {
+            continue
+        }
+        ball(mut m, simkit.v3(x, ground_at(line, x, z), z), size * 1.2, size * 0.8, size, 6, 3, col(0.20, 0.17, 0.14))
+    }
+    // Flower patches along the valley.
+    for i in 0..420 {
+        let x = r.range(-95.0, 100.0)
+        let z = r.range(50.0, 112.0)
+        let pick = r.unit()
+        if near_line(line, x, z).0 < 6.0 {
+            continue
+        }
+        let y = ground_at(line, x, z)
+        let tone = if pick < 0.34 { col(0.95, 0.85, 0.05) } else if pick < 0.67 { col(0.95, 0.20, 0.30) } else { col(0.90, 0.90, 0.95) }
+        m.tri(simkit.v3(x - 0.3, y + 0.25, z), simkit.v3(x, y + 0.3, z + 0.3), simkit.v3(x + 0.3, y + 0.25, z), tone)
+    }
+    // The lake.
+    let water = shiny(0.02, 0.20, 0.30, 0.12, 0.0)
+    for i in 0..20 {
+        let a = i.to_u32().to_f32() / 20.0 * simkit.TAU
+        let b = (i.to_u32() + 1).to_f32() / 20.0 * simkit.TAU
+        m.tri(simkit.v3(196.0, -0.9, 104.0), simkit.v3(196.0 + std.f32.sin(a) * 27.0, -0.9, 104.0 + std.f32.cos(a) * 27.0), simkit.v3(196.0 + std.f32.sin(b) * 27.0, -0.9, 104.0 + std.f32.cos(b) * 27.0), water)
+    }
+    m
+}

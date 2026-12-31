@@ -1,0 +1,104 @@
+namespace train
+
+fn screens() -> Vec<(f32, f32)> {
+    let all: Vec<(f32, f32)> = [(375.0, 667.0), (667.0, 375.0), (768.0, 1024.0), (1280.0, 720.0)]
+    all
+}
+
+test "every set of buttons fits every screen" {
+    for size in screens() {
+        for stage in 0..3 {
+            let s = stage.to_u32()
+            assert(simkit.pads_fit(pads_for(s, false, false, true, true, false), size.0, size.1))
+            assert(simkit.pads_fit(pads_for(s, false, false, false, false, true), size.0, size.1))
+            assert(simkit.pads_fit(pads_for(s, false, true, false, false, false), size.0, size.1))
+            assert(simkit.pads_fit(pads_for(s, true, false, false, false, false), size.0, size.1))
+        }
+    }
+}
+
+test "every button is big enough for a finger" {
+    for size in screens() {
+        for b in simkit.pad_layout(pads_for(EAGLE, false, false, true, true, false), size.0, size.1) {
+            assert(b.r >= 22.0)
+        }
+    }
+}
+
+test "picker tiles are on screen and apart" {
+    for size in screens() {
+        let all = picker(size.0, size.1)
+        for i in 0..all.len() {
+            let a = all[i]
+            assert(a.r >= 22.0 && a.x - a.r >= 0.0 && a.x + a.r <= size.0 && a.y + a.r <= size.1)
+            for j in (i + 1)..all.len() {
+                let dx = a.x - all[j].x
+                let dy = a.y - all[j].y
+                assert(std.f32.sqrt(dx * dx + dy * dy) >= a.r + all[j].r)
+            }
+        }
+    }
+}
+
+test "scenery keeps clear of the rails" {
+    let line = line_points()
+    let m = scenery_mesh(line)
+    let bad: u32 = 0
+    let n = m.v.len() / simkit.VERTEX_FLOATS
+    for i in 0..n {
+        let at = i * simkit.VERTEX_FLOATS
+        let x = m.v[at]
+        let y = m.v[at + 1]
+        let z = m.v[at + 2]
+        let near = near_line(line, x, z)
+        // Anything standing in the train's loading gauge: 1.6 m either side, up to 4 m.
+        if near.0 < 1.6 && y > near.1 + 0.5 && y < near.1 + 4.0 {
+            bad += 1
+        }
+    }
+    assert(bad == 0)
+}
+
+test "the ground stays under the rails" {
+    let line = line_points()
+    let t = terrain_mesh(line)
+    let n = t.v.len() / simkit.VERTEX_FLOATS
+    for i in 0..n {
+        let at = i * simkit.VERTEX_FLOATS
+        let near = near_line(line, t.v[at], t.v[at + 2])
+        if near.0 < 2.0 {
+            assert(t.v[at + 1] <= near.1 - 0.2)
+        }
+    }
+}
+
+test "a whole frame fits the host's buffer and the triangle budget" {
+    let w = world_new(1)
+    let n: u64 = 0
+    for m in w.meshes {
+        n += m.triangles()
+    }
+    assert(n < 70000)
+    let out: Vec<f32> = []
+    for _ in 0..32768 {
+        out.push(0.0)
+    }
+    for level in 1..11 {
+        w.load(EAGLE, level.to_u32())
+        let used = w.render(test_input(), mut out)
+        assert(used > 0 && used < 30000)
+    }
+}
+
+fn test_input() -> simkit.Input {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.016
+    raw[1] = 1280.0
+    raw[2] = 720.0
+    raw[3] = 1280.0
+    raw[4] = 720.0
+    simkit.read_input(raw)
+}

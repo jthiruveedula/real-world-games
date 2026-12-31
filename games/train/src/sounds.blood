@@ -1,0 +1,168 @@
+namespace train
+
+// Every sound is made here, once, when the page loads.
+
+pub const SOUND_HISS: u32 = 0
+pub const SOUND_SQUEAL: u32 = 1
+pub const SOUND_WIND: u32 = 2
+pub const SOUND_BIRDS: u32 = 3
+pub const SOUND_CHUFF: u32 = 4
+pub const SOUND_CLACK: u32 = 5
+pub const SOUND_CLANK: u32 = 6
+pub const SOUND_WHISTLE: u32 = 7
+pub const SOUND_BELL: u32 = 8
+pub const SOUND_CHIME: u32 = 9
+
+/// True for a voice that loops; a false one plays from the top each time it is started.
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, true, true, true, false, false, false, false, false, false]
+    loops
+}
+
+/// Rises fast, dies away: 1 at the start of a note, 0 by its end.
+fn pluck(t: f32, length: f32, sharp: f32) -> f32 {
+    let k = simkit.clampf(1.0 - t / length, 0.0, 1.0)
+    simkit.clampf(t * sharp, 0.0, 1.0) * k * k
+}
+
+fn chuff_voice() -> Vec<f32> {
+    let v = simkit.hiss(0.16, 120.0, 1400.0, 11)
+    for i in 0..v.len() {
+        v[i] = v[i] * pluck(simkit.time_of(i), 0.16, 90.0)
+    }
+    v
+}
+
+/// Two wheels over a rail joint.
+fn clack_voice() -> Vec<f32> {
+    let v = simkit.hiss(0.22, 300.0, 2400.0, 5)
+    for i in 0..v.len() {
+        let t = simkit.time_of(i)
+        let second: f32 = if t > 0.11 { pluck(t - 0.11, 0.07, 800.0) * 0.8 } else { 0.0 }
+        v[i] = v[i] * (pluck(t, 0.07, 800.0) + second)
+    }
+    v
+}
+
+fn clank_voice() -> Vec<f32> {
+    let v = simkit.hiss(0.5, 200.0, 3000.0, 23)
+    for i in 0..v.len() {
+        let t = simkit.time_of(i)
+        let ring = simkit.wave(186.0, t) + 0.6 * simkit.wave(431.0, t) + 0.35 * simkit.wave(977.0, t)
+        v[i] = (v[i] * 0.5 * pluck(t, 0.08, 900.0) + ring * pluck(t, 0.5, 900.0))
+    }
+    v
+}
+
+/// Two pipes a third apart, then their echo off the mountain.
+fn whistle_note(t: f32) -> f32 {
+    if t < 0.0 || t > 0.8 {
+        return 0.0
+    }
+    let shake = 1.0 + 0.004 * simkit.wave(6.0, t)
+    let env = simkit.clampf(t * 18.0, 0.0, 1.0) * simkit.clampf((0.8 - t) * 6.0, 0.0, 1.0)
+    (simkit.wave(370.0 * shake, t) + 0.85 * simkit.wave(466.0 * shake, t) + 0.2 * simkit.wave(740.0, t)) * env
+}
+
+fn whistle_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(1.6) {
+        let t = simkit.time_of(i)
+        v.push(whistle_note(t) + 0.28 * whistle_note(t - 0.55) + 0.1 * whistle_note(t - 1.0))
+    }
+    v
+}
+
+fn bell_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(1.2) {
+        let t = simkit.time_of(i)
+        let second: f32 = if t > 0.35 { pluck(t - 0.35, 0.8, 500.0) } else { 0.0 }
+        let tone = simkit.wave(880.0, t) + 0.5 * simkit.wave(2093.0, t) + 0.25 * simkit.wave(1319.0, t)
+        v.push(tone * (pluck(t, 0.8, 500.0) + second))
+    }
+    v
+}
+
+/// Short falling and rising calls with quiet between.
+fn bird_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(6.0) {
+        let t = simkit.time_of(i)
+        let sum: f32 = 0.0
+        for k in 0..7 {
+            let f = k.to_u32().to_f32()
+            let at = t - (0.3 + f * 0.19 + (if k > 3 { 2.6 } else { 0.0 }))
+            if at > 0.0 && at < 0.12 {
+                let hz = 2600.0 + 300.0 * (k % 3).to_u32().to_f32() + 2400.0 * at
+                sum += simkit.wave(hz, at) * std.f32.sin(at / 0.12 * simkit.PI)
+            }
+        }
+        v.push(sum)
+    }
+    v
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    let v = if id == SOUND_HISS {
+        simkit.seamless(simkit.hiss(1.4, 1500.0, 6000.0, 3), simkit.seconds(0.2))
+    } else if id == SOUND_SQUEAL {
+        simkit.squeal_voice()
+    } else if id == SOUND_WIND {
+        simkit.seamless(simkit.hiss(3.0, 90.0, 520.0, 9), simkit.seconds(0.6))
+    } else if id == SOUND_BIRDS {
+        bird_voice()
+    } else if id == SOUND_CHUFF {
+        chuff_voice()
+    } else if id == SOUND_CLACK {
+        clack_voice()
+    } else if id == SOUND_CLANK {
+        clank_voice()
+    } else if id == SOUND_WHISTLE {
+        whistle_voice()
+    } else if id == SOUND_BELL {
+        bell_voice()
+    } else {
+        simkit.chime_voice()
+    }
+    simkit.normalise(mut v)
+    v
+}
+
+/// What is heard this frame.
+pub fn World.sounds(mut w: World, dt: f32, events: u32, toot: bool, inp: simkit.Input) {
+    let c = w.play.sim.cars[0]
+    let v = std.f32.abs(c.v)
+    let braking = w.play.brake * simkit.clampf(v / 3.0, 0.0, 1.0)
+    w.mix.voice(SOUND_HISS, 0.16 * braking, 1.0)
+    let r = radius_at(c.s)
+    let lateral: f32 = if r > 0.0 { v * v / r } else { 0.0 }
+    w.mix.voice(SOUND_SQUEAL, simkit.clampf((lateral - 1.0) * 0.12, 0.0, 0.14), 0.9)
+    w.mix.voice(SOUND_WIND, 0.05 + 0.2 * simkit.clampf(w.target.y / 14.0, 0.0, 1.0), 1.0)
+    w.mix.voice(SOUND_BIRDS, 0.07, 1.0)
+    w.chuff_due += dt * v * 0.9
+    let chuff = w.chuff_due >= 1.0
+    if chuff {
+        w.chuff_due = 0.0
+    }
+    w.mix.voice(SOUND_CHUFF, 0.18 + 0.4 * w.play.sim.steam, 0.85 + 0.03 * v)
+    w.mix.shot(SOUND_CHUFF, chuff)
+    w.clack_due += dt * v / 6.0
+    let clack = w.clack_due >= 1.0
+    if clack {
+        w.clack_due = 0.0
+    }
+    w.mix.voice(SOUND_CLACK, 0.16, 1.0)
+    w.mix.shot(SOUND_CLACK, clack)
+    let hit = w.play.sim.clank
+    w.play.sim.clank = 0.0
+    let coupled = (events & EV_COUPLE) != 0 || (events & EV_DROP) != 0 || hit > 0.0
+    w.mix.voice(SOUND_CLANK, simkit.clampf(0.35 + hit * 0.4, 0.0, 0.8), 1.0)
+    w.mix.shot(SOUND_CLANK, coupled || (events & EV_REVERSE) != 0)
+    w.mix.voice(SOUND_WHISTLE, 0.45, 1.0)
+    w.mix.shot(SOUND_WHISTLE, toot || w.time == w.toot_at)
+    w.mix.voice(SOUND_BELL, 0.35, 1.0)
+    w.mix.shot(SOUND_BELL, (events & EV_ARRIVE) != 0)
+    w.mix.voice(SOUND_CHIME, 0.55, 1.0)
+    w.mix.shot(SOUND_CHIME, (events & EV_WIN) != 0)
+}
