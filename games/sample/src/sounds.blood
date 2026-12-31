@@ -1,0 +1,26 @@
+namespace sample
+
+// Voices are made once when the page loads. `sound_loop_list` names them in id order.
+
+/// True for a voice that loops; a false one plays from the top each time it is started.
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true, false]
+    loops
+}
+
+/// Two notes together that die away.
+fn horn_voice() -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(0.5) {
+        let t = simkit.time_of(i)
+        let fade = simkit.clampf(t * 40.0, 0.0, 1.0) * simkit.clampf((0.5 - t) * 8.0, 0.0, 1.0)
+        v.push((simkit.wave(392.0, t) + 0.8 * simkit.wave(494.0, t)) * fade)
+    }
+    v
+}
+
+pub fn sound(id: u32) -> Vec<f32> {
+    let v = if id == 0 { simkit.engine_voice() } else { horn_voice() }
+    simkit.normalise(mut v)
+    v
+}

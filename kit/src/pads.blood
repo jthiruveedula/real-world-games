@@ -126,8 +126,31 @@ fn fits(pads: Vec<Pad>, all: Vec<Button>, width: f32, height: f32) -> bool {
     true
 }
 
+/// True when each bottom corner's buttons stand side by side, none stacked.
+fn one_row(pads: Vec<Pad>, all: Vec<Button>) -> bool {
+    for i in 0..all.len() {
+        for j in (i + 1)..all.len() {
+            let corner = pads[i].place == PAD_LOW_LEFT || pads[i].place == PAD_LOW_RIGHT
+            if corner && pads[i].place == pads[j].place && std.f32.abs(all[i].y + all[i].r - all[j].y - all[j].r) > 1.0 {
+                return false
+            }
+        }
+    }
+    true
+}
+
+/// Smaller buttons in one row are easier to read than big ones stacked, so try that
+/// first, down to seven tenths; only then let a corner wrap into rows.
 fn pad_scale(pads: Vec<Pad>, width: f32, height: f32) -> f32 {
     let scale: f32 = 1.0
+    while scale > 0.7 {
+        let all = layout_at(pads, width, height, scale)
+        if fits(pads, all, width, height) && one_row(pads, all) {
+            return scale
+        }
+        scale -= 0.05
+    }
+    scale = 1.0
     while scale > 0.45 && !fits(pads, layout_at(pads, width, height, scale), width, height) {
         scale -= 0.05
     }

@@ -1,7 +1,8 @@
 namespace sample
 
-// The smallest complete game on the kit: a box that drives about on open ground.
-// Copy this folder to start a new one; docs/KIT.md says how.
+// The smallest complete game on the kit: a toy car on open ground, with its own buttons,
+// its own look, one shader program of its own and a horn. Copy this folder to start a
+// new game; docs/KIT.md says how.
 
 const TICK: f32 = 0.0083333333
 const PUSH: f32 = 14.0
@@ -15,10 +16,51 @@ const MESH_TOY: u32 = 1
 const MESH_SCREEN: u32 = 2
 const MESH_DISC: u32 = 3
 const MESH_ARROW: u32 = 4
+const MESH_RING: u32 = 5
 
-// The buttons this game shows.
-fn shown() -> u32 {
-    (1 << simkit.BTN_LEFT) | (1 << simkit.BTN_RIGHT) | (1 << simkit.BTN_GAS) | (1 << simkit.BTN_BRAKE) | (1 << simkit.BTN_CAMERA)
+/// This game's own uniform: the first slot after the kit's names. See `export_uniforms`.
+const U_PULSE: u32 = simkit.UNIFORM_COUNT
+
+// Button ids: the bit each one sets.
+const PAD_LEFT: u32 = 0
+const PAD_RIGHT: u32 = 1
+const PAD_BACK: u32 = 2
+const PAD_GO: u32 = 3
+const PAD_HORN: u32 = 4
+const PAD_VIEW: u32 = 5
+
+// Sound ids, in the order of `sound_loop_list`.
+const SOUND_ENGINE: u32 = 0
+const SOUND_HORN: u32 = 1
+
+/// Driving is held, horn and view act once a press. WASD and the arrows reach `inp.keys`
+/// without a button asking for them, so only the last two name a key: H and C.
+pub fn pads() -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    all.push(simkit.pad(PAD_LEFT, "Left", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_RIGHT, "Right", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_GO, "Go", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_BACK, "Back", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 72))
+    all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
+    all
+}
+
+/// A morning of this game's own.
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.50, 0.62, -0.60)
+    l.haze = 0.0016
+    l
+}
+
+fn controls(keys: simkit.Controls, held: u32) -> simkit.Controls {
+    let c = keys
+    c.left = c.left || (held & (1 << PAD_LEFT)) != 0
+    c.right = c.right || (held & (1 << PAD_RIGHT)) != 0
+    c.throttle = c.throttle || (held & (1 << PAD_GO)) != 0
+    c.back = c.back || (held & (1 << PAD_BACK)) != 0
+    c
 }
 
 @derive(Copy)
@@ -40,8 +82,12 @@ pub struct World {
     now: Body
     steps: simkit.Steps
     rig: simkit.Rig
-    was_camera: bool
-    held: u32
+    /// The buttons down last frame.
+    down: u32
+    /// Whether a finger or the mouse was on the world last frame.
+    touching: bool
+    /// The ring on the ground: press the ground to move it.
+    ring: simkit.V3
     time: f32
     mix: simkit.Mixer
 }
@@ -66,6 +112,17 @@ fn toy_mesh() -> simkit.Mesh {
     m
 }
 
+/// Eight posts in a circle, drawn with this game's own program.
+fn ring_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..8 {
+        let a = i.to_f32() * simkit.TAU / 8.0
+        let at = simkit.v3(std.f32.sin(a) * 2.6, 0.0, std.f32.cos(a) * 2.6)
+        m.cylinder(at, 0.35, 0.25, 0.9, 10, simkit.paint(0.95, 0.30, 0.25))
+    }
+    m
+}
+
 pub fn world_new() -> World {
     let meshes: Vec<simkit.Mesh> = []
     meshes.push(ground_mesh())
@@ -73,20 +130,20 @@ pub fn world_new() -> World {
     meshes.push(simkit.screen_mesh())
     meshes.push(simkit.disc_mesh())
     meshes.push(simkit.arrow_mesh())
+    meshes.push(ring_mesh())
     let start = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics(), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), was_camera: false, held: 0, time: 0.0, mix: simkit.mixer_new(move sound_loop_list()) }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), down: 0, touching: false, ring: simkit.v3(6.0, 0.0, 14.0), time: 0.0, mix: simkit.mixer_new(move sound_loop_list()) }
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
     w.time += inp.dt
-    let touches = simkit.read_touches(inp, shown())
-    w.held = touches.held
-    let camera = inp.camera_key || (w.held & (1 << simkit.BTN_CAMERA)) != 0
-    if camera && !w.was_camera {
+    let all = pads()
+    let touch = simkit.read_pads(all, inp, w.down)
+    w.down = touch.down
+    if (touch.pressed & (1 << PAD_VIEW)) != 0 {
         w.rig.toggle()
     }
-    w.was_camera = camera
-    let c = simkit.with_buttons(inp.keys, w.held)
+    let c = controls(inp.keys, touch.held)
     w.steps.add(inp.dt)
     let body = w.now
     while w.steps.next() {
@@ -96,10 +153,23 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.now = body
     let at = w.pose()
     let walls: Vec<simkit.Box2> = []
-    w.rig.follow(simkit.v3(at.x, 0.0, at.z), at.yaw, std.f32.abs(at.speed), inp, touches.free, walls, simkit.chase_spec())
+    w.rig.follow(simkit.v3(at.x, 0.0, at.z), at.yaw, std.f32.abs(at.speed), inp, touch.free, walls, simkit.chase_spec())
+    // A new press on the world, not on a button, moves the ring there.
+    let touching = touch.free != simkit.NO_POINTER
+    if touching && !w.touching {
+        let cam = w.rig.camera(std.f32.abs(at.speed), simkit.chase_spec())
+        let fovy = simkit.view_fovy(cam.fov, simkit.aspect_of(inp))
+        let spot = simkit.pick_ground(cam, fovy, inp, inp.px[touch.free], inp.py[touch.free], 0.0, HALF_GROUND)
+        if spot is .Some(p) {
+            w.ring = p
+        }
+    }
+    w.touching = touching
     let pace = simkit.clampf(std.f32.abs(at.speed) / 15.0, 0.0, 1.0)
     w.mix.key(inp.mute_key)
-    w.mix.voice(0, 0.12 + 0.2 * pace, 0.7 + pace)
+    w.mix.voice(SOUND_ENGINE, 0.12 + 0.2 * pace, 0.7 + pace)
+    w.mix.voice(SOUND_HORN, 0.5, 1.0)
+    w.mix.shot(SOUND_HORN, (touch.pressed & (1 << PAD_HORN)) != 0)
 }
 
 /// Where to draw the toy: between the two newest ticks.
@@ -109,21 +179,25 @@ fn World.pose(w: World) -> Body {
 }
 
 pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let l = look()
     let at = w.pose()
     let pos = simkit.v3(at.x, 0.0, at.z)
     let toy = simkit.m4_yaw(pos, at.yaw)
+    let ring = simkit.m4_yaw(w.ring, 0.0)
     let cam = w.rig.camera(std.f32.abs(at.speed), simkit.chase_spec())
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
     let d = simkit.draw_new()
 
-    let light = simkit.shadow_matrix(pos.add(simkit.flat_ahead(cam).scale(32.0)))
+    let light = simkit.shadow_matrix_with(l, pos.add(simkit.flat_ahead(cam).scale(32.0)))
     simkit.shadow_pass(mut d, mut out, light)
     d.matrix(mut out, simkit.U_MODEL, toy)
     d.mesh(mut out, MESH_TOY)
+    d.matrix(mut out, simkit.U_MODEL, ring)
+    d.mesh(mut out, MESH_RING)
 
-    simkit.lit_begin(mut d, mut out, light, w.harmonics, w.time, 0.0)
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, 0.0)
     simkit.scene_pass(mut d, mut out, inp, 0.0)
     d.matrix(mut out, simkit.U_VP, vp)
     d.vec3(mut out, simkit.U_CAM, cam.eye)
@@ -131,15 +205,16 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     d.mesh(mut out, MESH_GROUND)
     d.matrix(mut out, simkit.U_MODEL, toy)
     d.mesh(mut out, MESH_TOY)
-    simkit.draw_sky(mut d, mut out, cam, fovy, aspect, w.time, 0.0, MESH_SCREEN)
+    // This game's own program, with the other solid things and before the sky.
+    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
+    let beat: f32 = if inp.calm { 0.35 } else { 0.35 + 0.35 * std.f32.sin(w.time * 3.0) }
+    d.float(mut out, U_PULSE, beat)
+    d.matrix(mut out, simkit.U_MODEL, ring)
+    d.mesh(mut out, MESH_RING)
+    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, 0.0, MESH_SCREEN)
 
-    simkit.draw_post(mut d, mut out, inp.pixels_wide, inp.pixels_high, simkit.smear(std.f32.abs(at.speed), 0.0, inp.calm), MESH_SCREEN)
+    simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(std.f32.abs(at.speed), 0.0, inp.calm), MESH_SCREEN)
     simkit.hud_begin(mut d, mut out)
-    simkit.draw_buttons(mut d, mut out, inp, w.held, shown(), MESH_DISC, MESH_ARROW)
+    simkit.draw_pads(mut d, mut out, inp, pads(), w.down, MESH_DISC)
     d.end(mut out)
-}
-
-fn sound_loop_list() -> Vec<bool> {
-    let loops: Vec<bool> = [true]
-    loops
 }
