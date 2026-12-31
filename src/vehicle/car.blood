@@ -1,0 +1,35 @@
+namespace harbour
+
+// Where the pickup is and how to draw it.
+
+@derive(Copy)
+pub struct Car {
+    pos: V3
+    yaw: f32
+    steer: f32
+    spin: f32
+}
+
+pub fn car_at(s: Station) -> Car { Car { pos: s.beside(3.0, 0.0), yaw: s.yaw, steer: 0.0, spin: 0.0 } }
+
+pub fn Car.body_matrix(c: Car) -> M4 { m4_yaw(c.pos, c.yaw) }
+
+/// Wheels 0 and 1 are the steering front pair.
+pub fn Car.wheel_matrix(c: Car, i: u32) -> M4 {
+    let x: f32 = if i % 2 == 0 { HALF_TRACK } else { -HALF_TRACK }
+    let front = i < 2
+    let z = if front { AXLE_FRONT } else { AXLE_REAR }
+    let turn = if front { c.steer } else { 0.0 }
+    let hub = m4_yaw(v3(x, WHEEL_RADIUS, z), turn)
+    c.body_matrix().mul(hub.mul(m4_rot_x(v3(0.0, 0.0, 0.0), c.spin)))
+}
+
+pub fn draw_car(mut d: Draw, mut out: [f32], c: Car) {
+    d.matrix(mut out, U_MODEL, c.body_matrix())
+    d.mesh(mut out, MESH_BODY)
+    for i in 0..4 {
+        d.matrix(mut out, U_MODEL, c.wheel_matrix(i.to_u32()))
+        d.mesh(mut out, MESH_WHEEL)
+    }
+    d.matrix(mut out, U_MODEL, m4_identity())
+}

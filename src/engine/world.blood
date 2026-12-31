@@ -7,6 +7,8 @@ pub const MESH_CHUNK: u32 = 1
 pub const MESH_EXTRA: u32 = 21
 pub const MESH_WATER: u32 = 21
 pub const MESH_SKY: u32 = 22
+pub const MESH_BODY: u32 = 23
+pub const MESH_WHEEL: u32 = 24
 
 pub struct World {
     city: City
@@ -18,6 +20,7 @@ pub struct World {
     drag_y: f32
     dragging: bool
     drawn: u64
+    car: Car
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -26,7 +29,9 @@ pub fn world_new(seed: u32) -> World {
     let extra: Vec<Mesh> = []
     extra.push(water_mesh())
     extra.push(sky_mesh())
-    World { city: build_city(seed), extra: move extra, time: 0.0, orbit_yaw: 2.6, orbit_pitch: 0.42, drag_x: 0.0, drag_y: 0.0, dragging: false, drawn: 0 }
+    extra.push(pickup_body())
+    extra.push(pickup_wheel())
+    World { city: build_city(seed), extra: move extra, time: 0.0, orbit_yaw: 0.75, orbit_pitch: 0.24, drag_x: 0.0, drag_y: 0.0, dragging: false, drawn: 0, car: car_at(loop_at(92.0)) }
 }
 
 fn water_mesh() -> Mesh {
@@ -78,13 +83,13 @@ pub fn World.update(mut w: World, inp: Input) {
     w.time += inp.dt
     w.drag_camera(inp)
     if !w.dragging {
-        w.orbit_yaw += inp.dt * 0.05
+        w.orbit_yaw += inp.dt * 0.12
     }
 }
 
 pub fn World.camera(w: World) -> Camera {
-    let target = v3(0.0, 2.0, 30.0)
-    let dist: f32 = 135.0
+    let target = w.car.pos.add(v3(0.0, 1.2, 0.0))
+    let dist: f32 = 11.0
     let cp = std.f32.cos(w.orbit_pitch)
     let eye = target.add(v3(std.f32.sin(w.orbit_yaw) * cp * dist, std.f32.sin(w.orbit_pitch) * dist, std.f32.cos(w.orbit_yaw) * cp * dist))
     Camera { eye: eye, target: target, fov: 0.85 }
@@ -116,6 +121,8 @@ pub fn World.render(mut w: World, inp: Input, mut out: [f32]) -> u32 {
             drawn += w.city.chunks[i].triangles()
         }
     }
+    draw_car(mut d, mut out, w.car)
+    drawn += w.extra[2].triangles() + w.extra[3].triangles() * 4
     d.program(mut out, PROG_WATER)
     d.matrix(mut out, U_VP, vp)
     d.vec3(mut out, U_CAM, cam.eye)

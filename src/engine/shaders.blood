@@ -67,10 +67,33 @@ const LIT_FS: str = """
     void main() {
       vec3 n = normalize(vNormal);
       vec3 albedo = vColour * vColour * uTint.rgb;
-      vec3 sunCol = vec3(2.6, 1.55, 0.85);
+      float rough = clamp(vMat.x, 0.05, 1.0);
+      float metal = vMat.y;
+      vec3 v = normalize(uCam - vWorld);
+      vec3 h = normalize(v + uSun);
       float nl = max(dot(n, uSun), 0.0);
+      float nv = max(dot(n, v), 0.001);
+      float nh = max(dot(n, h), 0.0);
+      float vh = max(dot(v, h), 0.0);
+      vec3 f0 = mix(vec3(0.04), albedo, metal);
+      // GGX distribution, Smith-Schlick geometry, Schlick Fresnel.
+      float a2 = rough * rough * rough * rough;
+      float k = (rough + 1.0) * (rough + 1.0) * 0.125;
+      float den = nh * nh * (a2 - 1.0) + 1.0;
+      float dist = a2 / (den * den);
+      float geo = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+      vec3 fres = f0 + (1.0 - f0) * pow(1.0 - vh, 5.0);
+      vec3 spec = min(dist * geo * fres, vec3(6.0));
+      vec3 diffuse = albedo * (1.0 - metal) * (1.0 - fres);
+      vec3 sunCol = vec3(2.6, 1.55, 0.85);
+      vec3 c = (diffuse + spec) * sunCol * nl;
+      // Sky and ground bounce, plus a cheap sky reflection.
       vec3 ambient = mix(vec3(0.20, 0.16, 0.20), vec3(0.34, 0.38, 0.62), n.y * 0.5 + 0.5);
-      vec3 c = albedo * (sunCol * nl + ambient);
+      vec3 r = reflect(-v, n);
+      vec3 env = mix(vec3(0.16, 0.11, 0.10), skyColour(normalize(vec3(r.x, max(r.y, 0.02), r.z)), uSun), smoothstep(-0.15, 0.15, r.y));
+      env = mix(env, ambient, rough);
+      vec3 envF = f0 + (max(vec3(1.0 - rough), f0) - f0) * pow(1.0 - nv, 5.0);
+      c += albedo * (1.0 - metal) * ambient + env * envF;
       c += albedo * vMat.z;
       c = fogMix(c, vWorld - uCam, uSun);
       outColour = vec4(finish(c), uTint.a);
