@@ -48,7 +48,7 @@ fn party(i: u64) -> simkit.V3 {
 }
 
 /// Which side of the line a station's platform is on.
-fn platform_side(id: u32) -> f32 { if id == ST_SUMMIT || id == ST_HALT { -1.0 } else { 1.0 } }
+fn platform_side(id: u32) -> f32 { if id == ST_SUMMIT { -1.0 } else { 1.0 } }
 
 /// A step along the line and out onto a station's platform.
 fn on_platform(id: u32, along: f32, out: f32) -> simkit.V3 {
@@ -114,7 +114,7 @@ fn World.trains(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
                 }
             } else {
                 let t = simkit.clampf(since / 0.9, 0.0, 1.0)
-                let to = p.centre.add(p.side.scale(-platform_side(c.dest) * 3.8)).add(simkit.v3(0.0, -0.75, 0.0))
+                let to = p.centre.add(p.side.scale(platform_side(c.dest) * 3.8)).add(simkit.v3(0.0, -0.75, 0.0))
                 let at = p.centre.lerp(to, t).add(simkit.v3(0.0, 3.0 * std.f32.sin(t * simkit.PI), 0.0))
                 w.put(mut d, mut out, MESH_CARGO + c.cargo, simkit.m4_basis(p.side, p.up, p.fwd, at))
             }
@@ -296,9 +296,9 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     for i in 0..PUFFS {
         let p = w.puffs[i]
         if p.age < p.life {
-            let size = 0.3 + p.age * 0.75
+            let size = 0.28 + p.age * 0.5
             let fade = (1.0 - p.age / p.life) * simkit.clampf(p.age * 6.0, 0.0, 1.0)
-            d.float(mut out, U_ALPHA, 0.62 * fade)
+            d.float(mut out, U_ALPHA, 0.48 * fade)
             w.put(mut d, mut out, MESH_PUFF, simkit.M4 { a0: size, a1: 0.0, a2: 0.0, a3: 0.0, b0: 0.0, b1: size, b2: 0.0, b3: 0.0, c0: 0.0, c1: 0.0, c2: size, c3: 0.0, d0: p.x, d1: p.y, d2: p.z, d3: 1.0 })
         }
     }

@@ -102,3 +102,10 @@ fn test_input() -> simkit.Input {
     raw[4] = 720.0
     simkit.read_input(raw)
 }
+
+test "a train left in reverse is told to turn round before the platform" {
+    let w = world_new(7)
+    w.load(EAGLE, 1)
+    w.play.sim.dir = -1.0
+    let at = w.hint(false).find("press Back to go ahead")?
+}
