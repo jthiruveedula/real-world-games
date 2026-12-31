@@ -17,7 +17,8 @@ pub struct Button { id: u32, x: f32, y: f32, r: f32 }
 pub fn touch_layout(inp: Input) -> bool { inp.touch || inp.width < 700.0 || inp.height < 480.0 }
 
 pub fn buttons(width: f32, height: f32) -> Vec<Button> {
-    let r = clampf(std.f32.min(width, height) * 0.11, 28.0, 52.0)
+    // On narrow screens the left pair and the brake button must still clear each other.
+    let r = std.f32.min(clampf(std.f32.min(width, height) * 0.11, 28.0, 52.0), (width - 52.0) / 7.9)
     let base = height - 46.0 - r
     let small = r * 0.55
     let out: Vec<Button> = []
