@@ -297,9 +297,9 @@ test "reset returns to the pier and unhook lets the ship go" {
 fn fits(width: f32, height: f32) {
     for stage in 1..4 {
         let s = stage.to_u32()
-        assert(simkit.pads_fit(pads_for(s, false, false), width, height))
-        assert(simkit.pads_fit(pads_for(s, true, false), width, height))
-        assert(simkit.pads_fit(pads_for(s, false, true), width, height))
+        assert(simkit.pads_fit(pads_for(s, false, false, width, height), width, height))
+        assert(simkit.pads_fit(pads_for(s, true, false, width, height), width, height))
+        assert(simkit.pads_fit(pads_for(s, false, true, width, height), width, height))
     }
 }
 
@@ -308,4 +308,165 @@ test "every set of buttons fits the four screens" {
     fits(667.0, 375.0)
     fits(768.0, 1024.0)
     fits(1280.0, 720.0)
+}
+
+// The signs, not only the sizes: a force pointing the wrong way must fail.
+test "wind and current carry her downwind and down tide" {
+    let b = boat_at(0.0, 0.0, 0.0)
+    let e = env_new(10.0, 0.0, 0.0, 0.0, 0.0)
+    drive(mut b, mut e, 0.0, 0.0, 60.0)
+    assert(b.x > 8.0)
+    let c = boat_at(0.0, 0.0, 0.0)
+    let tide = env_new(0.0, 0.0, 0.0, 0.6, 0.0)
+    drive(mut c, mut tide, 0.0, 0.0, 30.0)
+    assert(c.z > 9.0)
+}
+
+test "a turn leans her outward" {
+    let e = calm_env()
+    let right = boat_at(0.0, 0.0, 0.0)
+    drive(mut right, mut e, 1.0, 1.0, 40.0)
+    // Starboard wheel turns toward -x (yaw falls), so the port side (+q raises it) goes down.
+    assert(right.r > 0.05)
+    assert(right.q < -0.005)
+    let left = boat_at(0.0, 0.0, 0.0)
+    drive(mut left, mut e, 1.0, -1.0, 40.0)
+    assert(left.q > 0.005)
+}
+
+test "the reef pushes back toward the harbour" {
+    assert(reef(190.0, 0.0).fx < 0.0)
+    assert(reef(-190.0, 0.0).fx > 0.0)
+    assert(reef(0.0, 140.0).fz < 0.0)
+    assert(reef(0.0, -140.0).fz > 0.0)
+    assert(reef(0.0, 0.0).fx == 0.0)
+}
+
+test "a post amidships touches the side of the hull" {
+    let posts: Vec<Solid> = []
+    posts.push(slab(2.7, -1.0, 5.0, 1.0))
+    assert(fenders(boat_at(0.0, 0.0, 0.0), calm_env(), posts).fx < 0.0)
+    let other: Vec<Solid> = []
+    other.push(slab(-5.0, -1.0, -2.7, 1.0))
+    assert(fenders(boat_at(0.0, 0.0, 0.0), calm_env(), other).fx > 0.0)
+}
+
+test "the hull cannot be driven into a jetty finger" {
+    let posts: Vec<Solid> = []
+    posts.push(slab(2.4, -1.0, 3.6, 1.0))
+    let b = boat_at(0.0, 0.0, 0.0)
+    b.keep_out(posts)
+    assert(b.x < -0.4)
+    assert(b.x > -0.6)
+    // End on between two contact points.
+    let thin: Vec<Solid> = []
+    thin.push(slab(-3.5, 0.4, -2.3, 1.6))
+    let c = boat_at(0.0, 0.0, 0.0)
+    c.keep_out(thin)
+    assert(c.x > 0.5)
+}
+
+/// Six times the volume inside the 36 corners from `first`: negative when a solid faces inward.
+fn inside(m: simkit.Mesh, first: u64) -> f32 {
+    let o = corner(m, first)
+    let sum: f32 = 0.0
+    for i in 0..12 {
+        let a = corner(m, first + i * 3).sub(o)
+        let b = corner(m, first + i * 3 + 1).sub(o)
+        let c = corner(m, first + i * 3 + 2).sub(o)
+        sum += a.dot(b.cross(c))
+    }
+    sum
+}
+
+fn corner(m: simkit.Mesh, i: u64) -> simkit.V3 { simkit.v3(m.v[i * 12], m.v[i * 12 + 1], m.v[i * 12 + 2]) }
+
+test "dolphins and hulls face outward" {
+    let d = dolphin_mesh()
+    // Five slices of body and the fin.
+    for i in 0..6 {
+        assert(inside(d, i * 36) > 0.0)
+    }
+    let t = tug_mesh()
+    assert(inside(t, 0) > 0.0)
+}
+
+test "the level buttons read from the top left" {
+    let widths: [f32; 4] = [375.0, 667.0, 768.0, 1280.0]
+    let heights: [f32; 4] = [667.0, 375.0, 1024.0, 720.0]
+    for s in 0..4 {
+        let pads = pads_for(1, false, true, widths[s], heights[s])
+        let spots = simkit.pad_layout(pads_for(1, false, true, widths[s], heights[s]), widths[s], heights[s])
+        for n in 0..9 {
+            let here = spots[level_slot(pads, n.to_u32())]
+            let next = spots[level_slot(pads, n.to_u32() + 1)]
+            assert(next.y > here.y + 1.0 || next.x > here.x + 1.0 && next.y > here.y - 1.0)
+        }
+    }
+}
+
+/// Where level button `n` sits in the list.
+fn level_slot(pads: Vec<simkit.Pad>, n: u32) -> u64 {
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_LEVEL + n {
+            return i
+        }
+    }
+    0
+}
+
+test "the arrow shows as soon as the marker leaves the screen" {
+    // Looking along +z on an upright phone.
+    let cam = simkit.Camera { eye: simkit.v3(0.0, 13.0, -28.0), target: simkit.v3(0.0, 0.0, 6.0), fov: 0.85 }
+    assert(!out_of_view(cam, simkit.v3(0.0, 0.0, 60.0), 375.0, 667.0))
+    // 0.42 radians to one side: under the old 0.45 threshold, yet already off the screen.
+    assert(out_of_view(cam, simkit.v3(34.0, 0.0, 48.0), 375.0, 667.0))
+    assert(out_of_view(cam, simkit.v3(-34.0, 0.0, 48.0), 375.0, 667.0))
+    assert(out_of_view(cam, simkit.v3(0.0, 0.0, -90.0), 375.0, 667.0))
+}
+
+/// Lever and wheel only, as a child of eight has them: no push from outside.
+fn by_hand(mut g: Game, want: u32, limit: f32) -> f32 {
+    let t: f32 = 0.0
+    while g.phase != want && t < limit {
+        let c = press()
+        if g.moving() {
+            let round = g.hazards()
+            let h = g.pilot(0.0, round)
+            c.lever = h.lever
+            c.wheel = h.wheel
+        }
+        g.step(c)
+        g.events = 0
+        t += DT
+    }
+    t
+}
+
+test "age 8 and up can ferry and hook with lever and wheel alone" {
+    let g = game_new()
+    g.stage = 3
+    by_hand(mut g, CHEER, 600.0)
+    assert(g.phase == CHEER)
+    by_hand(mut g, HOOK, 40.0)
+    assert(g.phase == HOOK)
+    by_hand(mut g, TOW, 400.0)
+    assert(g.phase == TOW)
+}
+
+test "age 8 and up is drawn in after four minutes near the berth" {
+    let g = game_new()
+    g.stage = 3
+    play(mut g, press(), FERRY, 20.0)
+    let p = pier(g.to)
+    g.boat.x = p.x - std.f32.sin(p.h) * 8.0
+    g.boat.z = p.z - std.f32.cos(p.h) * 8.0
+    g.boat.yaw = p.h
+    g.boat.u = 0.0
+    g.t = 0.0
+    play(mut g, no_cmd(), CHEER, 30.0)
+    assert(g.phase == FERRY)
+    g.t = 241.0
+    play(mut g, no_cmd(), CHEER, 30.0)
+    assert(g.phase == CHEER)
 }

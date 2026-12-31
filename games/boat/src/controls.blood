@@ -16,17 +16,13 @@ pub const LEVER_W: f32 = 72.0
 pub const LEVER_H: f32 = 184.0
 
 /// The buttons for one screen.
-pub fn pads_for(stage: u32, towing: bool, picker: bool) -> Vec<simkit.Pad> {
+pub fn pads_for(stage: u32, towing: bool, picker: bool, width: f32, height: f32) -> Vec<simkit.Pad> {
     let all: Vec<simkit.Pad> = []
     let age = if stage == 1 { "Age 2-4" } else if stage == 2 { "Age 5-7" } else { "Age 8+" }
-    all.push(simkit.pad(PAD_AGE, if picker { "Back" } else { age }, simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0))
     if picker {
-        let names: [str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
-        for i in 0..10 {
-            all.push(simkit.pad(PAD_LEVEL + i.to_u32(), names[i], simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 0))
-        }
-        return all
+        return picker_pads(width, height)
     }
+    all.push(simkit.pad(PAD_AGE, age, simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0))
     all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
     // At age 8+ the wheel and lever own the bottom of the screen.
     if stage == 2 {
@@ -39,6 +35,38 @@ pub fn pads_for(stage: u32, towing: bool, picker: bool) -> Vec<simkit.Pad> {
     }
     all
 }
+
+fn level_pad(n: u32) -> simkit.Pad {
+    let names: [str; 10] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+    simkit.pad(PAD_LEVEL + n, names[n.to_u64()], simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 0)
+}
+
+/// Back and the ten level buttons, numbered as a page is read: along each row, then down. The
+/// kit stacks its rows upward, so lay the buttons out once and number them by where they land.
+fn picker_pads(width: f32, height: f32) -> Vec<simkit.Pad> {
+    let draft: Vec<simkit.Pad> = []
+    draft.push(back_pad())
+    for i in 0..10 {
+        draft.push(level_pad(i.to_u32()))
+    }
+    let spots = simkit.pad_layout(draft, width, height)
+    let all: Vec<simkit.Pad> = []
+    all.push(back_pad())
+    for i in 0..10 {
+        let me = spots[i + 1]
+        let before: u32 = 0
+        for j in 0..10 {
+            let other = spots[j + 1]
+            if other.y < me.y - 1.0 || std.f32.abs(other.y - me.y) <= 1.0 && other.x < me.x - 1.0 {
+                before += 1
+            }
+        }
+        all.push(level_pad(before))
+    }
+    all
+}
+
+fn back_pad() -> simkit.Pad { simkit.pad(PAD_AGE, "Back", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0) }
 
 /// Where the stage 3 wheel sits: bottom left.
 pub fn wheel_at(width: f32, height: f32) -> simkit.V3 {
@@ -86,7 +114,7 @@ fn line(mut s: str, x: f32, y: f32, r: f32, text: str) {
 /// Names for the buttons, and for the wheel and lever when they show.
 pub fn labels_for(stage: u32, towing: bool, picker: bool, width: f32, height: f32) -> str {
     let s = ""
-    s.push(simkit.label_lines(pads_for(stage, towing, picker), width, height))
+    s.push(simkit.label_lines(pads_for(stage, towing, picker, width, height), width, height))
     if stage == 3 && !picker {
         let w = wheel_at(width, height)
         let l = lever_at(width, height)

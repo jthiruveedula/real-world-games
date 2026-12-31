@@ -43,6 +43,11 @@ fn lamp(r: f32, g: f32, b: f32, amount: f32) -> simkit.Mat {
 
 fn at(x: f32, y: f32, z: f32) -> simkit.V3 { simkit.v3(x, y, z) }
 
+/// Like `Mesh.hexa`, for rings listed across first and then toward the bow.
+fn solid(mut m: simkit.Mesh, b0: simkit.V3, b1: simkit.V3, b2: simkit.V3, b3: simkit.V3, t0: simkit.V3, t1: simkit.V3, t2: simkit.V3, t3: simkit.V3, paint: simkit.Mat) {
+    m.hexa(b0, b3, b2, b1, t0, t3, t2, t1, paint)
+}
+
 /// A hull: a deck outline from stern to a pointed bow, drawn in slices, narrower below.
 fn hull(mut m: simkit.Mesh, half: f32, len: f32, low: f32, high: f32, side: simkit.Mat, keel: simkit.Mat, deck: simkit.Mat) {
     let zs: [f32; 7] = [-0.5, -0.44, -0.28, 0.05, 0.25, 0.4, 0.5]
@@ -56,9 +61,9 @@ fn hull(mut m: simkit.Mesh, half: f32, len: f32, low: f32, high: f32, side: simk
         // The sheer lifts the bow.
         let h0 = high + std.f32.max(zs[i], 0.0) * (high - low) * 0.7
         let h1 = high + std.f32.max(zs[i + 1], 0.0) * (high - low) * 0.7
-        m.hexa(at(-a * 0.7, low, z0), at(a * 0.7, low, z0), at(b * 0.7, low, z1), at(-b * 0.7, low, z1),
+        solid(mut m, at(-a * 0.7, low, z0), at(a * 0.7, low, z0), at(b * 0.7, low, z1), at(-b * 0.7, low, z1),
             at(-a, mid, z0), at(a, mid, z0), at(b, mid, z1), at(-b, mid, z1), keel)
-        m.hexa(at(-a, mid, z0), at(a, mid, z0), at(b, mid, z1), at(-b, mid, z1),
+        solid(mut m, at(-a, mid, z0), at(a, mid, z0), at(b, mid, z1), at(-b, mid, z1),
             at(-a, h0, z0), at(a, h0, z0), at(b, h1, z1), at(-b, h1, z1), side)
         m.quad(at(-a * 0.9, h0 + 0.02, z0), at(-b * 0.9, h1 + 0.02, z1), at(b * 0.9, h1 + 0.02, z1), at(a * 0.9, h0 + 0.02, z0), deck)
     }
@@ -246,7 +251,7 @@ fn house(mut m: simkit.Mesh, x: f32, y: f32, z: f32, w: f32, way: f32, wall: sim
     let d = w * 0.75
     let h = w * 0.8
     m.block(x - w, y, z - d, x + w, y + h, z + d, wall)
-    m.hexa(at(x - w - 0.5, y + h, z - d - 0.5), at(x + w + 0.5, y + h, z - d - 0.5), at(x + w + 0.5, y + h, z + d + 0.5), at(x - w - 0.5, y + h, z + d + 0.5),
+    solid(mut m, at(x - w - 0.5, y + h, z - d - 0.5), at(x + w + 0.5, y + h, z - d - 0.5), at(x + w + 0.5, y + h, z + d + 0.5), at(x - w - 0.5, y + h, z + d + 0.5),
         at(x - w - 0.5, y + h + w * 0.75, z), at(x + w + 0.5, y + h + w * 0.75, z), at(x + w + 0.5, y + h + w * 0.75, z + 0.05), at(x - w - 0.5, y + h + w * 0.75, z + 0.05), roof)
     let f = z - way * (d + 0.04)
     m.block(x - w * 0.2, y, f - 0.05, x + w * 0.2, y + h * 0.6, f + 0.05, tone(0.05, 0.25, 0.45))
@@ -433,11 +438,11 @@ pub fn dolphin_mesh() -> simkit.Mesh {
     for i in 0..5 {
         let a = rs[i]
         let b = rs[i + 1]
-        m.hexa(at(-a, -a, zs[i]), at(a, -a, zs[i]), at(b, -b, zs[i + 1]), at(-b, -b, zs[i + 1]),
+        solid(mut m, at(-a, -a, zs[i]), at(a, -a, zs[i]), at(b, -b, zs[i + 1]), at(-b, -b, zs[i + 1]),
             at(-a, a, zs[i]), at(a, a, zs[i]), at(b, b, zs[i + 1]), at(-b, b, zs[i + 1]), skin)
     }
     // A swept back fin, and a pale belly.
-    m.hexa(at(-0.05, 0.3, -0.35), at(0.05, 0.3, -0.35), at(0.05, 0.3, 0.35), at(-0.05, 0.3, 0.35),
+    solid(mut m, at(-0.05, 0.3, -0.35), at(0.05, 0.3, -0.35), at(0.05, 0.3, 0.35), at(-0.05, 0.3, 0.35),
         at(-0.02, 0.85, -0.55), at(0.02, 0.85, -0.55), at(0.02, 0.85, -0.4), at(-0.02, 0.85, -0.4), skin)
     m.block(-0.25, -0.46, -0.3, 0.25, -0.4, 0.55, tone(0.75, 0.82, 0.86))
     m.block(-0.6, -0.05, -1.75, 0.6, 0.05, -1.4, skin)

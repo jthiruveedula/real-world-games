@@ -20,6 +20,7 @@ pub const EV_HOOK: u32 = 64
 pub const CHEER_TIME: f32 = 4.0
 pub const DEPART_TIME: f32 = 4.5
 pub const WAIT_TIME: f32 = 6.0
+const HELP_AFTER: f32 = 240.0
 
 /// What the player asks for during one step.
 @derive(Copy)
@@ -229,7 +230,9 @@ fn Game.helm(mut g: Game, c: Cmd) -> Helm {
         return g.pilot(c.wheel, round)
     }
     let h = ahead(c.lever, c.wheel)
-    let free = g.stage == 2 || g.passes >= 3
+    // Age 8 and up gets help after three passes, or after four minutes on one leg for a
+    // child who hovers near the berth without ever going round again.
+    let free = g.stage == 2 || g.passes >= 3 || g.t > HELP_AFTER
     // Age 5-7: a finger on the berth itself and she brings herself in.
     if g.stage == 2 && g.phase != HOOK && c.aim {
         let goal = g.goal()
@@ -352,6 +355,7 @@ fn Game.sail(mut g: Game, c: Cmd) {
     let pull = g.ship.step(g.boat, e, ship_push)
     let push = h.push.add(bumps).add(pull).add(reef(g.boat.x, g.boat.z))
     g.boat.step(h.lever, h.wheel, e, push)
+    g.boat.keep_out(g.solids)
     if g.phase == HOOK {
         g.try_hook()
     } else {

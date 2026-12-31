@@ -6,6 +6,10 @@ const U_WAVE: u32 = simkit.UNIFORM_COUNT
 const U_ISLE: u32 = simkit.UNIFORM_COUNT + 1
 const U_WAKE: u32 = simkit.UNIFORM_COUNT + 2
 const WAKE: u64 = 20
+/// How far along the water a finger can point.
+const AIM_FAR: f32 = 250.0
+/// Extra share of game time on the legs of the youngest stage.
+const HURRY: f32 = 0.6
 
 pub struct World {
     meshes: Vec<simkit.Mesh>
@@ -39,6 +43,10 @@ pub struct World {
     aim: simkit.V3
     aim_left: f32
     gull_wait: f32
+    /// A phone lying on its side: the text panel says less there.
+    short: bool
+    /// Triangles sent to the screen and shadow map last frame.
+    drawn: u64
 }
 
 pub fn world_new() -> World {
@@ -51,14 +59,14 @@ pub fn world_new() -> World {
     }
     let boat = game.boat
     let ship = game.ship
-    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0 }
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, drawn: 0 }
     w.aim_camera(0.0, true)
     w
 }
 
 fn World.towing(w: World) -> bool { w.game.phase == TOW }
 
-fn World.pads(w: World) -> Vec<simkit.Pad> { pads_for(w.game.stage, w.towing(), w.picker) }
+fn World.pads(w: World, width: f32, height: f32) -> Vec<simkit.Pad> { pads_for(w.game.stage, w.towing(), w.picker, width, height) }
 
 /// The camera before this frame's picking and drawing.
 fn World.camera(w: World) -> simkit.Camera {
@@ -124,7 +132,8 @@ fn World.choose(mut w: World, stage: u32) {
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = simkit.clampf(inp.dt, 0.0, simkit.MAX_STEP)
     w.time += dt
-    let all = w.pads()
+    w.short = inp.height < 500.0 && inp.width > inp.height
+    let all = w.pads(inp.width, inp.height)
     let touch = simkit.read_pads(all, inp, w.down)
     w.down = touch.down
     let horn = false
@@ -192,6 +201,10 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     // Choosing a level holds the tug where it is.
     if !w.picker {
         w.steps.add(inp.dt)
+        // Age 2-4 only watches the longer legs, so they pass quicker.
+        if w.game.stage == 1 && w.game.moving() {
+            w.steps.add(inp.dt * HURRY)
+        }
         while w.steps.next() {
             w.old_boat = w.game.boat
             w.old_ship = w.game.ship
@@ -272,22 +285,65 @@ fn World.command(mut w: World, inp: simkit.Input, free: u64) -> Cmd {
     }
     if w.game.stage == 2 {
         if free != simkit.NO_POINTER {
-            let cam = w.camera()
-            let aspect = simkit.aspect_of(inp)
-            let spot = simkit.pick_ground(cam, simkit.view_fovy(cam.fov, aspect), inp, inp.px[free], inp.py[free], 0.0, 200.0)
-            if spot is .Some(p) {
-                w.aim = p
-                w.aim_left = 0.25
-                c.aim = true
-                c.ax = p.x
-                c.az = p.z
-            }
+            let p = w.aimed(inp, inp.px[free], inp.py[free])
+            w.aim = p
+            w.aim_left = 0.25
+            c.aim = true
+            c.ax = p.x
+            c.az = p.z
         }
         if c.aim && (keys.throttle || back) {
             c.aim = false
         }
     }
     c
+}
+
+/// The place on the water a finger means at age 5-7. A press on or near the destination or its
+/// arrow means the destination. A press on the sky or far off means that way, never nothing.
+fn World.aimed(w: World, inp: simkit.Input, px: f32, py: f32) -> simkit.V3 {
+    let cam = w.camera()
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    if w.game.moving() {
+        let vp = simkit.view_proj(cam, fovy, aspect)
+        let goal = w.game.goal()
+        let foot = on_screen(vp, goal, inp.width, inp.height)
+        let pin = on_screen(vp, simkit.v3(goal.x, 9.0, goal.z), inp.width, inp.height)
+        if foot.z > 0.0 && near_line(px, py, foot, pin) < 56.0 {
+            return goal
+        }
+    }
+    let back = cam.eye.sub(cam.target).norm()
+    let right = at(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let th = std.f32.tan(fovy * 0.5)
+    let nx = px / std.f32.max(inp.width, 1.0) * 2.0 - 1.0
+    let ny = 1.0 - py / std.f32.max(inp.height, 1.0) * 2.0
+    let dir = right.scale(nx * th * aspect).add(up.scale(ny * th)).sub(back)
+    let flat = std.f32.max(std.f32.sqrt(dir.x * dir.x + dir.z * dir.z), 0.001)
+    let reach = AIM_FAR / flat
+    let t = if dir.y < -0.0001 { std.f32.min(-cam.eye.y / dir.y, reach) } else { reach }
+    at(cam.eye.x + dir.x * t, 0.0, cam.eye.z + dir.z * t)
+}
+
+/// Screen position in CSS pixels of a world point; z is above 0 when it is in front of the camera.
+pub fn on_screen(vp: simkit.M4, p: simkit.V3, width: f32, height: f32) -> simkit.V3 {
+    let w = vp.a3 * p.x + vp.b3 * p.y + vp.c3 * p.z + vp.d3
+    let d = std.f32.max(std.f32.abs(w), 0.001)
+    let x = (vp.a0 * p.x + vp.b0 * p.y + vp.c0 * p.z + vp.d0) / d
+    let y = (vp.a1 * p.x + vp.b1 * p.y + vp.c1 * p.z + vp.d1) / d
+    simkit.v3((x + 1.0) * 0.5 * width, (1.0 - y) * 0.5 * height, w)
+}
+
+/// Distance in pixels from (`px`, `py`) to the line between two screen points.
+fn near_line(px: f32, py: f32, a: simkit.V3, b: simkit.V3) -> f32 {
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let t = simkit.clampf(((px - a.x) * dx + (py - a.y) * dy) / std.f32.max(dx * dx + dy * dy, 0.001), 0.0, 1.0)
+    let ox = px - a.x - dx * t
+    let oy = py - a.y - dy * t
+    std.f32.sqrt(ox * ox + oy * oy)
 }
 
 fn holds(codes: Vec<u32>, key: u32) -> bool {

@@ -11,13 +11,18 @@ All rules, physics, cameras, shaders and sound choices are Blood
 ## Ages and controls
 
 The Age button cycles the three stages; keys 1, 2 and 3 pick one. Hold the Age
-button for the level picker (the boat waits while it is open).
+button for the level picker (the boat waits while it is open); levels read from
+the top left.
 
 | Stage | Keyboard | Touch or mouse |
 |---|---|---|
 | 1 (age 2-4): the boat sails itself | any key to start, Left and Right lean the course | press to start, hold the left or right half |
-| 2: point where to go | arrows, Space for the horn | press or hold on the water; a press on the berth docks |
+| 2: point where to go | arrows, Space for the horn | press or hold on the water, near or far (a press on the sky steers that way too); a press on the berth docks |
 | 3: wheel and throttle | arrows, Space horn, H to unhook | wheel and lever on screen, Horn, Unhook |
+
+On short screens the text panel drops to two lines so it does not cover the
+destination. With reduced motion there are no dolphins, the cheer balloons hang
+still and the water jets do not move.
 
 Everywhere: C changes the view, M mutes, pressing the tug makes it toot.
 
@@ -27,25 +32,33 @@ From the workspace root:
 
     blood test boat
     ./build.sh boat
+    node --test tests/boat.test.mjs
     python3 -m http.server 4202 --bind 127.0.0.1 -d build
 
 Then open http://127.0.0.1:4202/boat/.
 
 ## Measured
 
-- Module 194.2 KB, page 278.2 KB (limit 300 KB).
-- 42,909 triangles drawn at the start of level 1 (`window.sim.stats.tris`),
-  60 fps on a desktop browser at 1280x720.
-- 17 headless tests pass, covering the handling numbers, the tow rope and a
-  full loop on every level (not steered by hand).
+- Module 199.5 KB, page 285.2 KB (limit 300 KB for the module).
+- The meshes hold 42,909 triangles (`window.sim.stats.tris`). About 64,000 to
+  64,600 are submitted per frame, shadow pass included
+  (`window.sim.stats.drawn`). 60 fps in headless desktop Chrome.
+- 27 headless Blood tests cover the handling numbers, the direction of wind,
+  heel and reef push, hull contact, the tow rope and a full loop on every level
+  (mostly steered by the automatic pilot). 6 module tests run the built wasm.
+- Stage 1 with no input, levels 1 to 10 in seconds of game time: 84, 136, 136,
+  140, 140, 138, 140, 144, 142, 205 (level 10 makes two trips).
 
 ## Choices that depart from real handling
 
 - Stages 1 and 2 add helper forces and a gentle shove near a berth so that a
   young child always arrives.
+- Stage 1 runs its world 1.6 times faster while under way, to keep sittings
+  short.
 - Stage 2 damps the heading run-on when the player is not steering and helps
   square up near a berth. Stage 3 keeps the true run-on until the player has
-  gone past a berth three times, then gets the same help.
+  gone past a berth three times, or has spent four minutes on one leg, then gets
+  the same help when close to the berth.
 - The towed ship returns to its anchorage between rounds.
 - Island detours are computed, not hand-placed waypoints.
 - Level 9 changes the wind but draws no rain.
@@ -54,10 +67,10 @@ Then open http://127.0.0.1:4202/boat/.
 
 - Sound has not been heard (tests ran muted).
 - No real phone or tablet; touch was tried with synthetic events only.
-- Stage 3 docking and towing by hand was not played through in a browser; the
-  level loops in the tests use the automatic pilot.
-- Reduced motion was switched on in the browser and loaded without errors, but
-  its effect was not inspected by eye.
-- Heel, reef buoys and hand docking have not been tuned by play, and no child
-  has tried the game.
+- Stage 3 ferry docking and hooking pass headlessly with lever and wheel.
+  Docking the tow by hand has not been completed, by a person or by a script.
+  A boat hovering beside a finger pier is outside the area where help applies.
+- The hull can still overlap a finger pier by up to about 0.3 m.
+- Heel, reef buoys, wheel feel and hand docking have not been tuned by play, and
+  no child has tried the game.
 - Level progress is not saved between visits.
