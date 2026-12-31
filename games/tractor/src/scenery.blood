@@ -223,28 +223,19 @@ pub fn greenery() -> simkit.Mesh {
             tree(mut m, x, z, 0.85, 1.1)
             for k in 0..3 {
                 let a = k.to_f32() * 2.1 + i.to_f32()
-                ball(mut m, v(x + std.f32.cos(a) * 0.82, 1.8 + 0.2 * k.to_f32(), z + std.f32.sin(a) * 0.82), 0.12, 0.12, 0.12, 3, 6, simkit.paint(0.75, 0.03, 0.02))
+                ball(mut m, v(x + std.f32.cos(a) * 0.82, 1.8 + 0.2 * k.to_f32(), z + std.f32.sin(a) * 0.82), 0.13, 0.13, 0.13, 2, 5, simkit.paint(0.75, 0.03, 0.02))
             }
         }
     }
     for i in 0..42 {
         let x = -32.6 + i.to_f32() * 1.6
-        ball(mut m, v(x, 0.35, HALF_Z + 0.6), 1.0, rng.range(0.6, 0.95), 0.6, 3, 7, leaf(rng.range(0.7, 1.0)))
-        ball(mut m, v(x, 0.35, -HALF_Z - 0.6), 1.0, rng.range(0.7, 1.1), 0.6, 3, 7, leaf(rng.range(0.7, 1.0)))
+        ball(mut m, v(x, 0.35, HALF_Z + 0.6), 1.0, rng.range(0.6, 0.95), 0.6, 3, 5, leaf(rng.range(0.7, 1.0)))
+        ball(mut m, v(x, 0.35, -HALF_Z - 0.6), 1.0, rng.range(0.7, 1.1), 0.6, 3, 5, leaf(rng.range(0.7, 1.0)))
     }
     for i in 0..38 {
         let z = -29.4 + i.to_f32() * 1.6
-        ball(mut m, v(HALF_X + 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 7, leaf(rng.range(0.7, 1.0)))
-        ball(mut m, v(-HALF_X - 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 7, leaf(rng.range(0.7, 1.0)))
-    }
-    for i in 0..22 {
-        let x = -38.0 + i.to_f32() * 3.6 + rng.range(-1.0, 1.0)
-        tree(mut m, x, HALF_Z + rng.range(3.0, 7.0), rng.range(1.2, 2.1), rng.range(0.75, 1.15))
-    }
-    for i in 0..9 {
-        let z = -30.0 + i.to_f32() * 7.5
-        tree(mut m, -HALF_X - rng.range(3.0, 6.0), z, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
-        tree(mut m, HALF_X + rng.range(3.0, 6.0), z + 3.0, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
+        ball(mut m, v(HALF_X + 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 5, leaf(rng.range(0.7, 1.0)))
+        ball(mut m, v(-HALF_X - 0.6, 0.35, z), 0.6, rng.range(0.6, 1.0), 1.0, 3, 5, leaf(rng.range(0.7, 1.0)))
     }
     // A post and rail fence either side of the field's long edges.
     for k in 0..2 {
@@ -261,6 +252,17 @@ pub fn greenery() -> simkit.Mesh {
 /// Rounded hills beyond the hedge.
 pub fn hills() -> simkit.Mesh {
     let m = simkit.mesh_new()
+    // Far trees live here: they cast no shadow worth drawing.
+    let rng = simkit.rng_seed(23)
+    for i in 0..22 {
+        let x = -38.0 + i.to_f32() * 3.6 + rng.range(-1.0, 1.0)
+        tree(mut m, x, HALF_Z + rng.range(3.0, 7.0), rng.range(1.2, 2.1), rng.range(0.75, 1.15))
+    }
+    for i in 0..9 {
+        let z = -30.0 + i.to_f32() * 7.5
+        tree(mut m, -HALF_X - rng.range(3.0, 6.0), z, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
+        tree(mut m, HALF_X + rng.range(3.0, 6.0), z + 3.0, rng.range(1.2, 1.9), rng.range(0.8, 1.1))
+    }
     let rng = simkit.rng_seed(5)
     for i in 0..16 {
         let a = i.to_f32() / 16.0 * simkit.TAU

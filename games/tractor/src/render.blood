@@ -1,0 +1,245 @@
+namespace tractor
+
+// The picture: shadows, the lit farm, this game's soil and tracks, sky, then the overlay.
+
+fn draw_at(mut d: simkit.Draw, mut out: [f32], model: simkit.M4, mesh: u32) {
+    d.matrix(mut out, simkit.U_MODEL, model)
+    d.mesh(mut out, mesh)
+}
+
+fn put(mut d: simkit.Draw, mut out: [f32], at: simkit.V3, yaw: f32, mesh: u32) { draw_at(mut d, mut out, simkit.m4_yaw(at, yaw), mesh) }
+
+/// A mesh sized along its own axes and moved to `at`.
+fn put_sized(mut d: simkit.Draw, mut out: [f32], at: simkit.V3, sx: f32, sy: f32, sz: f32, mesh: u32) { draw_at(mut d, mut out, simkit.m4_basis(v(sx, 0.0, 0.0), v(0.0, sy, 0.0), v(0.0, 0.0, sz), at), mesh) }
+
+fn World.draw_rig(w: World, mut d: simkit.Draw, mut out: [f32], p: Truck, calm: bool) {
+    let shake: f32 = if calm { 0.0 } else { std.f32.sin(w.time * 63.0) * 0.006 }
+    let at = v(p.x, -p.sink + shake, p.z)
+    let chassis = simkit.m4_yaw(at, p.yaw)
+    let body = chassis.mul(simkit.m4_rot_x(v(0.0, 0.0, 0.0), w.pitch)).mul(simkit.m4_rot_z(v(0.0, 0.0, 0.0), w.roll))
+    draw_at(mut d, mut out, body, M_TRACTOR)
+    for k in 0..2 {
+        let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+        draw_at(mut d, mut out, chassis.mul(simkit.m4_rot_x(v(0.85 * s, 0.75, 0.0), w.spin)), M_REAR)
+        draw_at(mut d, mut out, chassis.mul(simkit.m4_yaw(v(0.75 * s, 0.45, 2.4), -p.steer)).mul(simkit.m4_rot_x(v(0.0, 0.0, 0.0), w.spin_front)), M_FRONT)
+    }
+    let g = w.game
+    let tool = tool_of(g.phase)
+    let down = g.lowered && field_phase(g.phase)
+    if tool == TOOL_REAP {
+        let y: f32 = if down { 0.0 } else { 0.55 }
+        draw_at(mut d, mut out, body.mul(simkit.m4_yaw(v(0.0, y, 2.8), 0.0)), M_HEADER)
+        draw_at(mut d, mut out, body.mul(simkit.m4_rot_x(v(0.0, 0.7 + y, 3.25), if down { w.spin_front * 0.8 } else { 0.0 })), M_REEL)
+    } else {
+        let y: f32 = if down { 0.0 } else { 0.5 }
+        draw_at(mut d, mut out, body.mul(simkit.m4_yaw(v(0.0, y, -1.4), 0.0)), if tool == TOOL_SEED { M_SEEDER } else { M_PLOUGH })
+    }
+    let axle = p.trailer_axle()
+    let tail = simkit.m4_yaw(v(axle.x, -p.sink * 0.8, axle.z), p.trail)
+    let bed = tail.mul(simkit.m4_rot_x(v(0.0, 0.0, 0.0), -w.pitch * 0.5)).mul(simkit.m4_rot_z(v(0.0, 0.0, 0.0), w.roll * 1.4))
+    draw_at(mut d, mut out, bed, M_TRAILER)
+    for k in 0..2 {
+        let s: f32 = if k == 0 { -1.0 } else { 1.0 }
+        draw_at(mut d, mut out, tail.mul(simkit.m4_rot_x(v(1.05 * s, 0.45, 0.0), w.spin * 0.75 / 0.45)), M_TWHEEL)
+    }
+    if g.truck.load > 0.01 {
+        draw_at(mut d, mut out, bed.mul(simkit.m4_basis(v(1.0, 0.0, 0.0), v(0.0, simkit.clampf(g.truck.load, 0.1, 1.0), 0.0), v(0.0, 0.0, 1.0), v(0.0, 0.78, 0.0))), M_LOAD)
+    }
+    // The hen rides home.
+    if g.phase == PH_BARN_GO || g.phase == PH_BARN_IN || (g.phase == PH_DONE && (g.level == 6 || g.level == 10)) {
+        draw_at(mut d, mut out, bed.mul(simkit.m4_yaw(v(0.55, 1.55, -0.5), 2.2)), M_HEN)
+    }
+}
+
+/// Solid things that stand still or nearly so, drawn for the shadow and again lit.
+fn World.draw_farm(w: World, mut d: simkit.Draw, mut out: [f32]) {
+    let g = w.game
+    let zero = v(0.0, 0.0, 0.0)
+    put(mut d, mut out, zero, 0.0, M_BARN)
+    put(mut d, mut out, v(-25.2, 0.0, BARN_DOOR_Z), -g.door * 1.75, M_DOOR)
+    put(mut d, mut out, v(-18.8, 0.0, BARN_DOOR_Z), simkit.PI + g.door * 1.75, M_DOOR)
+    put(mut d, mut out, zero, 0.0, M_SILO)
+    put(mut d, mut out, zero, 0.0, M_HOUSE)
+    put(mut d, mut out, zero, 0.0, M_MILL)
+    draw_at(mut d, mut out, simkit.m4_rot_z(v(MILL_X, 5.6, MILL_Z + 1.65), w.time * 0.7), M_SAILS)
+    put(mut d, mut out, zero, 0.0, M_GREEN)
+    put(mut d, mut out, zero, 0.0, M_SCARE)
+    if g.level == 8 {
+        put(mut d, mut out, zero, 0.0, M_OAK)
+    }
+    for i in 0..g.life.sheep.len() {
+        let b = g.life.sheep[i]
+        put(mut d, mut out, v(b.p.x, b.hop, b.p.z), b.yaw, M_SHEEP)
+    }
+    for i in 0..g.life.ducks.len() {
+        let b = g.life.ducks[i]
+        put(mut d, mut out, v(b.p.x, 0.08 + b.hop, b.p.z), b.yaw, M_DUCK)
+    }
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let l = look()
+    let p = w.pose()
+    let cam = w.camera(inp)
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let d = simkit.draw_new()
+    let zero = v(0.0, 0.0, 0.0)
+    let g = w.game
+    let wet: f32 = if g.level == 9 { 0.8 } else { 0.0 }
+
+    let ahead = p.rear().add(fwd(w.cam_yaw).scale(5.0))
+    let light = simkit.shadow_matrix_with(l, v(ahead.x, 0.0, ahead.z))
+    simkit.shadow_pass(mut d, mut out, light)
+    w.draw_farm(mut d, mut out)
+    w.draw_rig(mut d, mut out, p, inp.calm)
+
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, wet)
+    simkit.scene_pass(mut d, mut out, inp, wet)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    put(mut d, mut out, zero, 0.0, M_GROUND)
+    put(mut d, mut out, zero, 0.0, M_HILLS)
+    put(mut d, mut out, zero, 0.0, M_WATER)
+    for i in 0..3 {
+        let grow = std.f32.rem_euclid(w.time * 0.25 + i.to_u32().to_f32() / 3.0, 1.0)
+        put_sized(mut d, mut out, v(POND_X - 2.0 + i.to_u32().to_f32() * 1.8, 0.09, POND_Z + 0.6), 0.3 + grow * 1.6, 1.0, 0.3 + grow * 1.6, M_RIPPLE)
+    }
+    let mud = mud_at(g.level)
+    put(mut d, mut out, v(mud.x, 0.0, mud.z), 0.0, if g.level == 5 { M_MUD_BIG } else { M_MUD })
+    w.draw_farm(mut d, mut out)
+    w.draw_rig(mut d, mut out, p, inp.calm)
+    put(mut d, mut out, zero, 0.0, if g.door > 0.5 { M_LAMP_ON } else { M_LAMP_OFF })
+    if g.stripes > 0 {
+        let high = 0.4 + std.f32.min(g.stripes.to_f32(), 8.0) * 0.9 + (if g.silo > 0.0 { g.silo * 0.3 } else { 0.0 })
+        put_sized(mut d, mut out, zero, 1.0, high, 1.0, M_SILO_FILL)
+    }
+    // Birds, clouds and specks.
+    let flying = g.life.birds.len()
+    for i in 0..flying {
+        let b = g.life.birds[i]
+        let yaw = std.f32.atan2(b.goal.x - b.p.x, b.goal.z - b.p.z)
+        put(mut d, mut out, b.p, yaw, if std.f32.sin(b.flap) > 0.0 { M_BIRD_UP } else { M_BIRD_DOWN })
+    }
+    for i in 0..5 {
+        let k = i.to_u32().to_f32()
+        let x = std.f32.rem_euclid(k * 37.0 + w.time * 0.7, 120.0) - 60.0
+        put(mut d, mut out, v(x, 20.0 + std.f32.sin(k * 2.0) * 3.0, 38.0 + k * 5.0), 0.0, M_CLOUD)
+    }
+    if g.phase == PH_GROW {
+        let sweep = g.z0 + (g.phase_t / 4.0) * (g.z1 - g.z0)
+        for i in 0..3 {
+            let x = lane_x(g.lane0) + i.to_u32().to_f32() * (lane_x(g.lane1) - lane_x(g.lane0)) * 0.5
+            put(mut d, mut out, v(x, 7.5, sweep + std.f32.sin(x) * 2.0), 0.0, M_RAINCLOUD)
+        }
+    }
+    for i in 0..g.life.specks.len() {
+        let s = g.life.specks[i]
+        put_sized(mut d, mut out, s.p, s.size, s.size, s.size, M_SPECK + s.kind)
+    }
+    w.draw_guides(mut d, mut out, p)
+
+    // The soil and the crops carry their cell in the mesh and take the state from uCells.
+    simkit.own_begin(mut d, mut out, PROG_FIELD, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.vec3s(mut out, U_CELLS, packed_cells(g.field))
+    d.float(mut out, U_CALM, if inp.calm { 0.0 } else { 1.0 })
+    put(mut d, mut out, zero, 0.0, M_SOIL)
+    for j in 0..ROWS {
+        let seen: u32 = 0
+        for i in 0..COLS {
+            let s = g.field.state[(j * COLS + i).to_u64()]
+            if s < 6 {
+                seen = seen | (1 << s)
+            }
+        }
+        for s in 0..6 {
+            if (seen & (1 << s.to_u32())) != 0 {
+                d.mesh(mut out, M_STRIP + j * 6 + s.to_u32())
+            }
+        }
+    }
+    // Tracks lie over the ground and do not write depth.
+    d.state(mut out, true, false, 1, 0)
+    simkit.own_begin(mut d, mut out, PROG_TRACK, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    for b in 0..8 {
+        d.vec3s(mut out, U_SEG, packed_tracks(g.tracks, b.to_u32() * 128))
+        d.mesh(mut out, M_TRACKS)
+    }
+    d.state(mut out, true, true, 0, 1)
+    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, wet, M_SCREEN)
+    if g.level == 9 {
+        simkit.draw_rain(mut d, mut out, vp, cam.eye, w.time, 1.0, M_RAIN)
+    }
+    simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(0.0, 0.0, true), M_SCREEN)
+    simkit.hud_begin(mut d, mut out)
+    w.draw_overlay(mut d, mut out, inp, cam, p)
+    d.end(mut out)
+}
+
+/// Rings and arrows that say where to go, without words.
+fn World.draw_guides(w: World, mut d: simkit.Draw, mut out: [f32], p: Truck) {
+    let g = w.game
+    let beat = std.f32.sin(w.time * 4.0)
+    if g.stage == CHICK && g.phase != PH_DONE && g.awake <= 0.0 {
+        let r = 2.5 + 0.35 * beat
+        put_sized(mut d, mut out, v(p.x + std.f32.sin(p.yaw), 0.12, p.z + std.f32.cos(p.yaw)), r, 1.0, r, M_RING)
+    }
+    if w.spot_t > 0.0 && g.stage != CHICK {
+        let r = 0.5 + (0.6 - w.spot_t)
+        put_sized(mut d, mut out, v(w.spot.x, 0.12, w.spot.z), r, 1.0, r, M_RING)
+    }
+    let goal = p2(SILO_STOP_X, SILO_STOP_Z)
+    let show = g.phase == PH_SILO && g.silo <= 0.0
+    if g.phase == PH_BARN_GO {
+        goal = p2(BARN_X, -3.0)
+        show = true
+    } else if g.phase == PH_BARN_IN {
+        goal = p2(BARN_X, -21.0)
+        show = true
+    }
+    if show && g.stage != CHICK {
+        let ringr = 1.8 + 0.25 * beat
+        put_sized(mut d, mut out, v(goal.x, 0.12, goal.z), ringr, 1.0, ringr, M_RING)
+        let to = goal.sub(p.rear())
+        if to.len() > 6.0 {
+            let at = p.rear().add(to.scale(4.5 / to.len()))
+            put(mut d, mut out, v(at.x, 3.4 + beat * 0.15, at.z), std.f32.atan2(to.x, to.z), M_WAY)
+        }
+    }
+    if g.stage == HORSE && field_phase(g.phase) && !g.lowered {
+        put(mut d, mut out, v(p.x, 4.2 + beat * 0.2, p.z), p.yaw, M_WAY)
+    }
+}
+
+fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, cam: simkit.Camera, p: Truck) {
+    let g = w.game
+    if w.screen == SCREEN_MENU {
+        for t in menu_layout(inp.width, inp.height) {
+            let picked = t.id == g.stage || t.id == T_LEVEL + g.level - 1
+            if picked {
+                d.vec4(mut out, simkit.U_TINT, 0.85, 0.40, 0.03, 0.95)
+            } else if t.id == T_BACK {
+                d.vec4(mut out, simkit.U_TINT, 0.05, 0.35, 0.10, 0.92)
+            } else {
+                d.vec4(mut out, simkit.U_TINT, 0.06, 0.04, 0.10, 0.82)
+            }
+            simkit.mark(mut d, mut out, inp, M_DISC, t.x, t.y, t.r, 0.0)
+        }
+        return
+    }
+    simkit.draw_pads(mut d, mut out, inp, pads_for(w.screen, g.stage, g.phase == PH_DONE), w.down, M_DISC)
+    // A tapping hand until the chick's first touch, and again after a long rest.
+    if g.stage == CHICK && g.phase != PH_DONE && g.awake <= 0.0 && (!g.started || w.idle > 9.0) {
+        let at = to_screen(cam, inp, v(p.x, 1.4, p.z))
+        let tap = std.f32.abs(std.f32.sin(w.time * 3.2))
+        let size: f32 = std.f32.max(34.0, std.f32.min(inp.width, inp.height) * 0.07)
+        let x = at.0 + size * 0.7 + tap * size * 0.25
+        let y = at.1 + size * 1.0 + tap * size * 0.35
+        d.vec4(mut out, simkit.U_TINT, 0.02, 0.02, 0.05, 0.85)
+        simkit.mark(mut d, mut out, inp, M_HAND, x + 3.0, y + 3.0, size * 1.08, -0.35)
+        d.vec4(mut out, simkit.U_TINT, 1.0, 0.95, 0.85, 1.0)
+        simkit.mark(mut d, mut out, inp, M_HAND, x, y, size, -0.35)
+    }
+}
