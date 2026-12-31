@@ -334,7 +334,7 @@ pub fn Game.in_barn(g: Game) -> bool {
 
 pub fn Game.ready_to_back(g: Game) -> bool {
     let t = g.truck
-    t.z > -12.0 && t.z < 2.0 && std.f32.abs(t.x - BARN_X) < 3.0 && std.f32.abs(t.yaw) < 0.6 && std.f32.abs(t.trailer_axle().x - BARN_X) < 3.0
+    t.z > -7.5 && t.z < 3.0 && std.f32.abs(t.x - BARN_X) < 3.0 && std.f32.abs(t.yaw) < 0.6 && std.f32.abs(t.trailer_axle().x - BARN_X) < 3.0
 }
 
 fn Game.top_speed(g: Game) -> f32 { if g.stage == CHICK { 2.8 } else if g.stage == DOG { 3.5 } else { 4.0 } }
