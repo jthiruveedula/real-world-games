@@ -192,3 +192,24 @@ test "smoke shows it is being soaked, and pops confetti when it goes" {
     }
     assert(w.game.smoke[0].wet == 0.0)
 }
+
+/// A second finger on the middle of the pad `id`, beside a palm that never lifts.
+fn beside_palm(mut w: World, id: u32) {
+    let resting = panel(WIDE, TALL)
+    finger(mut resting, 1, 100.0, TALL - 40.0)
+    run(mut w, resting, 3)
+    for b in simkit.pad_layout(w.pads(WIDE, TALL), WIDE, TALL) {
+        if b.id == id {
+            finger(mut resting, 2, b.x, b.y)
+        }
+    }
+    run(mut w, resting, 3)
+}
+
+test "a palm held through a change of screen does not deaden the next buttons" {
+    let w = driver(2)
+    beside_palm(mut w, PAD_MENU)
+    assert(w.game.screen == MENU)
+    beside_palm(mut w, PAD_LEVEL + 3)
+    assert(w.game.call == 3)
+}

@@ -20,6 +20,8 @@ pub struct World {
     /// Steering and pedals, and the fingers that must lift before they may drive.
     drive: simkit.DriveControls
     parked: Vec<u32>
+    /// Fingers that were down when the screen changed; they press nothing until lifted.
+    stale: Vec<u32>
     sizzle: f32
     drawn: u64
     mix: simkit.Mixer
@@ -39,7 +41,7 @@ pub fn look() -> simkit.Look {
 }
 
 pub fn world_new(seed: u32) -> World {
-    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, drive: simkit.drive_controls(), parked: [], sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
+    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, drive: simkit.drive_controls(), parked: [], stale: [], sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
 }
 
 fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 && !w.game.armed && w.game.off_bay() < 2.0 && w.game.engine.v < 0.1 }
@@ -153,6 +155,35 @@ fn World.read_drive(mut w: World, mut inp: simkit.Input) -> simkit.DriveInput {
     w.drive.read(inp, inp.dt, w.game.engine.v)
 }
 
+/// Take the stale fingers off the glass, so a palm left there cannot hold up the next tap.
+/// Driving keeps them: there `parked` holds them back from the controls.
+fn World.lift_stale(mut w: World, mut inp: simkit.Input) {
+    let stale: Vec<u32> = []
+    let px: Vec<f32> = []
+    let py: Vec<f32> = []
+    let ids: [u32; 5] = [0; 5]
+    let drives = w.game.screen == DRIVE
+    for i in 0..std.num.min(inp.px.len(), 5) {
+        let old = has_code(w.stale, inp.ids[i])
+        if old {
+            stale.push(inp.ids[i])
+        }
+        if drives || !old {
+            ids[px.len()] = inp.ids[i]
+            px.push(inp.px[i])
+            py.push(inp.py[i])
+        }
+    }
+    w.stale = move stale
+    inp.px = move px
+    inp.py = move py
+    inp.ids = ids
+    // A held key still waits to be let go.
+    if !drives && inp.codes.len() == 0 {
+        w.locked = false
+    }
+}
+
 fn has_code(codes: Vec<u32>, code: u32) -> bool {
     for i in 0..codes.len() {
         if codes[i] == code {
@@ -209,6 +240,11 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.game.cheer = false
     let was = w.game.screen
     let wet = w.game.spraying
+    let on_glass: Vec<u32> = []
+    for i in 0..std.num.min(inp.px.len(), 5) {
+        on_glass.push(inp.ids[i])
+    }
+    w.lift_stale(mut inp)
     let di = w.read_drive(mut inp)
     let t = simkit.read_pads_beside(w.pads(inp.width, inp.height), inp, w.down, w.drive)
     w.down = t.down
@@ -265,6 +301,7 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.game.horn = w.game.horn || horn
     if was != w.game.screen {
         w.locked = true
+        w.stale = move on_glass
     }
     let pos = w.spot()
     w.view.follow(w.game, pos, w.game.engine.yaw, simkit.aspect_of(inp), inp.dt, inp.calm)
