@@ -29,7 +29,7 @@ shows the size of the module it actually loaded.
 | Farm Day | `games/tractor/` | 246.3 KB | [docs/tractor.md](docs/tractor.md) |
 | Little Airfield | `games/plane/` | 203.5 KB | [docs/plane.md](docs/plane.md) |
 | Rescue Day | `games/fire/` | 224.6 KB | [docs/fire.md](docs/fire.md) |
-| Rocket Day | `games/rocket/` | 131.9 KB | [docs/rocket.md](docs/rocket.md) |
+| Rocket Day | `games/rocket/` | 153.1 KB | [docs/rocket.md](docs/rocket.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
