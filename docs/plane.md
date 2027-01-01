@@ -55,9 +55,14 @@ Calm is on by itself when the device asks for reduced motion.
 
 ## Size and cost
 
-Module 192.4 KB (limit 300 KB). About 56,000 triangles held, about 87,000 to 94,000 drawn
-in a frame, shadow pass included. 60 frames a second in headless Chrome on the
-development Mac.
+Module 199 KB (limit 300 KB). About 60,500 triangles held, about 94,000 to 101,000 drawn
+in a frame, shadow pass included. The draw list peaks near 2,100 floats.
+
+## Beside the strip
+
+Ailerons, elevator and rudder follow the finger. By the start there is a hangar, fuel
+drums and eight friends who wave, and jump for a good landing; they wave more gently
+under Calm, and are not drawn once the plane is far away.
 
 ## Differences from the design brief
 
