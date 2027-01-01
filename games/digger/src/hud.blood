@@ -65,7 +65,7 @@ pub fn World.words(w: World, touch: bool) -> str {
     s
 }
 
-/// Button names; in the menu, the job discs' names.
+/// Button names; in the menu, the job buttons' names.
 pub fn World.labels(w: World, width: f32, height: f32) -> str {
     if !w.menu { return simkit.label_lines(pads(w.drive, w.expert, w.g.won >= 0.0), width, height) }
     let spots = menu_spots(width, height)
@@ -77,7 +77,8 @@ pub fn World.labels(w: World, width: f32, height: f32) -> str {
             level_name(i.to_u32())
         }
         let x = spots[i].x
-        let y = spots[i].y
+        // A job's name sits a little high, over its stars.
+        let y = spots[i].y - if i.to_u32() < L_FREE { spots[i].r * 0.18 } else { 0.0 }
         let r = spots[i].r
         s.push("$x\t$y\t$r\t$name\n")
     }
@@ -92,6 +93,14 @@ fn bar(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, w:
 }
 
 fn tint(mut d: simkit.Draw, mut out: [f32], r: f32, g: f32, b: f32, a: f32) { d.vec4(mut out, simkit.U_TINT, r, g, b, a) }
+
+/// A menu button: two round ends and a bar between them.
+fn pill(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, w: f32, r: f32) {
+    let mid = w - r
+    disc(mut d, mut out, inp, x - mid, y, r)
+    disc(mut d, mut out, inp, x + mid, y, r)
+    bar(mut d, mut out, inp, x - mid, y - r, mid * 2.0, r * 2.0)
+}
 
 fn disc(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, r: f32) { simkit.mark(mut d, mut out, inp, M_DISC, x, y, r, 0.0) }
 
@@ -126,10 +135,10 @@ pub fn World.flat(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Inpu
             let level = i.to_u32()
             if level == w.picked {
                 tint(mut d, mut out, 1.0, 0.85, 0.15, 1.0)
-                disc(mut d, mut out, inp, s.x, s.y, s.r + 5.0)
+                pill(mut d, mut out, inp, s.x, s.y, s.w + 5.0, s.r + 5.0)
             }
             if level == LEVELS && w.expert { tint(mut d, mut out, 0.80, 0.36, 0.04, 1.0) } else { tint(mut d, mut out, 0.16, 0.24, 0.40, 1.0) }
-            disc(mut d, mut out, inp, s.x, s.y, s.r)
+            pill(mut d, mut out, inp, s.x, s.y, s.w, s.r)
             if level < L_FREE {
                 let stars = (w.g.best >> (level * 2)) & 3
                 for k in 0..3 {

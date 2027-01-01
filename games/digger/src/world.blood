@@ -36,10 +36,19 @@ pub fn pads(drive: bool, expert: bool, won: bool) -> Vec<simkit.Pad> {
     all
 }
 
+/// A menu button: a pill with round ends, `w` half its width and `r` half its height.
 @derive(Copy)
-pub struct Spot { x: f32, y: f32, r: f32 }
+pub struct Spot { x: f32, y: f32, r: f32, w: f32 }
 
-/// The job menu: eight job discs, then the each-joint switch.
+/// Is the point on the pill?
+pub fn Spot.holds(s: Spot, x: f32, y: f32) -> bool {
+    let dx = std.f32.max(std.f32.abs(x - s.x) - (s.w - s.r), 0.0)
+    let dy = y - s.y
+    dx * dx + dy * dy <= s.r * s.r
+}
+
+/// The job menu: eight job buttons, then the each-joint switch. They are wider than
+/// they are tall, so the page's 16px names fit on the narrowest phone.
 pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     let cols: u32 = if width > height { 4 } else { 2 }
     let rows = LEVELS / cols
@@ -48,11 +57,12 @@ pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     let cw = width / cols.to_f32()
     let ch = (height * 0.83 - top) / rows.to_f32()
     let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 56.0)
+    let half = simkit.clampf(cw * 0.5 - 6.0, r, 78.0)
     let all: Vec<Spot> = []
     for i in 0..LEVELS {
-        all.push(Spot { x: ((i % cols).to_f32() + 0.5) * cw, y: top + ((i / cols).to_f32() + 0.5) * ch, r: r })
+        all.push(Spot { x: ((i % cols).to_f32() + 0.5) * cw, y: top + ((i / cols).to_f32() + 0.5) * ch, r: r, w: half })
     }
-    all.push(Spot { x: width * 0.5, y: height * 0.91, r: simkit.clampf(height * 0.055, 22.0, 32.0) })
+    all.push(Spot { x: width * 0.5, y: height * 0.91, r: simkit.clampf(height * 0.055, 22.0, 32.0), w: 70.0 })
     all
 }
 
@@ -306,9 +316,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             } else if pointing && !w.touching {
                 let spots = menu_spots(inp.width, inp.height)
                 for i in 0..spots.len() {
-                    let dx = inp.px[0] - spots[i].x
-                    let dy = inp.py[0] - spots[i].y
-                    if dx * dx + dy * dy <= spots[i].r * spots[i].r {
+                    if spots[i].holds(inp.px[0], inp.py[0]) {
                         w.choose(i.to_u32())
                         break
                     }
