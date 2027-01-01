@@ -436,18 +436,31 @@ pub fn contact_mesh() -> simkit.Mesh {
 /// A ragged little ball for dust and spray.
 pub fn puff_mesh() -> simkit.Mesh {
     let m = simkit.mesh_new()
-    let white = simkit.paint(1.0, 1.0, 1.0)
-    let up = simkit.v3(0.0, 1.0, 0.0)
-    let down = simkit.v3(0.0, -0.8, 0.0)
-    for i in 0..6 {
-        let a = i.to_f32() * simkit.TAU / 6.0
-        let b = (i + 1).to_f32() * simkit.TAU / 6.0
-        let p = simkit.v3(std.f32.sin(a), 0.1, std.f32.cos(a))
-        let q = simkit.v3(std.f32.sin(b), -0.1, std.f32.cos(b))
-        m.tri(up, p, q, white)
-        m.tri(down, q, p, white)
+    for ring in 0..3 {
+        for s in 0..8 {
+            let j = ring.to_u32()
+            let k = s.to_u32()
+            if j > 0 {
+                puff_corner(mut m, j, k)
+                puff_corner(mut m, j + 1, k)
+                puff_corner(mut m, j, k + 1)
+            }
+            if j < 2 {
+                puff_corner(mut m, j, k + 1)
+                puff_corner(mut m, j + 1, k)
+                puff_corner(mut m, j + 1, k + 1)
+            }
+        }
     }
     m
+}
+
+/// A point of a soft round cloud, lit from its middle outwards.
+fn puff_corner(mut m: simkit.Mesh, ring: u32, k: u32) {
+    let phi = ring.to_f32() * simkit.TAU / 6.0
+    let a = k.to_f32() * simkit.TAU / 8.0
+    let n = simkit.v3(std.f32.sin(phi) * std.f32.cos(a), 0.0 - std.f32.cos(phi), std.f32.sin(phi) * std.f32.sin(a))
+    m.vert(n, n, simkit.paint(1.0, 1.0, 1.0))
 }
 
 /// A unit square of road for one length of skid mark.

@@ -33,7 +33,9 @@ pub const HAZE_BODY: str = """
     void main() {
       vec3 n = normalize(vNormal);
       vec3 c = shade(vColour * uTint.rgb, n);
-      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), uTint.a);
+      // Thick in the middle, nothing at the rim.
+      float face = abs(dot(n, normalize(uCam - vWorld)));
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), uTint.a * min(face * face * 1.5, 1.0));
     }
     """
 
@@ -47,8 +49,18 @@ pub fn pads() -> Vec<simkit.Pad> {
 
 pub fn look() -> simkit.Look {
     let l = simkit.day()
-    l.sun = simkit.v3(0.55, 0.52, -0.42)
-    l.haze = 0.0028
+    // The hour before sunset: a low warm sun, a deep blue overhead, gold at the skyline.
+    l.sun = simkit.v3(0.55, 0.34, -0.42)
+    l.sunlight = simkit.v3(3.1, 2.15, 1.2)
+    l.zenith = simkit.v3(0.07, 0.19, 0.52)
+    l.mid = simkit.v3(0.28, 0.46, 0.80)
+    l.horizon = simkit.v3(0.86, 0.68, 0.55)
+    l.sunward = simkit.v3(1.35, 0.80, 0.40)
+    l.halo = simkit.v3(0.90, 0.55, 0.24)
+    l.ground = simkit.v3(0.24, 0.18, 0.12)
+    l.cloud = simkit.v3(0.86, 0.70, 0.66)
+    l.cloud_sunlit = simkit.v3(1.45, 1.05, 0.70)
+    l.haze = 0.0024
     l
 }
 
@@ -955,7 +967,8 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     d.mesh(mut out, MESH_LAMPS_AT)
     w.drawn += w.tri(MESH_LAMPS_AT)
     w.draw_wheels(mut d, mut out, at, MESH_WHEEL_AT)
-    d.program(mut out, simkit.PROG_LIT)
+    simkit.own_begin(mut d, mut out, PROG_LAND, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.vec4(mut out, simkit.U_TINT, 0.0, 0.0, fine, 1.0)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
     for i in 0..w.centre.len() {
         let reach: f32 = if i < w.chunks { SEE_ROAD } else if i < w.chunks * 2 { SEE_THINGS } else { 1300.0 }

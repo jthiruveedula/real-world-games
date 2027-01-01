@@ -38,6 +38,13 @@ pub const PAINT_BODY: str = """
     uniform sampler2D uEnv;
     in vec3 vLocal;
     float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    // Smooth blotches between 0 and 1.
+    float speckle(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash3(vec3(i, 1.0)), b = hash3(vec3(i + vec2(1.0, 0.0), 1.0)), c = hash3(vec3(i + vec2(0.0, 1.0), 1.0)), d = hash3(vec3(i + 1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
     // 1 on a thin line `w` wide round d = 0, smoothed by the pixel size.
     float line(float d, float w) { float f = fwidth(d); return (1.0 - smoothstep(w, w + f, abs(d))) * min(1.0, 2.0 * w / max(f, 0.0001)); }
     // What a polished panel mirrors: the sky, a dark band of far hills, then the ground.
@@ -65,7 +72,7 @@ pub const PAINT_BODY: str = """
       float nh = max(dot(n, h), 0.0);
       float nl = max(dot(n, uSun), 0.0);
       float sh = sunlight(vWorld, n);
-      vec3 sunCol = vec3(2.6, 1.55, 0.85);
+      vec3 sunCol = vec3(3.1, 2.15, 1.2);
       vec3 irr = max(uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * n.x * n.y + uSH[5] * n.y * n.z
         + uSH[6] * (3.0 * n.z * n.z - 1.0) + uSH[7] * n.x * n.z + uSH[8] * (n.x * n.x - n.y * n.y), vec3(0.0));
       float fres = pow(1.0 - clamp(nv, 0.0, 1.0), 5.0);
@@ -142,10 +149,10 @@ pub const PAINT_BODY: str = """
       if (uTint.y > 0.01 && kind < 6.5) {
         float low = 1.0 - smoothstep(-0.28, 0.34, vLocal.y);
         float tail = smoothstep(-1.5, -2.0, vLocal.z) * 0.7;
-        float grain = hash3(floor(vLocal * 24.0)) * 0.35 + 0.35 * sin(vLocal.z * 13.0 + vLocal.y * 31.0) * sin(vLocal.x * 17.0 - vLocal.y * 9.0) + 0.6;
+        float grain = 0.6 * speckle(vec2(vLocal.z * 5.0 + vLocal.x * 7.0, vLocal.y * 9.0)) + 0.5 * speckle(vec2(vLocal.z * 19.0 - vLocal.x * 23.0, vLocal.y * 27.0)) + 0.25;
         float mud = clamp((low + tail) * grain * uTint.y, 0.0, 0.85);
         if (kind > 0.5 && kind < 1.5) mud *= 0.5;
-        if (kind > 5.5) mud *= 0.4;
+        if (kind > 4.5) mud *= 0.25;
         c = mix(c, vec3(0.25, 0.17, 0.09) * (light + 0.1), mud);
       }
       c = fogMix(c, vWorld - uCam, uSun);
