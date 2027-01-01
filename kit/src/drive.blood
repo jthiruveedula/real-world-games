@@ -268,7 +268,8 @@ pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32)
     let stick = gentle(past(std.f32.abs(inp.analog.x), 0.15))
     if c.held {
         c.steer = finger_steer
-    } else if stick > 0.0 {
+    } else if stick > 0.0 && target == 0.0 {
+        // Keys beat the stick: a worn one that rests to one side must not overrule them.
         c.steer = if inp.analog.x > 0.0 { -stick } else { stick }
     } else {
         // Back to the middle quickly, across to the other side quicker still.

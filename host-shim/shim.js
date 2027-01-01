@@ -199,11 +199,13 @@
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   const driving = new Set([32, 37, 38, 39, 40, 65, 68, 83, 87]);
-  const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
-  addEventListener('keydown', (e) => { if (e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (driving.has(keyOf(e))) finger = false; if (block.has(e.code)) e.preventDefault(); });
+  // WASD by where the key is, so they sit together on any layout.
+  const PLACES = { KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68 };
+  const keyOf = (e) => ARROWS[e.code] || PLACES[e.code] || ARROWS[e.key] || e.keyCode;
+  addEventListener('keydown', (e) => { if (e.metaKey || ((e.code === 'Space' || e.code === 'Enter') && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (driving.has(keyOf(e))) finger = false; if (block.has(e.code)) e.preventDefault(); });
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
   addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
-  addEventListener('blur', () => { keys.clear(); pointers.clear(); away = true; });
+  addEventListener('blur', () => { keys.clear(); pointers.clear(); away = true; attend(); });
   // Each finger gets a small number of its own, as browsers' pointer ids can be negative or too
   // big for a float. A number is only given out again after a frame without it, so a new finger
   // is never taken for the one that just lifted.
@@ -220,7 +222,25 @@
     finger = e.pointerType !== 'mouse';
     if (e.pointerType === 'touch') touch = true;
   };
-  canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); put(e); });
+  // Keys go to whichever page or frame has the focus. Take it at the start and on every press,
+  // and where there is a mouse say when keys are going somewhere else.
+  canvas.tabIndex = 0;
+  canvas.style.outline = 'none';
+  const mouse = matchMedia('(hover: hover) and (pointer: fine)');
+  const note = document.getElementById('click-to-play');
+  const attend = () => {
+    const away = mouse.matches && !document.hasFocus();
+    document.documentElement.dataset.keys = away ? 'away' : 'here';
+    if (note) note.hidden = !away;
+  };
+  const grab = () => {
+    if (window.focus) window.focus();
+    canvas.focus({ preventScroll: true });
+    attend();
+  };
+  addEventListener('focus', attend);
+  grab();
+  canvas.addEventListener('pointerdown', (e) => { grab(); canvas.setPointerCapture(e.pointerId); put(e); });
   canvas.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) put(e); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (pointers.has(e.pointerId)) lifted.add(e.pointerId); });
   // Safari zooms on a pinch whatever the page says about touch.
@@ -234,6 +254,7 @@
   const buttons = [[0, 32], [1, 72], [3, 67], [12, 87], [13, 83], [14, 65], [15, 68]];
   // Stick across, stick down, right trigger, left trigger.
   const analog = [0, 0, 0, 0];
+  const AGAINST = { 65: [68, 39], 68: [65, 37], 87: [83, 40], 83: [87, 38] };
   const controller = () => {
     const pressed = new Set(), pushed = new Set();
     analog.fill(0);
@@ -524,7 +545,10 @@
     input[2] = h;
     input[3] = touch ? 1 : 0;
     let held = 0;
-    const codes = new Set(tapped ? [77, ...keys] : keys);
+    const codes = new Set(tapped ? [77] : []);
+    // There is room for eight, so the keys that drive go in first.
+    for (const code of keys) if (driving.has(code)) codes.add(code);
+    for (const code of keys) codes.add(code);
     tapped = false;
     let made = 0;
     if (padded) {
@@ -532,7 +556,8 @@
       for (const code of pressed) codes.add(code);
       for (const code of codes) { if (held === 8) break; input[5 + held++] = code; }
       for (const code of pushed) {
-        if (held === 8 || codes.has(code)) continue;
+        // A drifting stick must not cancel the key held the other way.
+        if (held === 8 || codes.has(code) || AGAINST[code].some((c) => keys.has(c))) continue;
         input[5 + held++] = code;
         made++;
       }
@@ -587,6 +612,7 @@
       mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
       if (x.sim_labels) label(w, h);
       if (x.sim_progress) keep();
+      attend();
       shake.hidden = !(canBuzz && touch);
       easyButton.hidden = !(x.sim_drive && finger);
     }
