@@ -320,10 +320,14 @@ test('one stray tap neither leaves a flight nor turns the steadying off', async 
   assert.match(g.hud(), /Pick a flight/);
 });
 
-test('escape leaves a flight for the menu', async () => {
+test('escape and a controller B leave a flight for the menu', async () => {
   const g = await boot();
   g.frame();
   choose(g, 0);
   g.frame({ keys: [27] });
+  assert.match(g.hud(), /Pick a flight/);
+  // A controller's B button, which the host sends as 72.
+  choose(g, 0);
+  g.frame({ keys: [72] });
   assert.match(g.hud(), /Pick a flight/);
 });

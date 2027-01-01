@@ -14,6 +14,8 @@ const KEY_SPACE: u32 = 32
 const KEY_R: u32 = 82
 const KEY_ESCAPE: u32 = 27
 const KEY_P: u32 = 80
+/// What the host sends for a controller's B button: "back", as there is no Start.
+const KEY_PAD_B: u32 = 72
 /// How long a first tap waits for its second, where one stray tap must not do it.
 const ASK: f32 = 3.0
 
@@ -144,7 +146,7 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.shown += inp.dt
     w.asking = std.f32.max(w.asking - inp.dt, 0.0)
     w.narrow = inp.width < 520.0
-    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if inp.keys.back { 64 } else { 0 }) | (if has_code(inp, KEY_ESCAPE) { 128 } else { 0 })
+    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if inp.keys.back { 64 } else { 0 }) | (if has_code(inp, KEY_ESCAPE) || has_code(inp, KEY_PAD_B) { 128 } else { 0 })
     w.keys_now = keys
     w.stale_keys = w.stale_keys & keys
     let live = keys & (keys ^ w.stale_keys)
