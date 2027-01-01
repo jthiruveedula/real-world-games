@@ -141,8 +141,12 @@ pub fn Game.menu_update(mut g: Game, inp: simkit.Input) {
         free = 0
     }
     let pressing = free != simkit.NO_POINTER
-    if pressing && !g.touching {
-        g.choose(spot_at(inp.width, inp.height, inp.px[free], inp.py[free]))
+    // Any finger newly down picks, so a palm resting on the glass does not lock the menu.
+    let more = inp.px.len() > g.fingers
+    g.fingers = inp.px.len()
+    if pressing && (!g.touching || more) {
+        let last = inp.px.len() - 1
+        g.choose(spot_at(inp.width, inp.height, inp.px[last], inp.py[last]))
     }
     if g.menu {
         g.touching = pressing

@@ -10,7 +10,7 @@ is no clock and there is no way to lose.
 | Age | Driving | Ladder and water |
 | --- | --- | --- |
 | 2-4 | Drives itself. The menu starts by itself after a few seconds. | Raises and aims itself; any key or tap splashes, and it carries on alone if left |
-| 5-8 | Hold Go; steering is helped and the engine is kept on the road, so holding Go always arrives | Press Up, nudge Left and Right, hold Water |
+| 5-8 | Hold the gas pedal or the up key; steering is helped and the engine is kept on the road, so holding it always arrives | Press Up, nudge Left and Right, hold Water |
 | 9+ | Steer, brake and reverse, park in the box facing either way (hints say which way) | Turn, lift, extend and aim by hand; a ring shows where water will fall |
 
 ## Stars
@@ -20,12 +20,19 @@ visit, which picks the first call still without one.
 
 ## Controls
 
-Every button is on screen. Keys:
+Driving uses the controls every vehicle game here shares: slide a finger on the
+left half to steer, and press the gas (higher is faster) and brake pedals in the
+lower right corner. The easy drive button leaves only a wide brake, and the
+engine goes by itself after the first touch. Holding the brake at rest backs up.
+Horn and Ladder sit along the top, so a second finger can press them while the
+first drives. A finger that was down through a menu does nothing until lifted.
+The youngest age drives itself and shows no driving controls. A gamepad's stick
+and triggers steer and drive. Keys:
 
 | Key | Does |
 | --- | --- |
 | Arrows or WASD | Drive and steer; turn and lift the ladder |
-| Hold Back (or Go) at rest | Change between forwards and backwards |
+| Hold Down (or Up) at rest | Change between forwards and backwards |
 | Space | Horn while driving, water while spraying |
 | Enter | Go, Ladder, Up, Drive again, Next |
 | Up or W when parked (5-8, 9+) | Raise the ladder |
@@ -35,6 +42,8 @@ Every button is on screen. Keys:
 | 1 to 9, 0 | Pick a call on the menu |
 | M | Sound on or off |
 
+A controller's A button (Space) also goes on to the next call, two seconds into the cheer.
+
 A finger can also tap the open picture to start or splash, and drag to aim.
 
 ## The station crew
@@ -43,9 +52,14 @@ The station dog sits by the parking bay and wags, so the place to stop has a
 friend in it. Once the engine is parked a firefighter stands beside it, watches
 the smoke, then turns round and waves on the cheer. Reduced motion stops the wag.
 
+Smoke that is being soaked ducks and turns pale, and each lot that goes out pops
+a little confetti. Reduced motion keeps the pale tone and drops the ducking.
+
+As the engine parks, the box flashes a spreading green ring. Reduced motion keeps the ring still and only fades it.
+
 ## Size
 
-- Module: 220.3 KB.
+- Module: 238.3 KB.
 - Scene: 112,880 triangles held; up to about 255,000 drawn a frame including the
   shadow pass; the draw list peaks near 6,500 floats of 32,768 (a scripted run
   of all ten calls through the module in Node).

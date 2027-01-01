@@ -48,7 +48,7 @@ pub fn export_mesh(h: u64, id: u32, mut out: [f32]) -> u32 {
 pub fn export_frame(h: u64, raw: [f32], mut out: [f32]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
     let inp = simkit.read_input(raw)
-    w.update(inp)
+    w.update(mut inp)
     let n = w.render(inp, mut out)
     std.hot.box_put(h, move w)
     n
@@ -80,6 +80,9 @@ pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
 pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
     let text = simkit.label_lines(w.pads(width, height), width, height)
+    if w.game.screen == DRIVE && w.game.stage > 0 {
+        text.push(stop_labels(w.drive.label_lines(width, height)))
+    }
     std.hot.box_put(h, move w)
     simkit.copy_text(text, mut out)
 }
@@ -111,6 +114,10 @@ pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
     std.hot.box_put(h, move w)
     simkit.copy_text(text, mut out)
 }
+
+/// This game drives with the shared controls, so the host offers "Easy drive".
+@export("sim_drive")
+pub fn export_drive() -> u32 { 1 }
 
 /// Optional: the vibration for this frame, if any.
 @export("sim_haptic")

@@ -28,8 +28,8 @@ shows the size of the module it actually loaded.
 | Mountain Train | `games/train/` | 214.8 KB | [docs/train.md](docs/train.md) |
 | Harbour Pilot | `games/boat/` | 214.1 KB | [docs/boat.md](docs/boat.md) |
 | Farm Day | `games/tractor/` | 246.3 KB | [docs/tractor.md](docs/tractor.md) |
-| Little Airfield | `games/plane/` | 203.5 KB | [docs/plane.md](docs/plane.md) |
-| Rescue Day | `games/fire/` | 224.6 KB | [docs/fire.md](docs/fire.md) |
+| Little Airfield | `games/plane/` | 204.1 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 238.3 KB | [docs/fire.md](docs/fire.md) |
 | Rocket Day | `games/rocket/` | 154.5 KB | [docs/rocket.md](docs/rocket.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
