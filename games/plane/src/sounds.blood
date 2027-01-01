@@ -20,6 +20,15 @@ fn swell(t: f32, from: f32, to: f32) -> f32 {
     simkit.clampf((t - from) * 30.0, 0.0, 1.0) * simkit.clampf((to - t) * 12.0, 0.0, 1.0)
 }
 
+/// Air past the wings, gusting once every three seconds.
+fn wind_voice() -> Vec<f32> {
+    let v = simkit.band(3.0, 180.0, 1300.0, 9)
+    for i in 0..v.len() {
+        v[i] = v[i] * (0.75 + 0.25 * simkit.wave(1.0 / 3.0, simkit.time_of(i)))
+    }
+    v
+}
+
 /// Two soft low notes: a friendly word that the nose is too high.
 fn hoo_voice() -> Vec<f32> {
     let v: Vec<f32> = []
@@ -75,7 +84,7 @@ fn tune_voice() -> Vec<f32> {
 }
 
 pub fn sound(id: u32) -> Vec<f32> {
-    let v = if id == SOUND_ENGINE { simkit.engine_voice() } else if id == SOUND_WIND { simkit.hiss(3.0, 0.20, 0.02, 9) } else if id == SOUND_CHIME { simkit.chime_voice() } else if id == SOUND_HOO { hoo_voice() } else if id == SOUND_SQUEAK { squeak_voice() } else if id == SOUND_TOOT { toot_voice() } else { tune_voice() }
+    let v = if id == SOUND_ENGINE { simkit.engine_voice() } else if id == SOUND_WIND { wind_voice() } else if id == SOUND_CHIME { simkit.chime_voice() } else if id == SOUND_HOO { hoo_voice() } else if id == SOUND_SQUEAK { squeak_voice() } else if id == SOUND_TOOT { toot_voice() } else { tune_voice() }
     simkit.normalise(mut v)
     v
 }
