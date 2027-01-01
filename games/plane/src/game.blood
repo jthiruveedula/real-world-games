@@ -163,6 +163,26 @@ pub fn rings_left(route: Vec<Wp>, from: u32) -> u32 {
     n
 }
 
+/// With the rings done, "Time to land" needs an arrow that shows where.
+pub fn Game.guiding(g: Game) -> bool {
+    g.phase == PHASE_FLY && !g.plane.ground && rings_left(g.route, g.idx) == 0
+}
+
+/// Where that arrow points: the next turn on the way home, then down the runway. Wide of it
+/// and already alongside, it leads back out for another go.
+pub fn Game.guide_to(g: Game) -> simkit.V3 {
+    if g.idx < g.route.len().to_u32() {
+        let t = g.route[g.idx.to_u64()]
+        return simkit.v3(t.x, t.y, t.z)
+    }
+    let s = strip_of(g.level)
+    let p = g.plane
+    if p.z > s.from && std.f32.abs(p.x - s.x) > 30.0 {
+        return simkit.v3(s.x, 15.0, s.from - 120.0)
+    }
+    simkit.v3(s.x, s.y, p.z + 90.0)
+}
+
 fn Game.pressed(mut g: Game, bits: u32) {
     if (bits & (1 << PAD_AGAIN)) != 0 {
         g.begin(g.level)
@@ -299,7 +319,7 @@ pub fn Game.command(mut g: Game, brake: bool) -> Cmd {
     let waited: f32 = if no_rings { 3.0 } else { 8.0 }
     g.auto = g.stage == STAGE_LITTLE || (g.stage == STAGE_MIDDLE && g.idle > 4.0) || (g.stage == STAGE_BIG && g.help && g.idle > waited)
     let side: f32 = if g.stage == STAGE_LITTLE { g.sx * 12.0 } else { 0.0 }
-    let route_cmd = if done { final_cmd(p, s, wind) } else { auto_cmd(p, g.from, g.route[g.idx.to_u64()], side, wind, speed) }
+    let route_cmd = if done { final_cmd(p, s, wind) } else { auto_cmd(p, g.from, g.route[g.idx.to_u64()], side, wind, if no_rings { stage_speed(STAGE_LITTLE) } else { speed }) }
     let c = route_cmd
     if !g.auto {
         c = no_cmd()
@@ -456,7 +476,7 @@ fn Game.go_around(mut g: Game) {
         r.push(wp(-480.0, 18.0, -380.0, false))
         r.push(wp(ISLET_X, 5.0, -180.0, false))
     } else {
-        push_circuit(mut r, 1, CIRCUIT, false)
+        push_home(mut r, std.f32.max(g.plane.z + 60.0, 190.0))
     }
     g.from = wp(g.plane.x, g.plane.y, g.plane.z, false)
     g.route = r
@@ -478,7 +498,9 @@ pub fn Game.pass_points(mut g: Game) {
         g.spark_age = 0.0
         g.spark_yaw = -course(g.from.x, g.from.z, t.x, t.z)
     }
-    if hit || passed(g.plane, g.from, t) || (!t.ring && near < 40.0) {
+    // Rolling along underneath is not flying past.
+    let flew = !g.plane.ground && (passed(g.plane, g.from, t) || (!t.ring && near < 40.0))
+    if hit || flew {
         g.from = t
         g.idx += 1
     }
