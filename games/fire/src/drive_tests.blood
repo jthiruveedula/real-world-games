@@ -345,3 +345,33 @@ test "lifting one of two fingers does not swing the ladder" {
     assert(w.game.screen == SPRAY)
     assert(std.f32.abs(simkit.wrap_angle(w.game.aim.slew - slew)) < 0.001)
 }
+
+test "a finished call earns a star that is there next visit" {
+    let w = world_new(3)
+    w.game.stage = 0
+    w.game.start()
+    for _ in 0..40000 {
+        if w.game.screen == CHEER { break }
+        w.game.tick(no_hands())
+    }
+    assert(w.game.done == 1)
+    let next = world_new(3)
+    next.game.restore(w.game.done)
+    assert(next.game.done == 1 && next.game.call == 1 && next.game.screen == MENU)
+    let pads = next.pads(375.0, 667.0)
+    let stars: u32 = 0
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_LEVEL && pads[i].label.len() > 1 {
+            stars += 1
+        }
+    }
+    assert(stars == 1)
+}
+
+test "a kept number that no game wrote changes nothing" {
+    let g = game_new(1)
+    g.restore(0)
+    g.restore(1 << LEVELS)
+    g.restore(4294967295)
+    assert(g.done == 0 && g.call == 0)
+}

@@ -40,9 +40,23 @@ fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 &
 
 pub fn World.pads(w: World, width: f32, height: f32) -> Vec<simkit.Pad> {
     if w.game.screen == MENU {
-        menu_pads(width, height)
+        let all = menu_pads(width, height)
+        starred(mut all, w.game.done)
+        all
     } else {
         pads_for(w.game.screen, w.game.stage, w.at_bay())
+    }
+}
+
+/// Put a star on the button of each finished call.
+pub fn starred(mut pads: Vec<simkit.Pad>, done: u32) {
+    for i in 0..pads.len() {
+        let id = pads[i].id
+        if id >= PAD_LEVEL && id < PAD_NEXT && (done & (1 << (id - PAD_LEVEL))) != 0 {
+            let text = "★"
+            text.push("${id - PAD_LEVEL + 1}")
+            pads[i].label = move text
+        }
     }
 }
 

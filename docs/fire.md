@@ -13,6 +13,11 @@ is no clock and there is no way to lose.
 | 5-8 | Hold Go; steering is helped and the engine is kept on the road, so holding Go always arrives | Press Up, nudge Left and Right, hold Water |
 | 9+ | Steer, brake and reverse, park in the box facing either way (hints say which way) | Turn, lift, extend and aim by hand; a ring shows where water will fall |
 
+## Stars
+
+Every finished call gets a ★ on its button in the menu. The stars are kept for the next
+visit, which picks the first call still without one.
+
 ## Controls
 
 Every button is on screen. Keys:
