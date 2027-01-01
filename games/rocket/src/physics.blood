@@ -81,9 +81,11 @@ pub struct Cmd {
     assist: bool
     /// The goal is done and the job now is to come down gently.
     landing: bool
+    /// Extra help for the youngest pilots: soft falls, a pull to the mark, forgiving feet.
+    gentle: bool
 }
 
-pub fn no_cmd() -> Cmd { Cmd { go: false, tilt: 0.0, assist: true, landing: false } }
+pub fn no_cmd() -> Cmd { Cmd { go: false, tilt: 0.0, assist: true, landing: false, gentle: false } }
 
 /// What the world does to the rocket.
 @derive(Copy)
@@ -137,7 +139,21 @@ pub fn autopilot(r: Rocket, c: Cmd, a: Air) -> (f32, f32) {
             thr = simkit.clampf(hold - r.vy * 0.12 + (a.hover - r.mid_y()) * 0.02, 0.0, 1.0)
         }
     }
-    if r.fuel <= 0.0 { thr = 0.0 }
+    // Let go, and the engine catches the fall by itself. It works even on an empty tank.
+    let caught = false
+    if c.gentle && !c.go && !r.ground {
+        let hold = r.mass() * GRAV / (thrust * std.f32.cos(r.th))
+        let fall = if c.landing { simkit.clampf(up * 0.22 + 3.0, 3.0, 12.0) } else { simkit.clampf(up * 0.1 + 2.5, 2.5, 8.0) }
+        let slack = r.vy - (a.floor_vy - fall)
+        if a.hover > 0.0 && std.f32.abs(r.mid_y() - a.hover) < 18.0 {
+            thr = simkit.clampf(hold - (r.vy + 1.0) * 0.4 + (a.hover - r.mid_y()) * 0.01, 0.0, 1.0)
+            caught = true
+        } else if slack < 0.5 {
+            thr = simkit.clampf(hold - slack, 0.0, 1.0)
+            caught = true
+        }
+    }
+    if r.fuel <= 0.0 && !caught { thr = 0.0 }
     (thr, want)
 }
 
@@ -178,6 +194,8 @@ pub fn Rocket.step(mut r: Rocket, c: Cmd, a: Air) {
     let ax = push * std.f32.sin(r.th) / mass - DRAG_SIDE * thin * std.f32.abs(rel) * rel / mass
     // Grid fins: a little sideways nudge while falling with the engine off.
     if c.assist && thr <= 0.05 { ax += c.tilt * 3.5 }
+    // Hands off the tilt, the gentle help also drifts the rocket over the pad.
+    if c.gentle && c.tilt == 0.0 { ax += simkit.clampf((a.mark - r.x) * 0.3 - r.vx * 0.9, -4.0, 4.0) }
     let ay = push * std.f32.cos(r.th) / mass - felt_gravity(r.vx, a.orbit) - DRAG_UP * thin * std.f32.abs(r.vy) * r.vy / mass
     r.vx += ax * TICK
     r.vy += ay * TICK
@@ -186,6 +204,9 @@ pub fn Rocket.step(mut r: Rocket, c: Cmd, a: Air) {
 }
 
 /// Whether the feet can take this arrival. `vy` is measured against what is under them.
-pub fn soft_enough(r: Rocket, floor_vy: f32) -> bool {
-    r.vy - floor_vy >= -6.5 && std.f32.abs(r.vx) <= 4.5 && std.f32.abs(r.th) < 0.22
+pub fn soft_enough(r: Rocket, floor_vy: f32, gentle: bool) -> bool {
+    let fall: f32 = if gentle { 9.0 } else { 6.5 }
+    let slide: f32 = if gentle { 7.0 } else { 4.5 }
+    let lean: f32 = if gentle { 0.35 } else { 0.22 }
+    r.vy - floor_vy >= -fall && std.f32.abs(r.vx) <= slide && std.f32.abs(r.th) < lean
 }

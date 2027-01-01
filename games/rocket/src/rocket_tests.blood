@@ -330,3 +330,62 @@ test "the Steady switch stays off the bottom of the screen" {
         assert(steady.y + steady.r < heights[i] * 0.5)
     }
 }
+
+/// The next number below `n` from a seeded source.
+fn draw_below(mut seed: u32, n: u32) -> u32 {
+    seed = (seed * 75 + 74) % 65537
+    seed % n
+}
+
+/// A young child: holds GO for a while, lets go for a while, taps now and then, never tilts.
+/// True when the level is won within a minute.
+fn child_wins(level: u32, start: u32) -> bool {
+    let g = game_new()
+    g.begin(level)
+    let seed = (start * 7919 + 1) % 65537
+    let holding = false
+    let left = 60 + draw_below(mut seed, 180)
+    let tap: u32 = 0
+    for _ in 0..7200 {
+        if left == 0 {
+            holding = !holding
+            left = if holding { 36 + draw_below(mut seed, 204) } else { 60 + draw_below(mut seed, 180) }
+        }
+        left -= 1
+        if draw_below(mut seed, 200) == 0 { tap = 12 }
+        g.tick(holding || tap > 0, 0.0)
+        if tap > 0 { tap -= 1 }
+        if g.phase == WIN { return true }
+    }
+    false
+}
+
+fn child_score(level: u32) -> u32 {
+    let won: u32 = 0
+    for seed in 1..11 {
+        if child_wins(level, seed.to_u32()) { won += 1 }
+    }
+    won
+}
+
+test "a child who only holds and releases GO wins the first three flights" {
+    assert(child_score(L_HOP) >= 8)
+    assert(child_score(L_HOVER) >= 6)
+    assert(child_score(L_PAD) >= 6)
+}
+
+test "the extra help needs Steady ON and stops after the third flight" {
+    let g = game_new()
+    g.begin(L_PAD)
+    assert(g.gentle())
+    g.assist = false
+    assert(!g.gentle())
+    g.assist = true
+    g.begin(L_STARS)
+    assert(!g.gentle())
+    // Without it, a landing is judged as strictly as ever.
+    let r = hopper()
+    r.vy = -8.0
+    assert(!soft_enough(r, 0.0, false))
+    assert(soft_enough(r, 0.0, true))
+}
