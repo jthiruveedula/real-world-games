@@ -183,3 +183,35 @@ test "the menu rings the chosen driver and trip" {
     w.menu = true
     assert(rings(mut w) == 2)
 }
+
+fn green_go_drawn(mut w: World, key: u32) -> bool {
+    let out: Vec<f32> = []
+    for _ in 0..32768 {
+        out.push(0.0)
+    }
+    let raw: Vec<f32> = []
+    for _ in 0..40 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.016
+    raw[1] = 1280.0
+    raw[2] = 800.0
+    if key != 0 {
+        raw[4] = 1.0
+        raw[5] = key.to_f32()
+    }
+    let n = w.render(simkit.read_input(raw), mut out)
+    let c = pad_colour(PAD_GO)
+    for i in 0..n.to_u64() - 3 {
+        if out[i] == c.x && out[i + 1] == c.y && out[i + 2] == c.z && out[i + 3] == 0.8 {
+            return true
+        }
+    }
+    false
+}
+
+test "the up arrow lights Go, as W does" {
+    let w = world_new(3)
+    assert(green_go_drawn(mut w, 0))
+    assert(!green_go_drawn(mut w, 38))
+}
