@@ -6,7 +6,7 @@ namespace harbour
 pub const AI_RADIUS: f32 = 1.1
 
 @derive(Copy)
-pub struct AiCar { dist: f32, was: f32, speed: f32, cruise: f32, dir: f32, paint: u32 }
+pub struct AiCar { dist: f32, was: f32, speed: f32, cruise: f32, dir: f32, paint: u32, braking: bool }
 
 @derive(Copy)
 pub struct Walker { dist: f32, dir: f32, side: f32, pace: f32, stride: f32, dodge_x: f32, dodge_z: f32, x: f32, z: f32, yaw: f32, coat: u32 }
@@ -22,9 +22,9 @@ pub fn traffic_new() -> Traffic {
         let k = i.to_u32()
         let d = 150.0 + k.to_f32() * 138.0
         let cruise = 9.0 + (k % 3).to_f32() * 1.3
-        t.cars.push(AiCar { dist: d, was: d, speed: cruise, cruise: cruise, dir: 1.0, paint: k })
+        t.cars.push(AiCar { dist: d, was: d, speed: cruise, cruise: cruise, dir: 1.0, paint: k, braking: false })
         let e = 40.0 + k.to_f32() * 138.0
-        t.cars.push(AiCar { dist: e, was: e, speed: cruise, cruise: cruise, dir: -1.0, paint: (k + 2) % 4 })
+        t.cars.push(AiCar { dist: e, was: e, speed: cruise, cruise: cruise, dir: -1.0, paint: (k + 2) % 4, braking: false })
     }
     for i in 0..18 {
         let k = i.to_u32()
@@ -83,6 +83,7 @@ pub fn Traffic.step(mut t: Traffic, px: f32, pz: f32, vx: f32, vz: f32) {
         let accel = simkit.clampf(2.5 * (1.0 - ratio * ratio * ratio * ratio - near * near), -9.0, 2.5)
         let speed = std.f32.max(c.speed + accel * TICK, 0.0)
         t.cars[i].speed = speed
+        t.cars[i].braking = accel < -1.2
         t.cars[i].was = c.dist
         t.cars[i].dist = c.dist + c.dir * speed * TICK
     }
@@ -114,10 +115,21 @@ pub fn Traffic.step(mut t: Traffic, px: f32, pz: f32, vx: f32, vz: f32) {
     }
 }
 
-/// Meshes in draw order: four cars, four walkers, one leg, three boats.
+/// Past this distance from the eye a car is drawn with its far mesh.
+pub const FAR_CAR: f32 = 45.0
+
+/// Which of the four car meshes a car uses from `eye`: the near ones first, the far ones
+/// after the walkers, the leg and the boats.
+pub fn car_mesh_offset(paint: u32, x: f32, z: f32, eye: simkit.V3) -> u32 {
+    let dx = x - eye.x
+    let dz = z - eye.z
+    if dx * dx + dz * dz > FAR_CAR * FAR_CAR { paint + 12 } else { paint }
+}
+
+/// Meshes in draw order: four cars, four walkers, one leg, three boats, four far cars.
 pub fn traffic_meshes(mut out: Vec<simkit.Mesh>) {
     for i in 0..4 {
-        out.push(traffic_car_mesh(i.to_u32()))
+        out.push(traffic_car_mesh(i.to_u32(), true))
     }
     for i in 0..4 {
         out.push(walker_mesh(i.to_u32()))
@@ -126,41 +138,13 @@ pub fn traffic_meshes(mut out: Vec<simkit.Mesh>) {
     for i in 0..3 {
         out.push(cruiser_mesh(i.to_u32()))
     }
+    for i in 0..4 {
+        out.push(traffic_car_mesh(i.to_u32(), false))
+    }
 }
 
 fn coat(i: u32) -> simkit.Mat {
     if i == 0 { simkit.paint(0.10, 0.45, 0.75) } else if i == 1 { simkit.paint(0.92, 0.90, 0.82) } else if i == 2 { simkit.paint(0.16, 0.58, 0.42) } else { simkit.paint(0.72, 0.14, 0.22) }
-}
-
-fn traffic_car_mesh(i: u32) -> simkit.Mesh {
-    let m = simkit.mesh_new()
-    let body = if i == 0 { simkit.surface(0.14, 0.42, 0.72, 0.28, 0.4) } else if i == 1 { simkit.surface(0.90, 0.90, 0.88, 0.3, 0.3) } else if i == 2 { simkit.surface(0.12, 0.52, 0.45, 0.28, 0.4) } else { simkit.surface(0.66, 0.10, 0.14, 0.28, 0.4) }
-    let dark = simkit.surface(0.10, 0.10, 0.11, 0.9, 0.0)
-    let glaze = simkit.surface(0.30, 0.42, 0.56, 0.08, 0.75)
-    let van = i == 1
-    m.block(-0.95, 0.38, -2.05, 0.95, 1.05, 2.05, body)
-    let back: f32 = if van { -2.0 } else { -1.15 }
-    let roof: f32 = if van { 2.15 } else { 1.68 }
-    // Cabin: glass band under a painted roof.
-    m.block(-0.88, 1.05, back, 0.88, roof - 0.14, 0.75, glaze)
-    m.block(-0.90, roof - 0.14, back - 0.02, 0.90, roof, 0.77, body)
-    m.block(-0.92, 1.05, back - 0.02, 0.92, roof, back + 0.14, body)
-    m.block(-0.99, 0.32, 1.95, 0.99, 0.6, 2.14, dark)
-    m.block(-0.99, 0.32, -2.14, 0.99, 0.6, -1.95, dark)
-    for k in 0..4 {
-        let j = k.to_u32()
-        let x: f32 = if j % 2 == 0 { 0.86 } else { -0.86 }
-        let z: f32 = if j < 2 { 1.35 } else { -1.35 }
-        m.axle_cylinder(simkit.v3(x, 0.40, z), 0.40, 0.15, 9, dark)
-        m.axle_cylinder(simkit.v3(x, 0.40, z), 0.20, 0.17, 7, simkit.surface(0.75, 0.75, 0.78, 0.3, 0.9))
-        let lx: f32 = if j % 2 == 0 { 0.62 } else { -0.62 }
-        if j < 2 {
-            m.block(lx - 0.17, 0.72, 2.04, lx + 0.17, 0.92, 2.09, simkit.glow(1.0, 0.90, 0.65, 1.6))
-        } else {
-            m.block(lx - 0.17, 0.72, -2.09, lx + 0.17, 0.92, -2.04, simkit.glow(0.95, 0.10, 0.06, 1.2))
-        }
-    }
-    m
 }
 
 fn walker_mesh(i: u32) -> simkit.Mesh {
@@ -197,11 +181,24 @@ fn cruiser_mesh(i: u32) -> simkit.Mesh {
 }
 
 /// Draws everyone, blending the cars between ticks. `first` is the id of the first mesh.
-pub fn Traffic.draw(t: Traffic, mut d: simkit.Draw, mut out: [f32], first: u32, blend: f32, time: f32) {
+/// The shade under every car near enough to show it.
+pub fn Traffic.draw_shadows(t: Traffic, mut d: simkit.Draw, mut out: [f32], mesh: u32, blend: f32, eye: simkit.V3) {
+    for c in t.cars {
+        let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+        let dx = pose.x - eye.x
+        let dz = pose.z - eye.z
+        if dx * dx + dz * dz < FAR_CAR * FAR_CAR {
+            d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+            d.mesh(mut out, mesh)
+        }
+    }
+}
+
+pub fn Traffic.draw(t: Traffic, mut d: simkit.Draw, mut out: [f32], first: u32, blend: f32, time: f32, eye: simkit.V3) {
     for c in t.cars {
         let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
         d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
-        d.mesh(mut out, first + c.paint)
+        d.mesh(mut out, first + car_mesh_offset(c.paint, pose.x, pose.z, eye))
     }
     for w in t.walkers {
         let frame = simkit.m4_yaw(simkit.v3(w.x, std.f32.abs(std.f32.sin(w.stride)) * 0.05, w.z), w.yaw)

@@ -42,6 +42,22 @@ pub fn palm(mut c: City, x: f32, z: f32, mut r: simkit.Rng) {
         c.chunks[k].tri(mid.add(side), mid.sub(side), tip, m)
     }
     c.solid(x - 0.35, z - 0.35, x + 0.35, z + 0.35)
+    // A lower ring of older fronds hanging down, and a bunch of coconuts.
+    for i in 0..5 {
+        let a = spin + 0.45 + i.to_f32() / 5.0 * simkit.TAU
+        let dir = simkit.v3(std.f32.sin(a), 0.0, std.f32.cos(a))
+        let side = simkit.v3(dir.z, 0.0, -dir.x).scale(0.38)
+        let mid = top.add(dir.scale(1.3)).add(simkit.v3(0.0, -0.25, 0.0))
+        let tip = top.add(dir.scale(2.3)).add(simkit.v3(0.0, -1.6, 0.0))
+        let m = leaf.tint(0.7)
+        c.chunks[k].tri(top, mid.add(side), mid.sub(side), m)
+        c.chunks[k].tri(top, mid.sub(side), mid.add(side), m)
+        c.chunks[k].tri(mid.sub(side), mid.add(side), tip, m)
+        c.chunks[k].tri(mid.add(side), mid.sub(side), tip, m)
+    }
+    let nut = simkit.paint(0.36, 0.24, 0.12)
+    c.chunks[k].block(cx - 0.34, y - 0.42, cz - 0.04, cx - 0.04, y - 0.12, cz + 0.28, nut)
+    c.chunks[k].block(cx + 0.04, y - 0.46, cz - 0.28, cx + 0.34, y - 0.16, cz + 0.02, nut)
 }
 
 fn bench(mut c: City, x: f32, z: f32) {

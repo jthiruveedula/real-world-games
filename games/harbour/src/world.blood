@@ -54,6 +54,9 @@ pub struct World {
     spray_id: u32
     glow_id: u32
     car_glow_id: u32
+    brake_id: u32
+    contact_id: u32
+    night_id: u32
     beam_id: u32
     braking: bool
     sound: Sound
@@ -96,6 +99,15 @@ pub fn world_new(seed: u32) -> World {
     extra.push(city_glow_mesh())
     let car_glow_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(car_glow_mesh())
+    let brake_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(brake_glow_mesh())
+    let contact_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(contact_mesh())
+    // Three in a row: the city's pools, the truck's and a traffic car's.
+    let night_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(night_glow_mesh())
+    extra.push(head_pool_mesh())
+    extra.push(traffic_night_mesh())
     let beam_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(simkit.beam_mesh())
     let gull_id = MESH_EXTRA + extra.len().to_u32()
@@ -110,7 +122,7 @@ pub fn world_new(seed: u32) -> World {
     extra.push(indicator_mesh(1.0))
     extra.push(indicator_mesh(-1.0))
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0 }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, brake_id: brake_id, contact_id: contact_id, night_id: night_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0 }
 }
 
 fn water_mesh() -> simkit.Mesh {
@@ -344,9 +356,10 @@ fn World.draw_solid(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4,
     }
     draw_car(mut d, mut out, w.car)
     drawn += w.extra[2].triangles() + w.extra[3].triangles() * 4
-    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time, eye)
     for other in w.traffic.cars {
-        drawn += w.extra[8 + other.paint.to_u64()].triangles()
+        let pose = lane_pose(simkit.lerpf(other.was, other.dist, blend), other.dir)
+        drawn += w.extra[8 + car_mesh_offset(other.paint, pose.x, pose.z, eye).to_u64()].triangles()
     }
     for one in w.traffic.walkers {
         drawn += w.extra[12 + one.coat.to_u64()].triangles() + w.extra[16].triangles() * 2
@@ -355,12 +368,36 @@ fn World.draw_solid(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4,
 }
 
 /// Halos and light pools, added on top of the solid picture without writing depth.
-fn World.draw_glow(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, eye: simkit.V3, nose: simkit.M4, clip: f32) {
+fn World.draw_glow(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, eye: simkit.V3, nose: simkit.M4, clip: f32, rich: bool) {
     simkit.glow_begin(mut d, mut out, vp, eye, w.time, clip, simkit.lamp_gain(w.wet), tail_gain(w.braking), simkit.lamp_gain(w.wet))
     d.mesh(mut out, w.glow_id)
     d.matrix(mut out, simkit.U_MODEL, nose)
     d.mesh(mut out, w.car_glow_id)
+    let blend = w.steps.blend()
+    for c in w.traffic.cars {
+        let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+        if c.braking {
+            d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+            d.mesh(mut out, w.brake_id)
+        }
+    }
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    if w.wet > 0.02 {
+        simkit.glow_begin(mut d, mut out, vp, eye, w.time, clip, w.wet, w.wet * tail_gain(w.braking), w.wet)
+        // The wide pools are the costly part: rich screens only, and not in the reflection.
+        if rich && clip < -100.0 {
+            d.mesh(mut out, w.night_id)
+        }
+        d.matrix(mut out, simkit.U_MODEL, nose)
+        d.mesh(mut out, w.night_id + 1)
+        for c in w.traffic.cars {
+            let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+            // Far cars too, so no lamp pops on as one comes nearer.
+            d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+            d.mesh(mut out, w.night_id + 2)
+        }
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    }
 }
 
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
@@ -382,8 +419,10 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     }
     draw_car(mut d, mut out, w.car)
     let blend = w.steps.blend()
-    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time)
+    w.traffic.draw(mut d, mut out, MESH_TRAFFIC, blend, w.time, cam.eye)
     simkit.lit_begin(mut d, mut out, light, w.harmonics, w.time, w.wet)
+    let rich = inp.pixels_wide > inp.width * 1.1 || !inp.touch
+    d.float(mut out, simkit.UNIFORM_COUNT, if rich { 1.0 } else { 0.0 })
     let nose = w.car.body_matrix()
     let forward = simkit.v3(std.f32.sin(w.car.yaw), -0.07, std.f32.cos(w.car.yaw)).norm()
     d.vec3(mut out, simkit.U_HEAD, simkit.v3(w.car.pos.x + forward.x * 2.4, 1.05, w.car.pos.z + forward.z * 2.4))
@@ -393,7 +432,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
         let flipped = vp.mul(simkit.mirror_matrix())
         simkit.mirror_pass(mut d, mut out, inp)
         w.draw_solid(mut d, mut out, flipped, simkit.mirrored(cam.eye), blend)
-        w.draw_glow(mut d, mut out, flipped, simkit.mirrored(cam.eye), nose, simkit.MIRROR_CLIP)
+        w.draw_glow(mut d, mut out, flipped, simkit.mirrored(cam.eye), nose, simkit.MIRROR_CLIP, rich)
     }
     simkit.scene_pass(mut d, mut out, inp, w.wet)
     drawn += w.draw_solid(mut d, mut out, vp, cam.eye, blend)
@@ -414,11 +453,15 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(stop.add(simkit.v3(0.0, 2.6 + std.f32.sin(w.time * 2.4) * 0.25, 0.0)), w.time * 1.4))
     d.mesh(mut out, MESH_PARCEL)
     d.state(mut out, true, false, 2, 0)
+    d.vec4(mut out, simkit.U_TINT, 1.0, 1.0, 1.0, 1.0)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(w.car.pos.x, 0.0, w.car.pos.z), w.car.yaw))
+    d.mesh(mut out, w.contact_id)
+    w.traffic.draw_shadows(mut d, mut out, w.contact_id, blend, cam.eye)
     d.vec4(mut out, simkit.U_TINT, 1.0, 1.0, 1.0, 0.30)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(stop, w.time * 0.6))
     d.mesh(mut out, MESH_BEACON)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
-    w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0)
+    w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0, rich)
     if w.signal != 0 && (inp.calm || std.f32.rem_euclid(w.time, 0.7) < 0.4) {
         d.matrix(mut out, simkit.U_MODEL, nose)
         d.mesh(mut out, if w.signal > 0 { w.blink_id } else { w.blink_id + 1 })
