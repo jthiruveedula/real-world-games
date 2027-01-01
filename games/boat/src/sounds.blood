@@ -23,16 +23,11 @@ fn edge(t: f32, len: f32, rise: f32, fall: f32) -> f32 {
     simkit.clampf(t * rise, 0.0, 1.0) * simkit.clampf((len - t) * fall, 0.0, 1.0)
 }
 
-/// Six slow thumps a second: a small diesel.
-fn diesel_voice() -> Vec<f32> {
-    let v: Vec<f32> = []
-    let noise = simkit.hiss(1.0, 40.0, 600.0, 7)
-    for i in 0..simkit.seconds(1.0) {
-        let t = simkit.time_of(i)
-        let beat = std.f32.rem_euclid(t * 6.0, 1.0)
-        let thump = std.f32.exp(-beat * 7.0)
-        let n = if i < noise.len() { noise[i] } else { 0.0 }
-        v.push(thump * (simkit.wave(52.0, t) + 0.5 * simkit.wave(104.0, t) + 0.9 * n) + 0.18 * simkit.wave(78.0, t))
+/// Water sliding along the hull, lapping twice each time round.
+fn wash_voice() -> Vec<f32> {
+    let v = simkit.band(1.5, 300.0, 2600.0, 11)
+    for i in 0..v.len() {
+        v[i] = v[i] * (0.7 + 0.3 * simkit.wave(4.0 / 3.0, simkit.time_of(i)))
     }
     v
 }
@@ -70,7 +65,9 @@ fn boing_voice() -> Vec<f32> {
         let t = simkit.time_of(i)
         let f = 110.0 + 130.0 * std.f32.exp(-t * 9.0) + 25.0 * std.f32.sin(t * 90.0) * std.f32.exp(-t * 6.0)
         phase = std.f32.rem_euclid(phase + f / simkit.SOUND_RATE.to_f32(), 1.0)
-        v.push(std.f32.sin(phase * simkit.TAU) * std.f32.exp(-t * 6.0) * edge(t, 0.45, 100.0, 20.0))
+        // The overtones are what a small speaker hears.
+        let s = std.f32.sin(phase * simkit.TAU) + 0.5 * std.f32.sin(phase * simkit.TAU * 2.0) + 0.3 * std.f32.sin(phase * simkit.TAU * 3.0)
+        v.push(s * std.f32.exp(-t * 6.0) * edge(t, 0.45, 100.0, 20.0))
     }
     v
 }
@@ -112,7 +109,7 @@ fn creak_voice() -> Vec<f32> {
     for i in 0..simkit.seconds(1.0) {
         let t = simkit.time_of(i)
         let click = std.f32.rem_euclid(t * 23.0 + 1.5 * simkit.wave(2.0, t), 1.0)
-        v.push(std.f32.exp(-click * 12.0) * (simkit.wave(310.0, t) + 0.5 * simkit.wave(467.0, t)) * (0.6 + 0.4 * simkit.wave(3.0, t)))
+        v.push(std.f32.exp(-click * 12.0) * simkit.clampf(click * 25.0, 0.0, 1.0) * (simkit.wave(310.0, t) + 0.5 * simkit.wave(467.0, t) + 0.5 * simkit.wave(930.0, t) + 0.3 * simkit.wave(1240.0, t)) * (0.6 + 0.4 * simkit.wave(3.0, t)))
     }
     v
 }
@@ -120,7 +117,7 @@ fn creak_voice() -> Vec<f32> {
 /// A little crowd of voices going up: hoo-ray.
 fn hooray_voice() -> Vec<f32> {
     let v: Vec<f32> = []
-    let n: u64 = simkit.seconds(1.2)
+    let n: u64 = simkit.seconds(1.3)
     for i in 0..n {
         v.push(0.0)
     }
@@ -142,7 +139,7 @@ fn hooray_voice() -> Vec<f32> {
 }
 
 pub fn sound(id: u32) -> Vec<f32> {
-    let v = if id == SOUND_ENGINE { diesel_voice() } else if id == SOUND_WASH { simkit.hiss(1.5, 300.0, 3000.0, 11) } else if id == SOUND_SEA { simkit.sea_voice() } else if id == SOUND_HORN { horn_voice() } else if id == SOUND_BELL { bell_voice() } else if id == SOUND_BOING { boing_voice() } else if id == SOUND_JINGLE { jingle_voice() } else if id == SOUND_GULL { gull_voice() } else if id == SOUND_CREAK { creak_voice() } else { hooray_voice() }
+    let v = if id == SOUND_ENGINE { simkit.diesel(6.0, 52.0, 0.9, 7) } else if id == SOUND_WASH { wash_voice() } else if id == SOUND_SEA { simkit.sea_voice() } else if id == SOUND_HORN { horn_voice() } else if id == SOUND_BELL { bell_voice() } else if id == SOUND_BOING { boing_voice() } else if id == SOUND_JINGLE { jingle_voice() } else if id == SOUND_GULL { gull_voice() } else if id == SOUND_CREAK { creak_voice() } else { hooray_voice() }
     simkit.normalise(mut v)
     v
 }
