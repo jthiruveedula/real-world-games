@@ -95,6 +95,8 @@ pub struct World {
     meshes: Vec<simkit.Mesh>
     g: Game
     steps: simkit.Steps
+    /// TIP was pressed and no tick has used it yet: a fast screen has frames without one.
+    tip_due: bool
     /// The buttons down last frame.
     down: u32
     touching: bool
@@ -134,7 +136,7 @@ pub fn world_new() -> World {
     for _i in 0..41 {
         hbuf.push(simkit.v3(0.0, 0.0, 0.0))
     }
-    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, menu: false, picked: 0, expert: false, drive: false, left: no_stick(), right: no_stick(), cam_yaw: 0.0, cam_x: 0.0, cam_z: 0.0, snap: true, shown: 0.0, calm: false, hbuf: hbuf, mix: simkit.mixer_new(move sound_loop_list()), teeth_before: simkit.v3(0.0, 0.0, 0.0), hum: 0.0, scraping: 0.0, falling: 0.0, buzz: simkit.haptics_new(), shot: simkit.cinema_new() }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), tip_due: false, down: 0, touching: false, keys_before: 0, wait: false, menu: false, picked: 0, expert: false, drive: false, left: no_stick(), right: no_stick(), cam_yaw: 0.0, cam_x: 0.0, cam_z: 0.0, snap: true, shown: 0.0, calm: false, hbuf: hbuf, mix: simkit.mixer_new(move sound_loop_list()), teeth_before: simkit.v3(0.0, 0.0, 0.0), hum: 0.0, scraping: 0.0, falling: 0.0, buzz: simkit.haptics_new(), shot: simkit.cinema_new() }
 }
 
 /// What is kept between visits: two bits of stars a job, then the joint switch.
@@ -340,6 +342,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let dig = false
     if w.menu {
         w.down = 0
+        w.tip_due = false
         if !w.wait {
             let n = LEVELS + 1
             if (tapped & (1 | 4)) != 0 { w.picked = (w.picked + n - 1) % n }
@@ -397,7 +400,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
                     o.curl = simkit.clampf(o.curl + flag(dig) - flag((down & (1 << PAD_TIP)) != 0), -1.0, 1.0)
                 } else {
                     o.dig = dig
-                    o.tip = (pressed & (1 << PAD_TIP)) != 0
+                    if (pressed & (1 << PAD_TIP)) != 0 { w.tip_due = true }
                 }
             }
         }
@@ -406,6 +409,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
 
     let events: u32 = 0
     if !w.menu && !w.shot.holding() {
+        o.tip = w.tip_due
         w.steps.add(inp.dt)
         while w.steps.next() {
             w.g.tick(o, TICK)
@@ -413,6 +417,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             w.g.events = 0
             // A press counts once, however many ticks the frame holds.
             o.tip = false
+            w.tip_due = false
         }
     }
     if (events & EV_WIN) != 0 {

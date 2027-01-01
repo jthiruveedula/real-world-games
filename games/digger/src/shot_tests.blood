@@ -82,3 +82,15 @@ test "Next skips the finish shot and goes on with the same press" {
     w.update(next)
     assert(!w.shot.playing() && w.g.level == L_TRUCK)
 }
+
+test "TIP counts when its frame is too short for a tick" {
+    let w = world_new()
+    w.update(still(0.05, true))
+    w.steps = simkit.steps_new(TICK)
+    let inp = still(0.004, true)
+    inp.codes.push(KEY_TIP)
+    w.update(inp)
+    assert(w.g.tip_time == 0.0)
+    for _ in 0..5 { w.update(still(0.004, true)) }
+    assert(w.g.tip_time > 0.0)
+}
