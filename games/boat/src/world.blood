@@ -443,7 +443,7 @@ fn World.sound(mut w: World, inp: simkit.Input, horn: bool) {
     }
     // Felt as well as heard: a tap for your own toot, a knock on the fenders, a clunk as the
     // line catches, three little pulses on arriving.
-    if horn {
+    if horn || (ev & EV_DUCK) != 0 {
         w.buzz.tap()
     }
     if (ev & EV_BOING) != 0 {
@@ -458,7 +458,7 @@ fn World.sound(mut w: World, inp: simkit.Input, horn: bool) {
     w.mix.shot(SOUND_HORN, horn || (ev & EV_HORN) != 0)
     w.mix.shot(SOUND_BELL, (ev & EV_BELL) != 0)
     w.mix.shot(SOUND_BOING, (ev & EV_BOING) != 0)
-    w.mix.shot(SOUND_JINGLE, (ev & (EV_JINGLE | EV_HOOK)) != 0)
+    w.mix.shot(SOUND_JINGLE, (ev & (EV_JINGLE | EV_HOOK | EV_DUCK)) != 0)
     w.mix.shot(SOUND_GULL, gull || (ev & EV_GULL) != 0)
     w.mix.shot(SOUND_HOORAY, (ev & EV_HOORAY) != 0)
 }

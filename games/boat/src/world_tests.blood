@@ -648,3 +648,29 @@ test "a toot buzzes once and a still boat never does" {
     w.update(test_input(375.0, 667.0, still))
     assert(w.buzz.drain(mut out) == 0)
 }
+
+test "sailing over a duck gathers it, and a new level starts without any" {
+    let g = game_new()
+    g.set_phase(FERRY)
+    assert(g.floating.len() == 3)
+    let d = g.floating[0]
+    g.boat = boat_at(d.x, d.y, 0.0)
+    g.gather_ducks()
+    assert(g.ducks == 1 && (g.events & EV_DUCK) != 0)
+    g.gather_ducks()
+    assert(g.ducks == 1)
+    g.pick_level(2)
+    assert(g.ducks == 0 && g.floating.len() == 0)
+}
+
+test "no duck is ever aground" {
+    for n in 1..11 {
+        let g = game_new()
+        g.pick_level(n.to_u32())
+        g.set_phase(FERRY)
+        assert(g.floating.len() > 0)
+        for d in g.floating {
+            assert(clearance(g.solids, d.x, d.y) >= 4.0)
+        }
+    }
+}

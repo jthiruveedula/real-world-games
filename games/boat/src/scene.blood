@@ -129,6 +129,21 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     if w.aim_left > 0.0 {
         put(mut d, mut out, stretched(at(w.aim.x, sea_height(w.aim.x, w.aim.z, g.env) + 0.4, w.aim.z), -t, 2.0, 1.0, 2.0), M_RING)
     }
+    // Ducks waiting to be met, and the ones already following.
+    for duck in g.floating {
+        if duck.z > 0.5 {
+            let bob: f32 = if calm { 0.0 } else { 0.4 * std.f32.sin(w.time * 1.7 + duck.x) }
+            put(mut d, mut out, stretched(at(duck.x, sea_height(duck.x, duck.y, g.env) + 0.2, duck.y), bob, 2.0, 2.0, 2.0), M_DUCK)
+        }
+    }
+    if !g.ship.hooked {
+        for i in 0..g.ducks {
+            let k = i.to_f32()
+            let sway: f32 = if calm { 0.0 } else { 0.5 * std.f32.sin(w.time * 2.0 - k) }
+            let p = b.point(-8.0 - 2.4 * k, sway)
+            put(mut d, mut out, stretched(at(p.x, sea_height(p.x, p.z, g.env) + 0.15, p.z), b.yaw, 1.4, 1.4, 1.4), M_DUCK)
+        }
+    }
     // Buoys mark the way out of home.
     for i in 0..4 {
         let x: f32 = if i % 2 == 0 { -13.0 } else { 13.0 }
