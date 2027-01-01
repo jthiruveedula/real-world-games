@@ -47,6 +47,21 @@ pub fn Cinema.playing(c: Cinema) -> bool { c.kind != SHOT_NONE }
 /// True while an opening plays: the game waits, so nothing starts before the child can see it.
 pub fn Cinema.holding(c: Cinema) -> bool { c.kind == SHOT_OPENING }
 
+/// Give up this visit's opening, for a game that should start on its own view.
+pub fn Cinema.spend(mut c: Cinema) {
+    c.opened = true
+}
+
+/// The flat square the bars and the fade are drawn with.
+pub fn shot_mesh() -> Mesh {
+    let m = mesh_new()
+    m.quad(v3(-1.0, -1.0, 0.0), v3(1.0, -1.0, 0.0), v3(1.0, 1.0, 0.0), v3(-1.0, 1.0, 0.0), paint(1.0, 1.0, 1.0))
+    m
+}
+
+/// True once this visit's opening has had its turn.
+pub fn Cinema.had_opening(c: Cinema) -> bool { c.opened }
+
 pub fn Cinema.stop(mut c: Cinema) {
     c.kind = SHOT_NONE
 }

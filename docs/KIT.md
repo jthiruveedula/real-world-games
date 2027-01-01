@@ -493,6 +493,8 @@ from mute and is remembered.
   so the same press is also the first move. What was already held does not count.
 - `holding()` is true during an opening, `playing()` during either shot, `stop()` ends one.
 - With reduced motion (`inp.calm`) there is no shot.
+- `quad` is a mesh from -1 to 1 (`simkit.shot_mesh()`), not `screen_mesh`, which is a triangle.
+- A game that starts straight into play opens on its first frame; tests call `spend()` to skip that.
 - Keep offsets above the ground: the shot does not know where it is.
 - Bars are 7% of the height (22 to 64 points). Nothing is allocated and there is no extra pass.
 
