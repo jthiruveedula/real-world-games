@@ -31,6 +31,7 @@ shows the size of the module it actually loaded.
 | Little Airfield | `games/plane/` | 204.1 KB | [docs/plane.md](docs/plane.md) |
 | Rescue Day | `games/fire/` | 238.3 KB | [docs/fire.md](docs/fire.md) |
 | Rocket Day | `games/rocket/` | 154.5 KB | [docs/rocket.md](docs/rocket.md) |
+| Digger Site | `games/digger/` | 145.4 KB | [docs/digger.md](docs/digger.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
@@ -89,7 +90,7 @@ windows.
 | --- | --- |
 | `kit/` | shared package `simkit`: maths, meshes, draw list, shaders, cameras, input, post-processing, fixed step, sky, light, shadow, rain, spray, glow, beam, sound helpers |
 | `games/harbour/` | Harbour Run: world, vehicle, city, traffic, water, sounds |
-| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/`, `rocket/` | the six games listed above |
+| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/`, `rocket/`, `digger/` | the seven games listed above |
 | `games/sample/` | the smallest game on the kit, to copy |
 | `host-shim/` | the page and the JavaScript host, shared by all games |
 

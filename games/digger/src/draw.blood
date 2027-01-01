@@ -1,0 +1,320 @@
+namespace digger
+
+// The picture: sky, ground, site, machine, truck and the things in the air.
+
+fn v(x: f32, y: f32, z: f32) -> simkit.V3 { simkit.v3(x, y, z) }
+
+/// A point of a part, in the world.
+fn put(m: simkit.M4, x: f32, y: f32, z: f32) -> simkit.V3 {
+    v(m.a0 * x + m.b0 * y + m.c0 * z + m.d0, m.a1 * x + m.b1 * y + m.c1 * z + m.d1, m.a2 * x + m.b2 * y + m.c2 * z + m.d2)
+}
+
+fn at(x: f32, y: f32, z: f32) -> simkit.M4 { simkit.m4_yaw(v(x, y, z), 0.0) }
+
+/// A shape stretched along its own axes.
+fn sized(pos: simkit.V3, w: f32, h: f32, long: f32) -> simkit.M4 { simkit.m4_basis(v(w, 0.0, 0.0), v(0.0, h, 0.0), v(0.0, 0.0, long), pos) }
+
+fn part(mut d: simkit.Draw, mut out: [f32], m: simkit.M4, id: u32) {
+    d.matrix(mut out, simkit.U_MODEL, m)
+    d.mesh(mut out, id)
+}
+
+/// A hydraulic ram: a cylinder from `a` and its rod from `b`.
+fn ram(mut d: simkit.Draw, mut out: [f32], a: simkit.V3, b: simkit.V3) {
+    let span = b.sub(a)
+    let len = std.f32.sqrt(span.dot(span))
+    if len < 0.05 { return }
+    let along = span.norm()
+    let side = v(0.0, 1.0, 0.0).cross(along).norm()
+    let up = along.cross(side)
+    let reach = len * 0.62
+    part(mut d, mut out, simkit.m4_basis(side, up, v(along.x * reach, along.y * reach, along.z * reach), a), M_RAM)
+    let back = v(-along.x * reach, -along.y * reach, -along.z * reach)
+    part(mut d, mut out, simkit.m4_basis(side, up, back, b), M_ROD)
+}
+
+/// The excavator, and where its bucket ended up.
+fn World.machine(w: World, mut d: simkit.Draw, mut out: [f32]) -> simkit.M4 {
+    let g = w.g.rig
+    let base = simkit.m4_yaw(v(g.x, g.y, g.z), g.yaw)
+    part(mut d, mut out, base, M_HULL)
+    let total: f32 = 6.9
+    let step = total / 23.0
+    for side in 0..2 {
+        let x: f32 = if side == 0 { -TRACK_HALF } else { TRACK_HALF }
+        let run = if side == 0 { g.right_run } else { g.left_run }
+        let start = run - std.f32.floor(run / step) * step
+        for k in 0..23 {
+            let s = start + k.to_f32() * step
+            part(mut d, mut out, base.mul(shoe_at(x, s)), M_SHOE)
+        }
+    }
+    let tilt = simkit.m4_rot_x(v(0.0, 0.0, 0.0), g.nose).mul(simkit.m4_rot_z(v(0.0, 0.0, 0.0), g.lean))
+    let body = base.mul(simkit.m4_yaw(v(0.0, 0.0, 0.0), g.swing)).mul(tilt)
+    part(mut d, mut out, body, M_HOUSE)
+    let boom = body.mul(simkit.m4_rot_x(v(0.0, PIVOT_UP, PIVOT_FWD), -g.boom))
+    part(mut d, mut out, boom, M_BOOM)
+    let stick = boom.mul(simkit.m4_rot_x(v(0.0, 0.0, BOOM), -g.stick))
+    part(mut d, mut out, stick, M_STICK)
+    let bucket = stick.mul(simkit.m4_rot_x(v(0.0, 0.0, STICK), -g.bucket))
+    part(mut d, mut out, bucket, M_BUCKET)
+    for side in 0..2 {
+        let x: f32 = if side == 0 { -0.23 } else { 0.23 }
+        ram(mut d, mut out, put(body, x, 1.05, 1.0), put(boom, x, -0.1, 1.35))
+    }
+    ram(mut d, mut out, put(boom, 0.0, 0.42, 1.25), put(stick, 0.0, 0.24, 0.32))
+    ram(mut d, mut out, put(stick, 0.0, 0.3, 0.55), put(bucket, 0.0, 0.18, 0.12))
+    if w.g.load > 0 {
+        let f = 0.45 + 0.55 * simkit.clampf(w.g.load.to_f32() / BUCKET_FULL.to_f32(), 0.0, 1.0)
+        let heap = simkit.m4_basis(v(0.46 * f, 0.0, 0.0), v(0.0, -0.36 * f, 0.0), v(0.0, 0.0, 0.34 * f), v(0.0, 0.1, 0.38))
+        part(mut d, mut out, bucket.mul(heap), M_MOUND)
+    }
+    bucket
+}
+
+/// One pad of a track, `s` metres round the loop: along the top, down the front,
+/// back along the ground and up behind.
+fn shoe_at(x: f32, s: f32) -> simkit.M4 {
+    let flat: f32 = 2.5
+    let r: f32 = 0.31
+    let half = simkit.PI * r
+    let total = flat * 2.0 + half * 2.0
+    let t = s - std.f32.floor(s / total) * total
+    if t < flat {
+        return simkit.m4_yaw(v(x, 0.65, -1.25 + t), 0.0)
+    }
+    if t < flat + half {
+        let a = (t - flat) / r
+        return simkit.m4_rot_x(v(x, 0.34 + std.f32.cos(a) * r, 1.25 + std.f32.sin(a) * r), a)
+    }
+    if t < flat * 2.0 + half {
+        return simkit.m4_rot_x(v(x, 0.03, 1.25 - (t - flat - half)), simkit.PI)
+    }
+    let a = (t - flat * 2.0 - half) / r + simkit.PI
+    simkit.m4_rot_x(v(x, 0.34 + std.f32.cos(a) * r, -1.25 + std.f32.sin(a) * r), a)
+}
+
+fn World.ground(mut w: World, mut d: simkit.Draw, mut out: [f32]) {
+    let k = zone(w.g.level)
+    d.vec4(mut out, U_ZONE, k.x0, k.z0, k.x1, k.z1)
+    let tolerance: f32 = if w.g.level == L_PIPE { 0.02 } else if w.g.level == L_PAD { 0.15 } else { 0.12 }
+    let mode: f32 = if !k.any() { 0.0 } else if w.g.level == L_PAD { 2.0 } else { 1.0 }
+    d.vec4(mut out, U_JOB, k.target.to_f32() * 0.001, tolerance, mode, if k.round { 1.0 } else { 0.0 })
+    let last = NODES - 1
+    for tz in 0..TILES {
+        for tx in 0..TILES {
+            let i0 = tx * TILE
+            let j0 = tz * TILE
+            let q: u64 = 0
+            let a: f32 = 0.0
+            let b: f32 = 0.0
+            let n: u64 = 0
+            // Eleven by eleven, one row wider than the tile on every side.
+            for iz in 0..11 {
+                let j = std.num.min(std.num.max(j0 + iz, 1) - 1, last)
+                for ix in 0..11 {
+                    let i = std.num.min(std.num.max(i0 + ix, 1) - 1, last)
+                    let h = w.g.soil.h[j * NODES + i].to_f32() * 0.001
+                    if n == 0 {
+                        a = h
+                    } else if n == 1 {
+                        b = h
+                    } else {
+                        w.hbuf[q] = v(a, b, h)
+                        q = q + 1
+                    }
+                    n = if n == 2 { 0 } else { n + 1 }
+                }
+            }
+            // The last of the 121 starts one more triple.
+            w.hbuf[q] = v(a, 0.0, 0.0)
+            d.vec3s(mut out, U_HEIGHTS, w.hbuf)
+            part(mut d, mut out, at(node_x(i0), 0.0, node_x(j0)), M_TILE)
+        }
+    }
+}
+
+const CONES_X: [f32; 6] = [-5.6, -6.6, 5.4, 6.4, -6.0, 6.2]
+const CONES_Z: [f32; 6] = [5.6, 2.6, -3.0, 7.2, -5.6, 2.0]
+
+fn World.site(w: World, mut d: simkit.Draw, mut out: [f32]) {
+    part(mut d, mut out, at(0.0, 0.0, 0.0), M_SCENERY)
+    for i in 0..6 {
+        let x = CONES_X[i]
+        let z = CONES_Z[i]
+        part(mut d, mut out, at(x, w.g.soil.height(x, z), z), M_CONE)
+    }
+    let k = zone(w.g.level)
+    if k.any() {
+        for c in 0..4 {
+            let x = if c % 2 == 0 { k.x0 - 0.55 } else { k.x1 + 0.55 }
+            let z = if c < 2 { k.z0 - 0.55 } else { k.z1 + 0.55 }
+            part(mut d, mut out, at(x, w.g.soil.height(x, z), z), M_CONE)
+        }
+    }
+    let t = if w.calm { 0.0 } else { w.shown }
+    for i in 0..2 {
+        let x: f32 = if i == 0 { 5.2 } else { -5.4 }
+        let z: f32 = if i == 0 { 4.6 } else { -2.6 }
+        let y = w.g.soil.height(x, z)
+        // Each watches the machine.
+        let dx = w.g.rig.x - x
+        let dz = w.g.rig.z - z
+        let face = atan2(dx, dz)
+        let body = simkit.m4_yaw(v(x, y, z), face)
+        part(mut d, mut out, body, M_WORKER)
+        let up: f32 = if w.g.won >= 0.0 { 2.5 + std.f32.sin(t * 9.0) * 0.5 } else { 0.25 + std.f32.max(std.f32.sin(t * 0.9 + i.to_f32() * 3.0), 0.0) * 1.9 }
+        part(mut d, mut out, body.mul(simkit.m4_rot_z(v(0.27, 1.12, 0.0), up)), M_WAVE)
+    }
+}
+
+fn World.truck(w: World, mut d: simkit.Draw, mut out: [f32]) {
+    if !has_truck(w.g.level) { return }
+    let t = w.g.truck
+    part(mut d, mut out, at(TRUCK_X, 0.0, t.z), M_TRUCK)
+    if t.load > 0 {
+        let f = simkit.clampf(t.load.to_f32() / TRUCK_FULL.to_f32(), 0.0, 1.0)
+        part(mut d, mut out, sized(v(TRUCK_X, 0.94, t.z - 0.45), 0.6 + 0.4 * f, 0.2 + 0.85 * f, 0.8 + 0.5 * f), M_MOUND)
+    }
+    for i in 0..std.num.min(t.rocks, 4) {
+        let x = TRUCK_X + (if i % 2 == 0 { -0.45 } else { 0.45 })
+        let z = t.z - 1.1 + (i / 2).to_f32() * 1.1
+        part(mut d, mut out, at(x, 0.95, z), M_ROCK)
+    }
+}
+
+fn World.loose(w: World, mut d: simkit.Draw, mut out: [f32], bucket: simkit.M4) {
+    for i in 0..4 {
+        let r = w.g.rocks[i]
+        if !r.there || r.trucked { continue }
+        if w.g.held == i.to_u32() {
+            let c = put(bucket, 0.0, -0.22, 0.42)
+            part(mut d, mut out, at(c.x, c.y - 0.28, c.z), M_ROCK)
+        } else {
+            part(mut d, mut out, at(r.x, w.g.soil.height(r.x, r.z) - 0.06, r.z), M_ROCK)
+        }
+    }
+    if w.g.level == L_PIPE {
+        part(mut d, mut out, at(0.0, -0.82, 3.75), M_PIPE)
+    }
+    for i in 0..GRAINS {
+        let p = w.g.grains[i]
+        if p.life > 0.0 && !p.dust {
+            part(mut d, mut out, sized(v(p.x, p.y, p.z), 0.09, 0.1, 0.09), M_MOUND)
+        }
+    }
+}
+
+/// Where to point: the next thing to do, or nothing.
+pub fn World.marker_at(w: World) -> (bool, simkit.V3) {
+    let g = w.g
+    let none = v(0.0, 0.0, 0.0)
+    if g.won >= 0.0 || g.level == L_FREE { return (false, none) }
+    let carrying = g.held != NO_ROCK || (g.level == L_TRUCK && g.load >= BUCKET_FULL * 2 / 3)
+    if carrying && has_truck(g.level) {
+        if !g.truck_here() { return (false, none) }
+        return (true, v(TRUCK_X, 2.7, TRUCK_Z - 0.4))
+    }
+    if g.level == L_ROCKS {
+        for i in 0..4 {
+            let r = g.rocks[i]
+            if r.there && !r.trucked { return (true, v(r.x, g.soil.height(r.x, r.z) + 0.85, r.z)) }
+        }
+        return (false, none)
+    }
+    if g.level == L_TRUCK {
+        return (true, v(0.0, g.soil.height(0.0, 3.6) + 0.5, 3.6))
+    }
+    if g.level == L_SCOOP && g.load >= BUCKET_FULL / 2 { return (false, none) }
+    let (x, z) = worst_node(g.level, g.soil)
+    (true, v(x, g.soil.height(x, z) + 0.45, z))
+}
+
+/// A soft round patch lying flat.
+fn patch(mut d: simkit.Draw, mut out: [f32], x: f32, y: f32, z: f32, rx: f32, rz: f32, yaw: f32) {
+    let s = std.f32.sin(yaw)
+    let c = std.f32.cos(yaw)
+    part(mut d, mut out, simkit.m4_basis(v(c * rx, 0.0, -s * rx), v(s * rz, 0.0, c * rz), v(0.0, 1.0, 0.0), v(x, y, z)), M_DISC)
+}
+
+fn World.soft(w: World, mut d: simkit.Draw, mut out: [f32], right: simkit.V3, up: simkit.V3) {
+    let g = w.g.rig
+    d.vec4(mut out, simkit.U_TINT, 0.08, 0.06, 0.04, 0.34)
+    patch(mut d, mut out, g.x, g.y + 0.04, g.z, 1.7, 1.9, g.yaw)
+    if w.g.truck_here() || (has_truck(w.g.level) && w.g.truck.phase != 0) {
+        patch(mut d, mut out, TRUCK_X, 0.05, w.g.truck.z + 0.2, 1.6, 2.8, 0.0)
+    }
+    // Where the bucket is over the ground.
+    let t = g.teeth()
+    let below = w.g.soil.height(t.x, t.z)
+    let over = w.g.truck_here() && near_truck(t)
+    d.vec4(mut out, simkit.U_TINT, 0.05, 0.03, 0.02, 0.55)
+    patch(mut d, mut out, t.x, if over { 1.7 } else { below + 0.07 }, t.z, 0.52, 0.52, 0.0)
+    if w.g.water > 0.0 && w.g.level == L_POND {
+        d.vec4(mut out, simkit.U_TINT, 0.16, 0.55, 0.92, 0.78)
+        patch(mut d, mut out, 0.0, -0.55 + 0.4 * w.g.water, 3.75, 1.6, 1.6, 0.0)
+    }
+    d.vec4(mut out, simkit.U_TINT, 0.86, 0.72, 0.52, 0.55)
+    for i in 0..GRAINS {
+        let p = w.g.grains[i]
+        if p.life > 0.0 && p.dust {
+            let s = 0.22 + (0.8 - p.life) * 0.5
+            let face = right.cross(up)
+            part(mut d, mut out, simkit.m4_basis(v(right.x * s, right.y * s, right.z * s), v(up.x * s, up.y * s, up.z * s), face, v(p.x, p.y, p.z)), M_DISC)
+        }
+    }
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let aspect = simkit.aspect_of(inp)
+    let cam = w.camera(aspect)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let sun = v(0.35, 0.82, -0.45).norm()
+    let d = simkit.draw_new()
+    d.pass(mut out, 0, inp.pixels_wide.to_u32_sat(), inp.pixels_high.to_u32_sat(), 0)
+    d.state(mut out, true, true, 0, 0)
+
+    d.program(mut out, PROG_GROUND)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_SUN, sun)
+    d.float(mut out, simkit.U_TIME, if w.calm { 0.0 } else { w.shown })
+    w.ground(mut d, mut out)
+
+    d.program(mut out, PROG_SOLID)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    d.vec3(mut out, simkit.U_SUN, sun)
+    w.site(mut d, mut out)
+    let bucket = w.machine(mut d, mut out)
+    w.truck(mut d, mut out)
+    w.loose(mut d, mut out, bucket)
+    let (show, mark) = w.marker_at()
+    if show {
+        let bob = if w.calm { 0.0 } else { std.f32.sin(w.shown * 4.0) * 0.16 }
+        part(mut d, mut out, simkit.m4_yaw(v(mark.x, mark.y + 0.2 + bob, mark.z), 0.0), M_ARROW)
+    }
+    if w.g.water > 0.6 && w.g.level == L_POND {
+        let t = if w.calm { 0.0 } else { w.shown * 0.4 }
+        for i in 0..2 {
+            let a = t + i.to_f32() * 3.0
+            part(mut d, mut out, simkit.m4_yaw(v(std.f32.sin(a) * 0.6, -0.55 + 0.4 * w.g.water, 3.75 + std.f32.cos(a) * 0.6), a + 1.57), M_DUCK)
+        }
+    }
+
+    // The sky only where nothing else was drawn.
+    d.state(mut out, true, false, 0, 0)
+    d.program(mut out, PROG_SKY)
+    d.mesh(mut out, M_QUAD)
+
+    d.state(mut out, true, false, 1, 0)
+    d.program(mut out, PROG_SOFT)
+    d.matrix(mut out, simkit.U_VP, vp)
+    w.soft(mut d, mut out, right, up)
+
+    w.flat(mut d, mut out, inp)
+    d.end(mut out)
+}
