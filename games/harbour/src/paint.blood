@@ -77,12 +77,12 @@ uniform float uRich;
 const ROAD_FROM: str = "vec3 v = normalize(uCam - vWorld);"
 const ROAD_TO: str = """
 // Asphalt grain and patches, and markings worn through. Skipped on the cheap steps.
-      if (kind > 3.5 && uRich > 0.5) {
+      if (kind > 3.5 && uRich > 0.5 && length(vWorld - uCam) < 24.0) {
         float close = 1.0 - smoothstep(8.0, 24.0, length(vWorld - uCam));
         float grain = (patchy(vWorld.xz * 8.0) - 0.5) * close;
         float worn = patchy(vWorld.xz * 0.33);
         if (kind < 4.5) {
-          albedo *= 1.0 + grain * 0.55 + (worn - 0.5) * 0.4;
+          albedo *= 1.0 + grain * 0.55 + (worn - 0.5) * 0.4 * close;
           rough = clamp(rough + grain * 0.25, 0.1, 1.0);
         } else {
           albedo *= 1.0 - 0.45 * close * smoothstep(0.50, 0.80, worn * 0.5 + patchy(vWorld.xz * 5.0) * 0.5);
