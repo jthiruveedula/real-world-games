@@ -223,3 +223,31 @@ test "holding Space in the air toots once" {
     }
     assert(toots == 1)
 }
+
+test "landing earns a star that is there next visit" {
+    let g = game_new(1, STAGE_LITTLE)
+    keys(mut g, 38, 0, 0.5)
+    let t: f32 = 0.0
+    while t < 600.0 && g.phase != PHASE_DONE {
+        g.update(frame(800.0, 600.0, 0, 0, -1.0, 0.0))
+        t += DT
+    }
+    assert(g.done == 1)
+    let next = game_new(1, STAGE_LITTLE)
+    next.restore(g.done)
+    assert(next.done == 1 && next.level == 2 && next.phase == PHASE_WAIT)
+}
+
+test "a kept number that no game wrote changes nothing" {
+    let g = game_new(1, STAGE_LITTLE)
+    g.restore(0)
+    g.restore(1 << LEVELS)
+    g.restore(4294967295)
+    assert(g.done == 0 && g.level == 1)
+}
+
+test "finished levels wear a star in the menu" {
+    let plain = menu_labels(375.0, 667.0, 0)
+    let starred = menu_labels(375.0, 667.0, 5)
+    assert(starred.len() > plain.len())
+}
