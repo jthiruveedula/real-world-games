@@ -473,6 +473,29 @@ from mute and is remembered.
 | `copy_floats(v, out)` | Write floats; returns the count even if `out` is too small |
 | `sound_info(loops, out)` | Voice count, rate and loop flags |
 
+## Cinema
+
+`simkit.Cinema` plays a short camera shot: an opening once a visit, a finish shot when a job is done.
+
+    // in World:        shot: simkit.Cinema        (simkit.cinema_new())
+    // level starts:    w.shot.open(path, 3, 3.4, inp)
+    // every other frame: let _ = w.shot.step(inp)
+    // while holding:   do not tick the game or feed its step clock
+    // job done:        w.shot.finish(path, 4, 2.6, inp)
+    // drawing:         let cam = w.shot.camera(live_camera)
+    // overlay:         w.shot.draw(mut d, mut out, inp, quad), before the buttons
+    // leaving a level: w.shot.stop()
+
+- A path is up to four `simkit.Move` values: offsets of the eye and the aim from the game's camera, and
+  extra field of view. End an opening, and start and end a finish, on `simkit.live_move()`, so the
+  picture cannot jump.
+- Any new key or finger ends the shot inside `step`. Call `step` before the game reads the frame's input,
+  so the same press is also the first move. What was already held does not count.
+- `holding()` is true during an opening, `playing()` during either shot, `stop()` ends one.
+- With reduced motion (`inp.calm`) there is no shot.
+- Keep offsets above the ground: the shot does not know where it is.
+- Bars are 7% of the height (22 to 64 points). Nothing is allocated and there is no extra pass.
+
 ## Export contract
 
 Every game exports these and lists them in `ffi.symbols`. The handle is the boxed

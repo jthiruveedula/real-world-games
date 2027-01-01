@@ -1,0 +1,125 @@
+namespace simkit
+
+fn frame(dt: f32, calm: bool) -> Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    if calm { raw[13] = 1.0 }
+    read_input(raw)
+}
+
+fn push_in() -> [Move; 4] {
+    let far = Move { eye: v3(-20.0, 12.0, 30.0), aim: v3(0.0, 4.0, 0.0), zoom: 0.1 }
+    let side = Move { eye: v3(8.0, 3.0, 10.0), aim: v3(0.0, 1.0, 0.0), zoom: 0.0 }
+    [far, side, live_move(), live_move()]
+}
+
+fn live() -> Camera { Camera { eye: v3(1.0, 5.0, 40.0), target: v3(1.0, 2.0, 0.0), fov: 0.8 } }
+
+test "an opening starts at its first point and hands back with no jump" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.5, frame(0.0, false))
+    assert(c.playing())
+    assert(std.f32.abs(c.camera(live()).eye.x - (1.0 - 20.0)) < 0.001)
+    let last = c.camera(live())
+    let frames: u32 = 0
+    while c.step(frame(1.0 / 60.0, false)) {
+        last = c.camera(live())
+        frames += 1
+        assert(frames < 600)
+    }
+    assert(frames >= 200 && frames <= 220)
+    // The frame before the hand-over is already the game's own picture.
+    assert(std.f32.abs(last.eye.x - 1.0) < 0.001 && std.f32.abs(last.eye.z - 40.0) < 0.001)
+    let after = c.camera(live())
+    assert(after.eye.x == 1.0 && after.target.y == 2.0 && after.fov == 0.8)
+}
+
+test "the path never moves far in one frame" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.5, frame(0.0, false))
+    let before = c.offset()
+    while c.step(frame(1.0 / 60.0, false)) {
+        let now = c.offset()
+        assert(std.f32.abs(now.eye.x - before.eye.x) < 1.0)
+        assert(std.f32.abs(now.eye.z - before.eye.z) < 1.0)
+        before = now
+    }
+}
+
+test "a new key or finger ends the shot in the same frame" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.5, frame(0.0, false))
+    assert(c.step(frame(0.1, false)))
+    let key = frame(0.1, false)
+    key.keys.throttle = true
+    assert(!c.step(key))
+    assert(!c.playing())
+
+    let d = cinema_new()
+    d.open(push_in(), 3, 3.5, frame(0.0, false))
+    let tap = frame(0.1, false)
+    tap.px.push(5.0)
+    tap.py.push(5.0)
+    tap.ids = [7, 0, 0, 0, 0]
+    assert(!d.step(tap))
+
+    let e = cinema_new()
+    e.open(push_in(), 3, 3.5, frame(0.0, false))
+    let any = frame(0.1, false)
+    any.codes.push(13)
+    assert(!e.step(any))
+}
+
+test "what was already held is not a press, until it is let go and pressed again" {
+    let held = frame(0.1, false)
+    held.keys.throttle = true
+    held.codes.push(38)
+    let c = cinema_new()
+    c.finish(push_in(), 3, 2.5, held)
+    assert(c.step(held))
+    assert(c.step(held))
+    assert(c.step(frame(0.1, false)))
+    assert(!c.step(held))
+}
+
+test "the opening plays once a visit and the finish every time" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.5, frame(0.0, false))
+    c.stop()
+    c.open(push_in(), 3, 3.5, frame(0.0, false))
+    assert(!c.playing())
+    c.finish(push_in(), 3, 2.5, frame(0.0, false))
+    assert(c.playing())
+    c.stop()
+    c.finish(push_in(), 3, 2.5, frame(0.0, false))
+    assert(c.playing())
+}
+
+test "reduced motion shows the game's own view at once" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.5, frame(0.0, true))
+    assert(!c.playing())
+    assert(c.camera(live()).eye.x == 1.0)
+    c.finish(push_in(), 3, 2.5, frame(0.0, true))
+    assert(!c.playing())
+    // Turned on part way through.
+    let d = cinema_new()
+    d.open(push_in(), 3, 3.5, frame(0.0, false))
+    assert(!d.step(frame(0.1, true)))
+}
+
+test "the bars are slim, slide in and out, and leave the middle clear" {
+    let c = cinema_new()
+    c.open(push_in(), 3, 3.0, frame(0.0, false))
+    assert(c.barred() == 0.0)
+    assert(c.step(frame(0.1, false)))
+    assert(c.barred() > 0.0 && c.barred() < 1.0)
+    for _ in 0..10 { let _ = c.step(frame(0.1, false)) }
+    assert(c.barred() == 1.0)
+    let tall: [f32] = [320.0, 375.0, 600.0, 1080.0]
+    for h in tall {
+        assert(bar_height(h) * 2.0 < h * 0.16)
+    }
+}
