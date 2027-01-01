@@ -385,6 +385,10 @@ do not call them (headlamps are dark unless a game sets `U_HEAD`); use
 | `mixer.shot(id, start)` | Start one-shot voice `id` this frame, or not; call every frame |
 | `mixer.write(out)`, `mixer.label()` | Send to the host; button text |
 
+On a game pad the bumpers pick any on-screen button (it gets a white outline)
+and X presses it, so a game needs no pad mapping of its own. Driving lets go of
+the pick.
+
 ### Driving controls (`drive.blood`)
 
 One layer for touch, keys and game pads. Keep a `simkit.DriveControls` in the

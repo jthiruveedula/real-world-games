@@ -92,6 +92,17 @@
   // Sound: Blood makes the samples and the mix; the host only plays them.
   // Audio may not start until the player has done something, and stops while the tab is hidden.
   const mute = document.getElementById('mute'), mixAt = alloc(256);
+  // Worked out now, while the page is still loading: on a first touch it would stop the game.
+  x.sim_sound_info(scratch, 64);
+  const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
+  const samples = [];
+  for (let id = 0; id < count; id++) {
+    const len = x.sim_sound(id, scratch, 0);
+    const at = alloc(len * 4);
+    x.sim_sound(id, at, len);
+    samples.push(new Float32Array(x.memory.buffer, at, len).slice());
+    x.blood_free(at, len * 4, 16);
+  }
   let audio = null, tapped = false, gestured = false;
   const wake = () => {
     gestured = true;
@@ -99,8 +110,6 @@
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     const ctx = new Context();
-    x.sim_sound_info(scratch, 64);
-    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
     const master = ctx.createGain();
     master.gain.value = 0;
     // A soft limiter: untouched up to 0.8, rounded off below 1 above that, so voices that pile up
@@ -116,12 +125,8 @@
     limit.connect(ctx.destination);
     const voices = [];
     for (let id = 0; id < count; id++) {
-      const len = x.sim_sound(id, scratch, 0);
-      const at = alloc(len * 4);
-      x.sim_sound(id, at, len);
-      const buffer = ctx.createBuffer(1, len, rate);
-      buffer.copyToChannel(new Float32Array(x.memory.buffer, at, len), 0);
-      x.blood_free(at, len * 4, 16);
+      const buffer = ctx.createBuffer(1, samples[id].length, rate);
+      buffer.copyToChannel(samples[id], 0);
       const gain = ctx.createGain();
       gain.gain.value = 0;
       gain.connect(master);
@@ -135,21 +140,29 @@
       }
       voices.push(voice);
     }
+    samples.length = 0;
     audio = window.sim.audio = { ctx, master, voices };
   };
   // The browser throws on a number that is not one, which would stop the game. Quiet is better.
   const finite = (v, or) => (Number.isFinite(v) ? v : or);
+  // Only a change is sent on: one order a frame for every voice is work and rubbish for nothing.
+  const sentTo = new WeakMap();
+  const glide = (param, v, now, over) => {
+    if (sentTo.get(param) === v) return;
+    sentTo.set(param, v);
+    param.setTargetAtTime(v, now, over);
+  };
   const hear = () => {
     const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
     const mix = views().mix, now = audio.ctx.currentTime;
-    audio.master.gain.setTargetAtTime(finite(mix[0], 0), now, 0.02);
+    glide(audio.master.gain, finite(mix[0], 0), now, 0.02);
     // After the voices come the start flags, one for each one-shot voice in id order.
     let flag = 1 + audio.voices.length * 2;
     audio.voices.forEach((v, i) => {
       const rate = mix[2 + i * 2];
-      v.gain.gain.setTargetAtTime(finite(mix[1 + i * 2], 0), now, 0.05);
-      if (v.source) v.source.playbackRate.setTargetAtTime(finite(rate, 1), now, 0.05);
+      glide(v.gain.gain, finite(mix[1 + i * 2], 0), now, 0.05);
+      if (v.source) glide(v.source.playbackRate, finite(rate, 1), now, 0.05);
       else if (mix[flag++]) {
         // One copy of a one-shot at a time: starting it again fades the last one out quickly.
         // While the sound is held up (a phone call, say) this also stops them piling up.
@@ -199,11 +212,13 @@
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   const driving = new Set([32, 37, 38, 39, 40, 65, 68, 83, 87]);
-  const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
-  addEventListener('keydown', (e) => { if (e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (driving.has(keyOf(e))) finger = false; if (block.has(e.code)) e.preventDefault(); });
+  // WASD by where the key is, so they sit together on any layout.
+  const PLACES = { KeyW: 87, KeyA: 65, KeyS: 83, KeyD: 68 };
+  const keyOf = (e) => ARROWS[e.code] || PLACES[e.code] || ARROWS[e.key] || e.keyCode;
+  addEventListener('keydown', (e) => { if (e.metaKey || ((e.code === 'Space' || e.code === 'Enter') && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (driving.has(keyOf(e))) finger = false; if (block.has(e.code)) e.preventDefault(); });
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
   addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
-  addEventListener('blur', () => { keys.clear(); pointers.clear(); away = true; });
+  addEventListener('blur', () => { keys.clear(); pointers.clear(); away = true; attend(); });
   // Each finger gets a small number of its own, as browsers' pointer ids can be negative or too
   // big for a float. A number is only given out again after a frame without it, so a new finger
   // is never taken for the one that just lifted.
@@ -220,7 +235,26 @@
     finger = e.pointerType !== 'mouse';
     if (e.pointerType === 'touch') touch = true;
   };
+  // Keys go to whichever page or frame has the focus. Take it at the start and on every press,
+  // and where there is a mouse say when keys are going somewhere else.
+  canvas.tabIndex = 0;
+  canvas.style.outline = 'none';
+  const mouse = matchMedia('(hover: hover) and (pointer: fine)');
+  const note = document.getElementById('click-to-play');
+  const attend = () => {
+    const away = mouse.matches && !document.hasFocus();
+    document.documentElement.dataset.keys = away ? 'away' : 'here';
+    if (note) note.hidden = !away;
+  };
+  const grab = () => {
+    if (window.focus) window.focus();
+    canvas.focus({ preventScroll: true });
+    attend();
+  };
+  addEventListener('focus', attend);
+  grab();
   canvas.addEventListener('pointerdown', (e) => {
+    grab();
     put(e);
     // Capture fails if the finger has already gone: then no lift will follow, so count it as a quick tap.
     try { canvas.setPointerCapture(e.pointerId); } catch { lifted.add(e.pointerId); }
@@ -230,21 +264,42 @@
   // Safari zooms on a pinch whatever the page says about touch.
   addEventListener('gesturestart', (e) => e.preventDefault());
   addEventListener('contextmenu', (e) => e.preventDefault());
-  // Cross to move; A brake, B horn (H), Y camera (C). The stick and the triggers go to the game
+  // Cross to move; A brake, B horn (H), Y camera (C), X and Start for Next and Again (Enter). The stick and the triggers go to the game
   // as they are, and also as keys after the others, for games that only read keys.
   // The browser is only asked once a controller has said it is there.
   let padded = false;
   addEventListener('gamepadconnected', () => { padded = true; });
-  const buttons = [[0, 32], [1, 72], [3, 67], [12, 87], [13, 83], [14, 65], [15, 68]];
+  const buttons = [[0, 32], [1, 72], [2, 13], [3, 67], [9, 13], [12, 87], [13, 83], [14, 65], [15, 68]];
   // Stick across, stick down, right trigger, left trigger.
   const analog = [0, 0, 0, 0];
+  // A pad has no finger for the buttons on screen: the bumpers pick one and X presses it.
+  let spots = [], picked = -1, bumped = 0;
+  const mark = () => [...labels.children].forEach((span, i) => { span.style.outline = i === picked ? '3px solid #fff' : ''; });
+  const pick = (bump, press, driving) => {
+    const was = picked;
+    if (bump && !bumped) {
+      const round = spots.flatMap((s, i) => (s[2] > 0 ? [i] : []));
+      if (round.length) {
+        const at = round.indexOf(picked);
+        picked = round[at < 0 ? (bump > 0 ? 0 : round.length - 1) : (at + bump + round.length) % round.length];
+      }
+    } else if (driving || !spots[picked]) picked = -1;
+    bumped = bump;
+    if (picked !== was) mark();
+    if (press && picked >= 0) pointers.set('pad', [spots[picked][0], spots[picked][1], 99]);
+    else pointers.delete('pad');
+  };
+  const AGAINST = { 65: [68, 39], 68: [65, 37], 87: [83, 40], 83: [87, 38] };
   const controller = () => {
     const pressed = new Set(), pushed = new Set();
     analog.fill(0);
+    let bump = 0, press = false;
     const larger = (i, v = 0) => { if (Math.abs(v) > Math.abs(analog[i])) analog[i] = v; };
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
       const [across = 0, down = 0] = pad.axes;
+      bump += !!pad.buttons[5]?.pressed - !!pad.buttons[4]?.pressed;
+      press ||= !!pad.buttons[2]?.pressed;
       larger(0, across);
       larger(1, down);
       for (const [i, b, code] of [[2, 7, 87], [3, 6, 83]]) {
@@ -259,6 +314,9 @@
     if (analog[0] > 0.4) pushed.add(68);
     if (analog[1] < -0.4) pushed.add(87);
     if (analog[1] > 0.4) pushed.add(83);
+    const driving = pushed.size > 0 || analog.some((v) => Math.abs(v) > 0.4) || [87, 83, 65, 68].some((c) => pressed.has(c));
+    pick(Math.sign(bump), press, driving);
+    if (press && picked >= 0) pressed.delete(13);
     return [pressed, pushed];
   };
 
@@ -494,15 +552,25 @@
     while (labels.children.length < lines.length) labels.appendChild(document.createElement('span'));
     // The text panel stops short of any button in the top right.
     let edge = w;
+    spots.length = lines.length;
     lines.forEach((line, i) => {
       const [bx, by, r, ...words] = line.split('\t');
       const span = labels.children[i];
       span.style.left = Number(bx) + 'px';
       span.style.top = Number(by) + 'px';
+      spots[i] = [Number(bx), Number(by), Number(r)];
       if (span.textContent !== words.join(' ')) span.textContent = words.join(' ');
       if (Number(bx) > w / 2 && Number(by) < h / 3) edge = Math.min(edge, bx - r);
     });
     panel.style.maxWidth = edge < w ? edge - panel.offsetLeft - 10 + 'px' : '';
+    if (picked >= 0) mark();
+  };
+  // Writing the same words again still repaints them.
+  const words = new WeakMap();
+  const write = (e, text) => {
+    if (words.get(e) === text) return;
+    words.set(e, text);
+    e.textContent = text;
   };
   let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
@@ -528,7 +596,10 @@
     input[2] = h;
     input[3] = touch ? 1 : 0;
     let held = 0;
-    const codes = new Set(tapped ? [77, ...keys] : keys);
+    const codes = new Set(tapped ? [77] : []);
+    // There is room for eight, so the keys that drive go in first.
+    for (const code of keys) if (driving.has(code)) codes.add(code);
+    for (const code of keys) codes.add(code);
     tapped = false;
     let made = 0;
     if (padded) {
@@ -536,7 +607,8 @@
       for (const code of pressed) codes.add(code);
       for (const code of codes) { if (held === 8) break; input[5 + held++] = code; }
       for (const code of pushed) {
-        if (held === 8 || codes.has(code)) continue;
+        // A drifting stick must not cancel the key held the other way.
+        if (held === 8 || codes.has(code) || AGAINST[code].some((c) => keys.has(c))) continue;
         input[5 + held++] = code;
         made++;
       }
@@ -586,11 +658,12 @@
     if (now - hudAt >= 100) {
       hudAt = now;
       const n = x.sim_hud(game, touch ? 1 : 0, textAt, 256);
-      hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
+      write(hud, decoder.decode(new Uint8Array(x.memory.buffer, textAt, n)));
       const m = x.sim_sound_label(game, textAt, 256);
-      mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
+      write(mute, decoder.decode(new Uint8Array(x.memory.buffer, textAt, m)));
       if (x.sim_labels) label(w, h);
       if (x.sim_progress) keep();
+      attend();
       shake.hidden = !(canBuzz && touch);
       easyButton.hidden = !(x.sim_drive && finger);
     }

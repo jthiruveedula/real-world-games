@@ -267,3 +267,37 @@ test "the word on the steering ring waits for the thumb to lift" {
     step(mut c, block(1024.0, 600.0))
     assert(c.label_lines(1024.0, 600.0).contains("Steer"))
 }
+
+test "a held key beats a stick that rests to one side" {
+    let c = drive_controls()
+    let raw = block(1280.0, 720.0)
+    raw[32] = 0.9
+    raw[4] = 1.0
+    raw[5] = 37.0
+    let d = step(mut c, raw)
+    for _ in 0..60 { d = step(mut c, raw) }
+    assert near(d.steer, 1.0)
+}
+
+test "the steering knob never covers a pedal, however far the thumb slides" {
+    let widths: [f32; 6] = [320.0, 568.0, 360.0, 740.0, 1280.0, 720.0]
+    for i in 0..3 {
+        let w = widths[i * 2]
+        for mode in 0..2 {
+            let s = drive_spots(w, widths[i * 2 + 1], mode == 1)
+            let edge = s.brake_x - s.brake_rx
+            // Anywhere a thumb can start, slid as far as it counts, both ways.
+            for step_in in 0..11 {
+                let start = s.left + (s.right - s.left) * (step_in.to_f32() / 10.0)
+                for way in 0..3 {
+                    let at = knob(s, start, (way.to_f32() - 1.0) * STEER_FULL)
+                    assert(at.dot + KNOB < edge && at.ring + at.rx < edge)
+                    assert(at.dot - KNOB >= 0.0 || w > 400.0)
+                }
+            }
+        }
+    }
+    // With room, the ring is where the thumb came down and the knob moves as far as it does.
+    let wide = knob(drive_spots(1280.0, 720.0, false), 300.0, 64.0)
+    assert(wide.ring == 300.0 && wide.dot == 364.0 && wide.rx == STEER_FULL)
+}

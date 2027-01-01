@@ -33,6 +33,9 @@ const STEER_MEANT: f32 = 14.0
 const SIDE: f32 = 24.0
 const UNDER: f32 = 46.0
 const APART: f32 = 12.0
+/// The steering knob's radius, and the least it keeps from the left edge and from a pedal.
+const KNOB: f32 = 34.0
+const CLEAR: f32 = 4.0
 
 /// Where things go, in CSS pixels. Sizes follow a hand, not the screen: a tablet gets the
 /// same reach from its lower corners, not bigger and farther controls.
@@ -73,6 +76,26 @@ fn drive_spots(width: f32, height: f32, easy: bool) -> DriveSpots {
     let right = std.f32.min(std.f32.min(width * 0.5, 380.0), width - SIDE - two - APART)
     let left: f32 = 20.0
     DriveSpots { gas_x: gas_x, gas_y: floor - ry, gas_rx: rx, gas_ry: ry, brake_x: brake_x, brake_y: brake_y, brake_rx: brake_rx, brake_ry: brake_ry, hand_x: brake_x, hand_y: brake_y - brake_ry - APART - hand_r, hand_r: hand_r, left: left, right: right, top: std.f32.max(height * 0.35, height - 400.0), rest_x: std.f32.min(left + STEER_FULL + 16.0, (left + right) * 0.5), rest_y: floor - 70.0 }
+}
+
+/// Where the steering ring and knob are drawn.
+@derive(Copy)
+struct Knob {
+    ring: f32
+    rx: f32
+    dot: f32
+}
+
+/// On a narrow screen a thumb can slide over the brake. The picture stops short of it, and only
+/// the picture: `slid` steers as far as ever.
+fn knob(s: DriveSpots, origin: f32, slid: f32) -> Knob {
+    let edge = s.brake_x - s.brake_rx - CLEAR
+    let travel = std.f32.min(STEER_FULL, (edge - CLEAR) * 0.5 - KNOB)
+    let ring = std.f32.min(origin, edge - KNOB - travel)
+    if travel < STEER_FULL {
+        ring = std.f32.max(ring, CLEAR + KNOB + travel)
+    }
+    Knob { ring: ring, rx: std.f32.min(STEER_FULL, edge - ring), dot: ring + slid / STEER_FULL * travel }
 }
 
 pub struct DriveControls {
@@ -268,7 +291,8 @@ pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32)
     let stick = gentle(past(std.f32.abs(inp.analog.x), 0.15))
     if c.held {
         c.steer = finger_steer
-    } else if stick > 0.0 {
+    } else if stick > 0.0 && target == 0.0 {
+        // Keys beat the stick: a worn one that rests to one side must not overrule them.
         c.steer = if inp.analog.x > 0.0 { -stick } else { stick }
     } else {
         // Back to the middle quickly, across to the other side quicker still.
@@ -316,12 +340,12 @@ pub fn DriveControls.draw(c: DriveControls, mut d: Draw, mut out: [f32], inp: In
     }
     let s = drive_spots(inp.width, inp.height, c.easy)
     // The steering ring sits where the thumb came down, and the dot goes where it slides.
-    let ring_x = if c.held { c.origin } else { s.rest_x }
+    let at = knob(s, if c.held { c.origin } else { s.rest_x }, if c.held { c.dot_x - c.origin } else { 0.0 })
     let ring_y = if c.held { c.dot_y } else { s.rest_y }
     d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.35)
-    oval(mut d, mut out, inp, disc, ring_x, ring_y, STEER_FULL, 30.0)
+    oval(mut d, mut out, inp, disc, at.ring, ring_y, at.rx, 30.0)
     shade(mut d, mut out, c.held)
-    oval(mut d, mut out, inp, disc, if c.held { c.dot_x } else { s.rest_x }, ring_y, 34.0, 34.0)
+    oval(mut d, mut out, inp, disc, at.dot, ring_y, KNOB, KNOB)
     shade(mut d, mut out, c.brake > 0.0)
     oval(mut d, mut out, inp, disc, s.brake_x, s.brake_y, s.brake_rx, s.brake_ry)
     if c.easy {

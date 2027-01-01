@@ -23,6 +23,8 @@ pub struct Beast { p: P2, yaw: f32, hop: f32, goal: P2, wait: f32 }
 pub struct Bird { p: simkit.V3, goal: simkit.V3, flap: f32, wait: f32 }
 
 pub struct Life {
+    /// Seconds left of the hops a horn starts among the animals.
+    honk: f32
     specks: Vec<Speck>
     sheep: Vec<Beast>
     ducks: Vec<Beast>
@@ -53,7 +55,7 @@ pub fn life_new(seed: u32) -> Life {
         let at = if i < 6 { v(-14.6 + 29.2 * (i % 2).to_f32(), 0.9, -8.0 + i.to_f32() * 3.0) } else { v(rng.range(-30.0, 30.0), rng.range(14.0, 22.0), rng.range(-10.0, 40.0)) }
         birds.push(Bird { p: at, goal: at, flap: rng.range(0.0, 6.0), wait: rng.range(0.0, 2.0) })
     }
-    Life { specks: move specks, sheep: move sheep, ducks: move ducks, birds: move birds, rng: rng }
+    Life { honk: 0.0, specks: move specks, sheep: move sheep, ducks: move ducks, birds: move birds, rng: rng }
 }
 
 pub fn Life.puff(mut l: Life, kind: u32, at: simkit.V3, spread: f32, up: f32, size: f32, life: f32) {
@@ -76,6 +78,7 @@ pub fn Life.throw(mut l: Life, kind: u32, from: simkit.V3, to: simkit.V3, secs: 
 
 /// Move the specks and animals on. `tool` is where birds like to follow, when working.
 pub fn Life.step(mut l: Life, dt: f32, truck: Truck, follow: bool, party: f32, time: f32) {
+    l.honk = std.f32.max(l.honk - dt, 0.0)
     let kept: Vec<Speck> = []
     for s in l.specks {
         let p = s.p.add(s.vel.scale(dt))
@@ -111,7 +114,7 @@ pub fn Life.step(mut l: Life, dt: f32, truck: Truck, follow: bool, party: f32, t
         } else {
             b.hop = 0.0
         }
-        if party > 0.0 {
+        if party > 0.0 || l.honk > 0.0 {
             b.hop = std.f32.abs(std.f32.sin(time * 6.0 + i.to_f32() * 1.3)) * 0.5
         }
         l.sheep[i.to_u64()] = b
@@ -123,7 +126,7 @@ pub fn Life.step(mut l: Life, dt: f32, truck: Truck, follow: bool, party: f32, t
         let next = p2(POND_X + std.f32.cos(a) * r, POND_Z + std.f32.sin(a) * r)
         b.yaw = std.f32.atan2(next.x - b.p.x, next.z - b.p.z)
         b.p = next
-        b.hop = if party > 0.0 { std.f32.abs(std.f32.sin(time * 7.0 + i.to_f32())) * 0.4 } else { std.f32.sin(time * 3.0 + i.to_f32()) * 0.02 }
+        b.hop = if party > 0.0 || l.honk > 0.0 { std.f32.abs(std.f32.sin(time * 7.0 + i.to_f32())) * 0.4 } else { std.f32.sin(time * 3.0 + i.to_f32()) * 0.02 }
         l.ducks[i.to_u64()] = b
     }
     for i in 0..BIRDS {
