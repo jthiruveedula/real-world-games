@@ -65,3 +65,16 @@ test "a hold pad stays held and a tap pad presses once" {
     let open = read_pads(all, touching(187.0, 200.0, 0), 0)
     assert(open.down == 0 && open.free == 0)
 }
+
+test "a word sits low under its picture, and stays central without one" {
+    let all: Vec<Pad> = []
+    all.push(pad(0, "Horn", PAD_LOW_LEFT, PAD_BIG, false, 0))
+    all.push(pad(1, "Age 5-7", PAD_LOW_RIGHT, PAD_BIG, false, 0))
+    let at = pad_layout(all, 1024.0, 600.0)
+    let lines = label_lines(all, 1024.0, 600.0)
+    let expect = ""
+    expect.push(glsl_num(at[0].x))
+    expect.push("\t")
+    expect.push(glsl_num(at[0].y + at[0].r * 0.42))
+    assert(lines.starts_with(expect))
+}
