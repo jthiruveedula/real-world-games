@@ -1,0 +1,116 @@
+namespace rally
+
+fn idle_frame(dt: f32, up: bool, calm: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    if up {
+        raw[4] = 1.0
+        raw[5] = 38.0
+    }
+    let inp = simkit.read_input(raw)
+    inp.calm = calm
+    inp
+}
+
+test "the opening plays once on the grid, starts no clock, and ends by itself" {
+    let w = world_new(3)
+    for _ in 0..120 { w.update(idle_frame(0.016, false, false)) }
+    assert(w.shot.holding() && w.state == RACE_READY && w.race == 0.0)
+    for _ in 0..130 { w.update(idle_frame(0.016, false, false)) }
+    assert(!w.shot.playing() && w.state == RACE_READY)
+}
+
+test "the press that skips the opening also starts the countdown" {
+    let w = world_new(3)
+    w.update(idle_frame(0.016, false, false))
+    w.update(idle_frame(0.016, false, false))
+    assert(w.shot.holding())
+    w.update(idle_frame(0.016, true, false))
+    assert(!w.shot.playing())
+    for _ in 0..10 { w.update(idle_frame(0.016, true, false)) }
+    assert(w.state == RACE_COUNT)
+}
+
+test "a key down on the first frame is not filmed over" {
+    let w = world_new(3)
+    for _ in 0..10 { w.update(idle_frame(0.016, true, false)) }
+    assert(!w.shot.playing() && w.state == RACE_COUNT)
+}
+
+test "reduced motion has no shot" {
+    let w = world_new(3)
+    w.update(idle_frame(0.016, false, true))
+    assert(!w.shot.playing())
+}
+
+fn at_the_line() -> World {
+    let w = world_new(3)
+    w.shot.spend()
+    w.place(w.gate_s[GATES - 1] + 1.0)
+    w.state = RACE_RUN
+    w.gate = GATES - 1
+    w.race = 100.0
+    w.update(idle_frame(0.016, true, false))
+    w
+}
+
+test "the finish shot leaves the time, the best and the ghost alone, and a press ends it" {
+    let w = at_the_line()
+    assert(w.state == RACE_DONE && w.shot.playing() && !w.shot.holding())
+    let time = w.race
+    let ghost = w.ghost_len
+    assert(w.best == time)
+    for _ in 0..30 { w.update(idle_frame(0.016, true, false)) }
+    // The gas that was held over the line does not count as a press.
+    assert(w.shot.playing())
+    w.update(idle_frame(0.016, false, false))
+    w.update(idle_frame(0.016, true, false))
+    assert(!w.shot.playing())
+    assert(w.state == RACE_DONE && w.race == time && w.best == time && w.ghost_len == ghost)
+}
+
+test "the finish shot ends by itself and restarting ends it too, with no second opening" {
+    let w = at_the_line()
+    for _ in 0..200 { w.update(idle_frame(0.016, false, false)) }
+    assert(!w.shot.playing())
+    let again = at_the_line()
+    again.restart()
+    assert(!again.shot.playing())
+    again.update(idle_frame(0.016, false, false))
+    assert(!again.shot.playing())
+}
+
+/// Plays the shot out, and holds every frame of it to clear air around the body.
+fn stays_clear(mut w: World) {
+    for _ in 0..240 {
+        let inp = idle_frame(0.016, false, false)
+        w.update(inp)
+        if w.shot.playing() {
+            let at = w.shown()
+            let away = w.shot.camera(w.camera(inp, at)).eye.sub(simkit.v3(at.x, at.y, at.z))
+            let along = away.x * std.f32.sin(at.yaw) + away.z * std.f32.cos(at.yaw)
+            let across = away.x * std.f32.cos(at.yaw) - away.z * std.f32.sin(at.yaw)
+            assert(std.f32.abs(along) > 2.6 || std.f32.abs(across) > 1.7 || away.y > 2.0)
+        }
+    }
+}
+
+test "neither shot passes close by the body on its way home" {
+    let grid = world_new(3)
+    stays_clear(mut grid)
+    let line = at_the_line()
+    stays_clear(mut line)
+}
+
+test "from the driver's seat the finish has no shot" {
+    let w = world_new(3)
+    w.shot.spend()
+    w.view = 1
+    w.place(w.gate_s[GATES - 1] + 1.0)
+    w.state = RACE_RUN
+    w.gate = GATES - 1
+    w.update(idle_frame(0.016, true, false))
+    assert(w.state == RACE_DONE && !w.shot.playing())
+}
