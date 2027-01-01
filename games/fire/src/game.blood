@@ -144,6 +144,12 @@ pub fn Game.go_to(mut g: Game, screen: u32) {
     g.spraying = false
 }
 
+/// How much is left of the flash the box gives as the engine parks in it.
+pub fn Game.bay_flash(g: Game) -> f32 {
+    if g.screen != PARK { return 0.0 }
+    simkit.clampf(1.0 - g.clock / 0.8, 0.0, 1.0)
+}
+
 /// Start the call: horn, beacons and away.
 pub fn Game.start(mut g: Game) {
     g.load(g.call)

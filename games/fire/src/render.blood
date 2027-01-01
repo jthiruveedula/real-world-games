@@ -272,6 +272,13 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         w.one(mut d, mut out, M_DROP, placed(simkit.v3(at.x, 4.6 + 0.4 * beat, at.z), t, 0.5).mul(rot_x(simkit.PI * 0.5)))
     }
     d.state(mut out, true, false, 1, 0)
+    // Parked: a green ring spreads from the box. Reduced motion keeps it still and lets it fade.
+    let flash = w.game.bay_flash()
+    if flash > 0.0 {
+        let spread: f32 = if calm { 0.0 } else { (1.0 - flash) * 4.0 }
+        paint(mut d, mut out, 0.25, 1.0, 0.45, 0.9 * flash)
+        w.one(mut d, mut out, M_RING, placed(simkit.v3(w.game.lvl.bx, 0.14, w.game.lvl.bz), 0.0, 3.4 + spread))
+    }
     if w.game.screen == SPRAY && w.game.stage == 2 {
         let tip = w.game.ladder.tip(w.game.engine)
         let s = w.game.smoke[w.game.target()].p

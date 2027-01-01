@@ -55,6 +55,8 @@ the smoke, then turns round and waves on the cheer. Reduced motion stops the wag
 Smoke that is being soaked ducks and turns pale, and each lot that goes out pops
 a little confetti. Reduced motion keeps the pale tone and drops the ducking.
 
+As the engine parks, the box flashes a spreading green ring. Reduced motion keeps the ring still and only fades it.
+
 ## Size
 
 - Module: 231.9 KB.

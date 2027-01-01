@@ -415,3 +415,13 @@ test "the firefighter climbs down only once the engine is parked" {
     w.crew_items(mut there, false)
     assert(there.len() == 5)
 }
+
+test "the box flashes as the engine parks and then settles down" {
+    let g = helped_at(0)
+    g.start()
+    assert(g.bay_flash() == 0.0)
+    go_gets_there(mut g)
+    assert(g.bay_flash() > 0.5)
+    for _ in 0..180 { g.tick(no_hands()) }
+    assert(g.bay_flash() == 0.0)
+}
