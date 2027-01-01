@@ -313,6 +313,19 @@ fn World.marks(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, vp
         prev = at
         i += 1
     }
+    // A collected ring swells and is gone.
+    if g.spark_age < 0.45 && !g.calm {
+        w.put(mut d, mut out, MESH_HOOP_NEXT, turned(g.spark, g.spark_yaw, size * (0.9 + g.spark_age * 2.4) * (1.0 - g.spark_age / 0.9)))
+    }
+    // A puff at each wheel on touchdown.
+    if g.dust_age < 0.8 {
+        let u = g.dust_age / 0.8
+        let s = 0.03 + 0.08 * std.f32.sin(u * simkit.PI)
+        for side in 0u32..2u32 {
+            let off = (side.to_f32() * 2.0 - 1.0) * (1.6 + u * 3.0)
+            w.put(mut d, mut out, MESH_CLOUD, turned(g.dust.add(simkit.v3(off * std.f32.cos(pose.psi), 0.4 + u, off * std.f32.sin(pose.psi))), pose.psi, s))
+        }
+    }
     if g.spark_age < 0.9 {
         let s = 2.0 + g.spark_age * 12.0
         w.put(mut d, mut out, MESH_CHIP_GOLD, turned(g.spark, g.spark_age * 3.0, s))

@@ -81,6 +81,11 @@ pub struct Game {
     /// Where the last ring was, and how long ago.
     spark: simkit.V3
     spark_age: f32
+    /// The way the last ring collected was facing, for its pop.
+    spark_yaw: f32
+    /// Where the wheels last met the ground, and how long ago.
+    dust: simkit.V3
+    dust_age: f32
     cam_yaw: f32
     cam_off: f32
     cam: simkit.Camera
@@ -90,7 +95,7 @@ pub struct Game {
 pub fn game_new(level: u32, stage: u32) -> Game {
     let start = level_start(level)
     let eye = simkit.v3(start.x, start.y + 4.0, start.z - 12.0)
-    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, fingers: 0, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, horn_down: false, done: 0, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
+    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, fingers: 0, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, horn_down: false, done: 0, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, spark_yaw: 0.0, dust: simkit.v3(0.0, -100.0, 0.0), dust_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
     g.cam_off = if start.ground { 0.75 } else { 0.0 }
     g
 }
@@ -112,6 +117,7 @@ pub fn Game.begin(mut g: Game, level: u32) {
     g.flown = !start.ground
     g.stick_on = false
     g.spark_age = 100.0
+    g.dust_age = 100.0
     g.cam_yaw = start.psi
     g.cam_off = if start.ground { 0.75 } else { 0.0 }
 }
@@ -185,6 +191,7 @@ pub fn Game.update(mut g: Game, inp: simkit.Input) {
     g.time += inp.dt
     g.since += inp.dt
     g.spark_age += inp.dt
+    g.dust_age += inp.dt
     g.chimed = false
     g.squeaked = false
     g.hopped = false
@@ -404,6 +411,8 @@ pub fn Game.tick(mut g: Game, brake: bool) {
     } else if event == HAPPENED_TOUCH {
         g.squeaked = true
         g.throttle = 0.0
+        g.dust = simkit.v3(g.plane.x, g.plane.y, g.plane.z)
+        g.dust_age = 0.0
     } else if event == HAPPENED_BOING {
         g.hopped = true
     }
@@ -467,6 +476,7 @@ pub fn Game.pass_points(mut g: Game) {
         g.chimed = true
         g.spark = simkit.v3(t.x, t.y, t.z)
         g.spark_age = 0.0
+        g.spark_yaw = -course(g.from.x, g.from.z, t.x, t.z)
     }
     if hit || passed(g.plane, g.from, t) || (!t.ring && near < 40.0) {
         g.from = t

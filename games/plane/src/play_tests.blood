@@ -321,3 +321,27 @@ test "a controller's A button goes on after the landing" {
     g.update(two(0.0, 0.0, -1.0, 0.0, 32))
     assert(g.level == 2)
 }
+
+test "touching down raises a puff, and a collected ring pops where it was" {
+    let g = game_new(1, STAGE_LITTLE)
+    assert(g.dust_age > 10.0 && g.spark_age > 10.0)
+    g.phase = PHASE_FLY
+    let t = g.route[g.idx.to_u64()]
+    g.plane.x = t.x
+    g.plane.y = t.y
+    g.plane.z = t.z
+    g.pass_points()
+    assert(g.spark_age == 0.0 && g.spark.y == t.y)
+    g.begin(1)
+    assert(g.dust_age > 10.0 && g.spark_age > 10.0)
+    g.update(frame(1024.0, 600.0, 32, 0, -1.0, -1.0))
+    let puffed = false
+    for _ in 0..9000 {
+        g.update(frame(1024.0, 600.0, 0, 0, -1.0, -1.0))
+        if g.squeaked && g.dust_age == 0.0 {
+            puffed = true
+            break
+        }
+    }
+    assert(puffed)
+}

@@ -30,6 +30,9 @@ plane rolling off the far end of the island hops back into the air.
 1 Hello, 2 Turn, 3 Hills, 4 Coast, 5 Lift off, 6 Land, 7 Wind, 8 Soar, 9 Eight,
 10 Island. All are open from the start.
 
+A collected ring swells and vanishes where it was (not with reduced motion), and a
+puff rises at each wheel on touchdown.
+
 ## Stars
 
 Every landed level gets a ★ beside its name in the menu. The stars are kept for the next
