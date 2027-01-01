@@ -29,6 +29,7 @@ fn frames(mut w: World, raw: [f32], n: u32) {
 
 fn dog() -> World {
     let w = world_new(7)
+    w.shot.spend()
     w.game.stage = DOG
     w.start(1)
     w
@@ -230,6 +231,7 @@ fn drawn_floats(mut w: World, idle: f32) -> u32 {
 
 test "a hand points at Tool while the tool is still up" {
     let w = world_new(7)
+    w.shot.spend()
     w.game.stage = HORSE
     w.start(1)
     frames(mut w, screen(W, H), 5)

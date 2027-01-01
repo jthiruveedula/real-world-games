@@ -8,6 +8,9 @@ pub struct World {
     harmonics: Vec<simkit.V3>
     game: Game
     steps: simkit.Steps
+    /// Presses no tick has used yet: a fast screen has frames without one.
+    tool_due: bool
+    wake_due: bool
     mix: simkit.Mixer
     screen: u32
     time: f32
@@ -55,16 +58,20 @@ pub struct World {
     press_slid: bool
     /// Gas is automatic, so there is no Go pedal to speak of.
     easy: bool
+    /// The opening and finish shots.
+    shot: simkit.Cinema
 }
 
 pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World { drive: simkit.drive_controls(), parked_keys: [], parked_stick: false, press_id: 0, press_x: 0.0, press_y: 0.0, press_t: 0.0, press_slid: false, parked: [], easy: false, done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
+    World { shot: simkit.cinema_new(), drive: simkit.drive_controls(), parked_keys: [], parked_stick: false, press_id: 0, press_x: 0.0, press_y: 0.0, press_t: 0.0, press_slid: false, parked: [], easy: false, done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
+        tool_due: false
+        wake_due: false
         mix: simkit.mixer_new(move sound_loop_list())
         screen: SCREEN_PLAY
         time: 0.0
@@ -247,6 +254,9 @@ pub fn to_screen(cam: simkit.Camera, inp: simkit.Input, p: simkit.V3) -> (f32, f
 }
 
 pub fn World.start(mut w: World, level: u32) {
+    w.tool_due = false
+    w.wake_due = false
+    w.shot.stop()
     w.game.open(level)
     w.screen = SCREEN_PLAY
     w.cam_at = w.game.truck.rear()
@@ -310,6 +320,12 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.codes = move codes
     w.mix.key(inp.mute_key)
     w.easy = inp.easy
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    if !w.shot.had_opening() {
+        w.shot.open(w.opening_path(inp), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
     let di = w.read_drive(mut inp)
 
     let wanted = intent_none()
@@ -359,17 +375,29 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
         }
     }
     w.control(mut wanted, inp, di, touch, finger, tapped, fresh)
+    wanted.tool = w.tool_due
+    wanted.wake = w.wake_due
 
-    w.steps.add(dt)
+    // While the opening plays the farm waits, and no hand should think the child has been resting.
+    if w.shot.holding() {
+        w.idle = 0.0
+    } else {
+        w.steps.add(dt)
+    }
+    let was = w.game.phase
     let first = true
     while w.steps.next() {
         w.game.tick(wanted)
         // A press acts on one tick only.
         wanted.tool = false
+        wanted.wake = false
+        w.tool_due = false
+        w.wake_due = false
         w.spin += w.game.truck.v * TICK / 0.75
         w.spin_front += w.game.truck.v * TICK / 0.45
     }
     w.settle(dt, inp.calm)
+    if was != PH_DONE && w.game.phase == PH_DONE { w.shot.finish(w.finish_path(inp), 4, FINISH_SECONDS, inp) }
 }
 
 fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit.DriveInput, touch: simkit.Pads, finger: bool, tapped: bool, fresh: Vec<u32>) {
@@ -403,7 +431,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
     }
     if w.game.stage == CHICK {
         if any && w.game.phase != PH_DONE {
-            wanted.wake = true
+            w.wake_due = true
         }
         if ground is .Some(p) {
             let across = p.sub(w.game.truck.rear()).dot(side(w.game.truck.yaw))
@@ -443,7 +471,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
             w.spot = p
             w.spot_t = 0.6
         }
-        wanted.tool = (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE)
+        if (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE) { w.tool_due = true }
     }
     w.spot_t -= inp.dt
 }
