@@ -8,9 +8,9 @@ pub const AXLE_FRONT: f32 = 1.55
 pub const AXLE_REAR: f32 = -1.45
 pub const HALF_TRACK: f32 = 0.98
 
-fn body_paint() -> simkit.Mat { simkit.surface(0.96, 0.40, 0.04, 0.30, 0.25) }
+fn body_paint() -> simkit.Mat { car_paint(0.96, 0.40, 0.04, 0.30, 0.35) }
 fn trim() -> simkit.Mat { simkit.surface(0.14, 0.14, 0.16, 0.75, 0.0) }
-fn glass() -> simkit.Mat { simkit.surface(0.34, 0.46, 0.60, 0.06, 0.75) }
+fn glass() -> simkit.Mat { car_glass(0.20, 0.28, 0.36) }
 fn chrome() -> simkit.Mat { simkit.surface(0.80, 0.80, 0.84, 0.28, 0.95) }
 fn tyre() -> simkit.Mat { simkit.surface(0.10, 0.10, 0.11, 0.95, 0.0) }
 

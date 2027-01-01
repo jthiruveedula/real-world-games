@@ -181,6 +181,19 @@ fn cruiser_mesh(i: u32) -> simkit.Mesh {
 }
 
 /// Draws everyone, blending the cars between ticks. `first` is the id of the first mesh.
+/// The shade under every car near enough to show it.
+pub fn Traffic.draw_shadows(t: Traffic, mut d: simkit.Draw, mut out: [f32], mesh: u32, blend: f32, eye: simkit.V3) {
+    for c in t.cars {
+        let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+        let dx = pose.x - eye.x
+        let dz = pose.z - eye.z
+        if dx * dx + dz * dz < FAR_CAR * FAR_CAR {
+            d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+            d.mesh(mut out, mesh)
+        }
+    }
+}
+
 pub fn Traffic.draw(t: Traffic, mut d: simkit.Draw, mut out: [f32], first: u32, blend: f32, time: f32, eye: simkit.V3) {
     for c in t.cars {
         let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)

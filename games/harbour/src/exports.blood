@@ -19,7 +19,13 @@ pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
 pub fn export_shader(prog: u32, stage: u32, mut out: [u8]) -> u32 { simkit.copy_text(shader_source(prog, stage), mut out) }
 
 @export("sim_uniforms")
-pub fn export_uniforms(mut out: [u8]) -> u32 { simkit.copy_text(simkit.UNIFORMS, mut out) }
+pub fn export_uniforms(mut out: [u8]) -> u32 {
+    let s = ""
+    s.push(simkit.UNIFORMS)
+    // The game's own: whether this screen gets the richer finishes.
+    s.push(" uRich")
+    simkit.copy_text(s, mut out)
+}
 
 @export("sim_mesh_count")
 pub fn export_mesh_count(h: u64) -> u32 {

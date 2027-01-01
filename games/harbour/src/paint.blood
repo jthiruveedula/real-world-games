@@ -1,0 +1,83 @@
+namespace harbour
+
+// Harbour Run's own finishes, patched into the kit's lit shader. A material's kind is
+// carried in the whole part of its roughness, so the vertex stays 12 floats.
+
+/// How dark the ground is right under a vehicle.
+const CONTACT_DARK: f32 = 0.55
+
+/// Clear-coated metallic paint.
+pub fn car_paint(r: f32, g: f32, b: f32, rough: f32, metal: f32) -> simkit.Mat { simkit.surface(r, g, b, 2.0 + rough, metal) }
+/// Dark, reflective vehicle glass.
+pub fn car_glass(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.surface(r, g, b, 3.06, 0.35) }
+
+/// The soft patch of shade under a vehicle. Red holds its strength, fading to nothing
+/// around the edge.
+pub fn contact_mesh() -> simkit.Mesh {
+    let s = simkit.mesh_new()
+    let up = simkit.v3(0.0, 1.0, 0.0)
+    for ix in 0..3 {
+        for iz in 0..3 {
+            let ax = ix.to_u32()
+            let az = iz.to_u32()
+            contact_point(mut s, ax, az, up)
+            contact_point(mut s, ax, az + 1, up)
+            contact_point(mut s, ax + 1, az + 1, up)
+            contact_point(mut s, ax, az, up)
+            contact_point(mut s, ax + 1, az + 1, up)
+            contact_point(mut s, ax + 1, az, up)
+        }
+    }
+    s
+}
+
+fn contact_point(mut s: simkit.Mesh, ix: u32, iz: u32, up: simkit.V3) {
+    let x: f32 = if ix == 0 { -1.4 } else if ix == 1 { -0.75 } else if ix == 2 { 0.75 } else { 1.4 }
+    let z: f32 = if iz == 0 { -2.9 } else if iz == 1 { -1.9 } else if iz == 2 { 1.9 } else { 2.9 }
+    let inner = (ix == 1 || ix == 2) && (iz == 1 || iz == 2)
+    let a: f32 = if inner { CONTACT_DARK } else { 0.0 }
+    s.vert(simkit.v3(x, 0.10, z), up, simkit.surface(a, 0.0, 0.0, 5.5, 0.0))
+}
+
+const KIND_FROM: str = "float rough = clamp(vMat.x, 0.05, 1.0);"
+const KIND_TO: str = """
+float kind = vMat.x > 1.5 ? floor(vMat.x + 0.001) : 0.0;
+      if (kind > 4.5 && kind < 5.5) { outColour = vec4(0.0, 0.0, 0.0, vColour.r * uTint.a); return; }
+      float rough = clamp(vMat.x - kind, 0.05, 1.0);
+"""
+
+const COAT_FROM: str = "c += albedo * vMat.z;"
+const COAT_TO: str = """
+c += albedo * vMat.z;
+      // Car paint and glass: a clear coat that mirrors the sky more at a glancing angle.
+      if (kind > 1.5 && kind < 3.5) {
+        bool pane = kind > 2.5;
+        float coat = pane ? 0.07 + 0.6 * pow(1.0 - nv, 5.0) : 0.025 + 0.35 * pow(1.0 - nv, 5.0);
+        vec3 mirror = uRich > 0.5 ? textureLod(uEnv, uv, 0.0).rgb : env;
+        // Below the horizon a car mirrors the road, not the sky.
+        mirror = mix(vec3(0.05, 0.045, 0.055), mirror, smoothstep(-0.12, 0.10, r.y));
+        c = c * (1.0 - coat) + mirror * coat;
+        c += sunCol * lit * pow(max(dot(r, uSun), 0.0), 300.0) * 1.4;
+        // Metallic paint glows warmer where it turns toward the sun.
+        if (!pane) c += albedo * sunCol * lit * pow(nh, 12.0) * metal * 0.5;
+      }
+"""
+
+const DECLARE_FROM: str = "float patchy(vec2 p) {"
+const DECLARE_TO: str = """
+uniform float uRich;
+    float patchy(vec2 p) {
+"""
+
+/// Every patch to the lit fragment shader, as (kit text, our text).
+pub fn lit_patches() -> Vec<(str, str)> {
+    [(DECLARE_FROM, DECLARE_TO), (KIND_FROM, KIND_TO), (COAT_FROM, COAT_TO)]
+}
+
+pub fn patched(text: str, patches: Vec<(str, str)>) -> str {
+    let s = text.clone()
+    for p in patches {
+        s = std.text.replace(s, p.0, p.1)
+    }
+    s
+}

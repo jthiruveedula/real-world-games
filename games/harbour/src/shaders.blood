@@ -52,7 +52,8 @@ const WATER_FS: str = """
 
 pub fn shader_source(prog: u32, stage: u32) -> str {
     if prog != PROG_WATER {
-        return simkit.shader_source(prog, stage, ROOM_GLSL)
+        let stock = simkit.shader_source(prog, stage, ROOM_GLSL)
+        return if prog == simkit.PROG_LIT && stage == 1 { patched(stock, lit_patches()) } else { stock }
     }
     let s = ""
     s.push(simkit.HEAD)
