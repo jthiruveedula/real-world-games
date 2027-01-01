@@ -82,7 +82,7 @@
       gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
       x.blood_free(at, len * 4, 16);
     }
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, Math.max(levels - 1, 0));
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     gl.activeTexture(gl.TEXTURE0);
@@ -253,7 +253,12 @@
   };
   addEventListener('focus', attend);
   grab();
-  canvas.addEventListener('pointerdown', (e) => { grab(); canvas.setPointerCapture(e.pointerId); put(e); });
+  canvas.addEventListener('pointerdown', (e) => {
+    grab();
+    put(e);
+    // Capture fails if the finger has already gone: then no lift will follow, so count it as a quick tap.
+    try { canvas.setPointerCapture(e.pointerId); } catch { lifted.add(e.pointerId); }
+  });
   canvas.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) put(e); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (pointers.has(e.pointerId)) lifted.add(e.pointerId); });
   // Safari zooms on a pinch whatever the page says about touch.
@@ -714,6 +719,8 @@
     start();
   });
   start();
+  // The page's own error note is for a game that cannot start; this one has.
+  window.onerror = null;
 })().catch((err) => {
   const e = document.getElementById('error');
   e.textContent = 'This game could not start. Please try a newer phone, tablet or browser.\n\n' + (err.message || err);
