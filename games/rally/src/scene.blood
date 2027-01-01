@@ -216,7 +216,7 @@ fn furniture(mut m: simkit.Mesh, t: Track, i: u32) {
         }
         // Woods behind the barrier.
         let thick: u32 = if n.section == SEC_FOREST { 3 } else if n.section == SEC_HILL { 9 } else if n.section == SEC_COAST && side > 0.0 { 8 } else { 0 }
-        if thick > 0 && (i + (if side > 0.0 { 0 } else { 2 })) % thick == 0 {
+        if thick > 0 && !near_village(t, i.to_u64()) && (i + (if side > 0.0 { 0 } else { 2 })) % thick == 0 {
             let off = (far + 2.5 + dice(i, 21) * 9.0) * side
             let p = at_node(t, i, off, 0.0)
             let spot = t.locate(p.x, p.z, i)

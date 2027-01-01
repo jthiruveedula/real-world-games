@@ -911,7 +911,7 @@ fn World.dials(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) 
             d.vec4(mut out, simkit.U_TINT, 0.95, 0.92, 0.3, 0.95)
         }
         let round = (6 - std.num.min(note.severity, 5)).to_f32() * 0.48
-        simkit.mark(mut d, mut out, inp, MESH_ARROW_AT, mid, y, 30.0 * size, note.side * -round)
+        simkit.mark(mut d, mut out, inp, MESH_ARROW_AT, mid, y, 30.0 * size, note.side * round)
     }
 }
 

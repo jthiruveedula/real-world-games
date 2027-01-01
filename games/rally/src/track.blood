@@ -375,12 +375,23 @@ pub fn track_new() -> Track {
 }
 
 /// Trees in the forest and along the open verges, always off the road.
+/// True close to the village, where houses stand and nothing should grow through them.
+pub fn near_village(t: Track, i: u64) -> bool {
+    let low: u64 = if i < 9 { 0 } else { i - 9 }
+    for j in low..std.num.min(i + 10, t.nodes.len()) {
+        if t.nodes[j].section == SEC_VILLAGE {
+            return true
+        }
+    }
+    false
+}
+
 fn Track.plant(mut t: Track) {
     let rng = simkit.rng_seed(1907)
     for i in 12..t.nodes.len() - 4 {
         let n = t.nodes[i]
         let every: u64 = if n.section == SEC_FOREST { 3 } else if n.section == SEC_HILL { 11 } else if n.section == SEC_COAST { 23 } else { 0 }
-        if every == 0 || i % every != 0 {
+        if every == 0 || i % every != 0 || near_village(t, i) {
             continue
         }
         for s in 0..2 {
