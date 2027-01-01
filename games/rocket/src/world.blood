@@ -45,14 +45,15 @@ pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     // Tall screens keep clear of the page's sound button.
     let top = std.f32.max(height * 0.22, if width > height { 136.0 } else { 172.0 })
     let cw = width / cols.to_f32()
-    let ch = (height * 0.84 - top) / rows.to_f32()
+    let ch = (height - 46.0 - top) / rows.to_f32()
     let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 52.0)
     let all: Vec<Spot> = []
     for i in 0..LEVELS {
         let k = i
         all.push(Spot { x: ((k % cols).to_f32() + 0.5) * cw, y: top + ((k / cols).to_f32() + 0.5) * ch, r: r })
     }
-    all.push(Spot { x: width * 0.5, y: height * 0.915, r: simkit.clampf(height * 0.055, 22.0, 32.0) })
+    // The Steady switch sits top right, clear of the levels and of the bottom of the screen.
+    all.push(Spot { x: width - 56.0, y: 56.0, r: 44.0 })
     all
 }
 
