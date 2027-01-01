@@ -274,6 +274,13 @@
   const analog = [0, 0, 0, 0];
   // A pad has no finger for the buttons on screen: the bumpers pick one and X presses it.
   let spots = [], picked = -1, bumped = 0;
+  // Back / Select is the shortcut past the bumpers: the game's Menu, Close or Reset button, held
+  // where it was when pressed. A game with no buttons at all has only the R key to start over.
+  let backed = null;
+  const shortcut = () => {
+    const i = [...labels.children].findIndex((span, j) => spots[j]?.[2] > 0 && /^(Menu|Close|Reset)$/.test(span.textContent));
+    return i < 0 ? [] : [spots[i][0], spots[i][1], 99];
+  };
   const mark = () => [...labels.children].forEach((span, i) => { span.style.outline = i === picked ? '3px solid #fff' : ''; });
   const pick = (bump, press, driving) => {
     const was = picked;
@@ -293,13 +300,14 @@
   const controller = () => {
     const pressed = new Set(), pushed = new Set();
     analog.fill(0);
-    let bump = 0, press = false;
+    let bump = 0, press = false, back = false;
     const larger = (i, v = 0) => { if (Math.abs(v) > Math.abs(analog[i])) analog[i] = v; };
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
       const [across = 0, down = 0] = pad.axes;
       bump += !!pad.buttons[5]?.pressed - !!pad.buttons[4]?.pressed;
       press ||= !!pad.buttons[2]?.pressed;
+      back ||= !!pad.buttons[8]?.pressed;
       larger(0, across);
       larger(1, down);
       for (const [i, b, code] of [[2, 7, 87], [3, 6, 83]]) {
@@ -316,6 +324,9 @@
     if (analog[1] > 0.4) pushed.add(83);
     const driving = pushed.size > 0 || analog.some((v) => Math.abs(v) > 0.4) || [87, 83, 65, 68].some((c) => pressed.has(c));
     pick(Math.sign(bump), press, driving);
+    backed = back ? backed || shortcut() : null;
+    if (backed?.length) pointers.set('pad', backed);
+    else if (backed && !spots.length) pressed.add(82);
     if (press && picked >= 0) pressed.delete(13);
     return [pressed, pushed];
   };

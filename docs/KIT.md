@@ -387,7 +387,10 @@ do not call them (headlamps are dark unless a game sets `U_HEAD`); use
 
 On a game pad the bumpers pick any on-screen button (it gets a white outline)
 and X presses it, so a game needs no pad mapping of its own. Driving lets go of
-the pick.
+the pick. Holding X holds the button. Back (Select, View) presses the button
+labelled Menu, Close or Reset without picking it first; in a game with no
+on-screen buttons it sends R. Give a new menu or restart button one of those
+words, and make every level or restart choice a button.
 
 ### Driving controls (`drive.blood`)
 
@@ -740,7 +743,8 @@ What the host does on its own, so a game does not have to:
 - **Notches and home bars.** The canvas stays inside the safe area, and pointer
   positions are measured from its corner.
 - **Game controllers.** The stick or cross sends W A S D; A Space, B H, Y C;
-  the left and right triggers S and W. A game that takes keys needs nothing more.
+  the left and right triggers S and W; Start is Enter; Back works the Menu, Close
+  or Reset button. A game that takes keys needs nothing more.
   The stick and triggers are also sent whole, for the driving controls.
 - **Children's tablets.** No page scroll, pull to refresh, pinch or double-tap
   zoom, text selection or long-press menu. A device that had to shrink the picture
