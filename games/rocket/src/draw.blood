@@ -82,8 +82,28 @@ fn World.draw_rocket(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
         let (ux, uy) = on(x, base, lean, 0.0, 12.6)
         put(mut d, mut out, place(ux, uy, 0.0, lean, sx, sy, sx), M_UPPER)
     }
+    let (bx, by) = on(x, base, lean, 0.0, 1.8)
+    put(mut d, mut out, place(bx, by, 0.0, lean + g.r.gimbal * 0.9, 1.0, 1.0, 1.0), M_BELL)
     draw_legs(mut d, mut out, x, base, lean, g.legs)
     draw_flame(mut d, mut out, x, base + 0.6, lean, g.r.thr, g.r.gimbal, 1.1, flick)
+}
+
+/// The crew arm swinging clear and the people watching from behind their fence.
+fn World.draw_pad_life(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
+    let g = w.g
+    // Up against the rocket while it waits; swung away during the countdown.
+    let away: f32 = if g.phase == MENU || g.from_pad() && g.phase == READY { 0.0 }
+        else if g.from_pad() && g.phase == COUNT { simkit.clampf(g.clock / 2.0, 0.0, 1.0) }
+        else { 1.0 }
+    put(mut d, mut out, place(-11.0, 10.4, 0.0, away * -1.35, 1.0, 1.0, 1.0), M_ARM)
+    let cheering = flick != 1.0 && (g.phase == FLY || g.phase == WIN)
+    for i in 0..5 {
+        let k = i.to_u32()
+        let hop: f32 = if cheering { std.f32.abs(std.f32.sin(w.shown * 5.0 + k.to_f32() * 1.7)) * 0.6 } else { 0.0 }
+        let shirt = if k % 2 == 0 { M_PERSON_RED } else { M_PERSON_BLUE }
+        let big: f32 = if k == 3 { 0.75 } else { 1.0 }
+        put(mut d, mut out, place(9.5 + k.to_f32() * 2.1, hop, -11.0, 0.0, big, big, big), shirt)
+    }
 }
 
 fn World.draw_solids(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
@@ -94,9 +114,21 @@ fn World.draw_solids(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
         still(mut d, mut out, 0.0, 0.0, 0.0, M_ISLAND)
         still(mut d, mut out, 0.0, 0.0, 0.0, M_PAD)
         still(mut d, mut out, 0.0, 0.0, 0.0, M_TOWER)
+        w.draw_pad_life(mut d, mut out, flick)
     }
     if ship {
-        still(mut d, mut out, ship_x(g.time), ship_deck(g.time), 0.0, M_SHIP)
+        let sx = ship_x(g.time)
+        let sy = ship_deck(g.time)
+        still(mut d, mut out, sx, sy, 0.0, M_SHIP)
+        // Deck lights chase from the edges inward; steady when calm.
+        let step = (w.shown * 3.0).to_u32_sat()
+        for i in 0..8 {
+            let k = i.to_u32()
+            let side: f32 = if k % 2 == 0 { -1.0 } else { 1.0 }
+            let lit = flick == 1.0 || (step + k / 2) % 3 != 0
+            let size: f32 = if lit { 1.0 } else { 0.45 }
+            put(mut d, mut out, place(sx + side * (DECK_HALF - 0.5 - (k / 2).to_f32() * 1.5), sy - 0.25, 6.2, 0.0, size, size, size), M_LAMP)
+        }
     }
     if g.level == L_WIND && g.phase != MENU {
         still(mut d, mut out, 11.0, 0.0, 2.0, M_POLE)
@@ -106,6 +138,8 @@ fn World.draw_solids(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
     w.draw_rocket(mut d, mut out, flick)
     if g.spent.on {
         put(mut d, mut out, place(g.spent.x, g.spent.y, -0.5, g.spent.th, 1.0, 1.0, 1.0), M_BOOSTER)
+        let (sx, sy) = on(g.spent.x, g.spent.y, g.spent.th, 0.0, 1.8)
+        put(mut d, mut out, place(sx, sy, -0.5, g.spent.th, 1.0, 1.0, 1.0), M_BELL)
     }
     if g.phase == MENU { return }
     for i in 0..star_count(g.level) {
@@ -125,7 +159,7 @@ fn World.draw_solids(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
     if g.released > 0.0 {
         let k = simkit.clampf(g.released / 2.0, 0.0, 1.0)
         let sx = g.r.x + k * 9.0
-        let sy = g.r.y + 8.0 + k * 3.0
+        let sy = g.r.y + 1.0 + k * 4.0
         put(mut d, mut out, place(sx, sy, 0.0, -0.1 * k, 1.3, 1.3, 1.3), M_SATELLITE)
         let open = simkit.clampf((g.released - 0.5) / 1.4, 0.02, 1.0)
         put(mut d, mut out, place(sx + 1.3, sy, 0.0, 0.0, 1.3 * open, 1.3, 1.0), M_PANEL)
@@ -156,6 +190,18 @@ fn World.draw_soft(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32, cal
     let g = w.g
     d.state(mut out, true, false, 1, 0)
     w.draw_clouds(mut d, mut out, calm)
+    if g.from_pad() && (g.phase == COUNT || g.phase == FLY && g.r.y < 30.0) {
+        let grow = if g.phase == COUNT { simkit.clampf(g.clock / 3.0, 0.0, 1.0) * 0.6 } else { 0.6 + simkit.clampf(g.r.y / 30.0, 0.0, 1.0) * 0.4 }
+        let fade = 1.0 - simkit.clampf((g.r.y - 12.0) / 18.0, 0.0, 1.0)
+        for i in 0..6 {
+            let k = i.to_u32()
+            let side: f32 = if k % 2 == 0 { -1.0 } else { 1.0 }
+            let n = (k / 2).to_f32()
+            let stir: f32 = if calm { 0.0 } else { std.f32.sin(w.shown * 4.0 + k.to_f32()) * 0.35 }
+            let size = (1.2 + n * 0.5 + stir) * (0.5 + grow)
+            patch(mut d, mut out, side * (2.0 + n * 3.0 * grow), 0.9 + size * 0.35, 1.6 - n * 0.1, size, size * 0.75, 0.97, 0.96, 0.95, 0.7 * fade * grow)
+        }
+    }
     for p in g.puffs {
         let k = p.age / 1.4
         let size = 1.2 + k * 3.6

@@ -36,9 +36,10 @@ pub struct Spot { x: f32, y: f32, r: f32 }
 pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     let cols: u32 = if width > height { 4 } else { 2 }
     let rows = LEVELS / cols
-    let top = height * 0.22
+    // Tall screens keep clear of the page's sound button.
+    let top = std.f32.max(height * 0.22, if width > height { 136.0 } else { 172.0 })
     let cw = width / cols.to_f32()
-    let ch = height * 0.62 / rows.to_f32()
+    let ch = (height * 0.84 - top) / rows.to_f32()
     let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 52.0)
     let all: Vec<Spot> = []
     for i in 0..LEVELS {
@@ -224,11 +225,13 @@ pub fn World.frame_for(w: World) -> (f32, f32, f32, f32) {
     let (floor, _, _) = g.under()
     if g.done_goal && r.y - floor < 160.0 {
         let mark = g.mark_x()
-        let top = r.y + r.tall() + 3.0
-        let bottom = std.f32.min(floor, r.y) - 3.0
-        return ((r.x + mark) * 0.5, (top + bottom) * 0.5, std.f32.max((top - bottom) * 0.5 + 3.0, 15.0), std.f32.abs(r.x - mark) * 0.5 + 11.0)
+        // The words cover the top and the buttons the bottom: keep the rocket and the pad between.
+        let top = r.y + r.tall()
+        let bottom = std.f32.min(floor, r.y) - 2.0
+        let half_h = std.f32.max((top - bottom) / 1.08, 15.0)
+        return ((r.x + mark) * 0.5, bottom + half_h * 0.8, half_h, std.f32.abs(r.x - mark) * 0.5 + 11.0)
     }
-    (r.x + r.vx * 0.2, r.mid_y() + simkit.clampf(r.vy * 0.2, -8.0, 8.0), 30.0, 18.0)
+    (r.x + r.vx * 0.2, r.mid_y() + simkit.clampf(r.vy * 0.4, -12.0, 14.0), 30.0, 18.0)
 }
 
 fn World.follow(mut w: World, inp: simkit.Input) {
@@ -246,9 +249,12 @@ fn World.follow(mut w: World, inp: simkit.Input) {
     }
     // Calm holds the view steadier against quick changes.
     let quick: f32 = if inp.calm { 2.5 } else { 4.0 }
-    w.cam_x = simkit.smooth_to(w.cam_x, x, quick, inp.dt)
+    let drift = if w.g.phase == FLY { w.g.r.vx / quick } else { 0.0 }
+    w.cam_x = simkit.smooth_to(w.cam_x, x + drift, quick, inp.dt)
     // Height keeps pace with the rocket, so a fast fall never leaves the screen.
-    w.cam_y = simkit.smooth_to(w.cam_y, y, quick * 2.0, inp.dt)
+    // Aim ahead by the glide's own delay, or a fast rocket drifts to the edge.
+    let lead = if w.g.phase == FLY { w.g.r.vy / (quick * 2.0) } else { 0.0 }
+    w.cam_y = simkit.smooth_to(w.cam_y, y + lead, quick * 2.0, inp.dt)
     w.cam_d = simkit.smooth_to(w.cam_d, d, 2.0, inp.dt)
 }
 

@@ -43,14 +43,14 @@ pub fn level_name(level: u32) -> str {
 
 pub fn level_goal(level: u32) -> str {
     match level {
-        0 => "Fly up to the star, then land",
-        1 => "Stay inside the ring, then land",
+        0 => "Get the star, then land",
+        1 => "Hover in the ring, then land",
         2 => "Land on the round pad",
         3 => "Catch all three stars",
-        4 => "Climb, drop the empty stage, reach space",
-        5 => "Fly fast sideways, let the satellite go",
-        6 => "Bring the booster to the ship",
-        _ => "Windy! Lean into it and land",
+        4 => "Drop a stage, reach space",
+        5 => "Go fast, free the satellite",
+        6 => "Land on the ship",
+        _ => "Windy! Lean in and land",
     }
 }
 
