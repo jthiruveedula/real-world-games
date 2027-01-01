@@ -1,0 +1,70 @@
+namespace rally
+
+test "the stage is about four kilometres and stays out of the sea" {
+    let t = track_new()
+    let n = t.count()
+    let len = t.length()
+    let low: f32 = 1000.0
+    let high: f32 = -1000.0
+    for node in t.nodes {
+        low = std.f32.min(low, node.y)
+        high = std.f32.max(high, node.y)
+    }
+    let posts = t.posts.len()
+    let wide = t.wide
+    let deep = t.deep
+    let _ = dbg("length=$len low=$low high=$high posts=$posts grid=${wide}x$deep nodes=$n")
+    assert(len > 3700.0 && len < 4800.0)
+    assert(low > 2.0)
+    assert(high - low > 14.0)
+}
+
+test "no two stretches of road run into each other" {
+    let t = track_new()
+    let worst: f32 = 1000.0
+    let at: u32 = 0
+    let other: u32 = 0
+    for i in 0..t.count() / 4 {
+        for k in i * 4 + 60..t.count() {
+            let a = t.nodes[(i * 4).to_u64()]
+            let b = t.nodes[k.to_u64()]
+            let d = std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z))
+            if d < worst {
+                worst = d
+                at = i * 4
+                other = k
+            }
+        }
+    }
+    let _ = dbg("closest=$worst between $at and $other")
+    assert(worst > 24.0)
+}
+
+test "a point on the road is found again and the ground there is the road" {
+    let t = track_new()
+    for k in 0..390 {
+        let s = k.to_u32().to_f32() * 10.0 + 3.0
+        let p = t.point(s, 1.5)
+        let hint = (s / SPACING).to_u32_sat()
+        let spot = t.locate(p.x, p.z, if hint > 12 { hint - 12 } else { 0 })
+        assert(std.f32.abs(spot.index.to_f32() * SPACING + spot.s - s) < 0.5)
+        assert(std.f32.abs(spot.d - 1.5) < 0.2)
+        let g = t.ground(p.x, p.z, spot.index, false)
+        assert(std.f32.abs(g.height - p.y) < 0.12)
+        assert(g.surface == SURF_TARMAC || g.surface == SURF_GRAVEL)
+    }
+}
+
+test "the country never rises through the road" {
+    let t = track_new()
+    for k in 0..2000 {
+        let s = k.to_u32().to_f32() * 2.0
+        if s >= t.length() - 4.0 {
+            break
+        }
+        for j in 0..3 {
+            let p = t.point(s, (j.to_u32().to_f32() - 1.0) * 3.8)
+            assert(t.land(p.x, p.z) < p.y - 0.05)
+        }
+    }
+}

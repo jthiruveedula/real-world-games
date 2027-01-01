@@ -1,0 +1,431 @@
+namespace rally
+
+// Everything that stands still, built once from the track: the road and the ground
+// beside it in lengths of eighty metres, what stands on them, the far country and
+// the sea. Only the lengths near the car are drawn.
+
+/// Road nodes in one length.
+pub const CHUNK: u32 = 40
+
+fn dice(a: u32, b: u32) -> f32 {
+    let s = std.f32.sin(a.to_f32() * 12.9898 + b.to_f32() * 78.233) * 4375.85
+    s - std.f32.floor(s)
+}
+
+/// A point `d` metres left of node `i`, `up` above the road.
+fn at_node(t: Track, i: u32, d: f32, up: f32) -> simkit.V3 {
+    let n = t.nodes[i.to_u64()]
+    simkit.v3(n.x + std.f32.cos(n.heading) * d, n.y + up, n.z - std.f32.sin(n.heading) * d)
+}
+
+/// A flat strip between two offsets across the road, facing up.
+fn strip(mut m: simkit.Mesh, t: Track, i: u32, lo: f32, hi: f32, up_lo: f32, up_hi: f32, ink: simkit.Mat) {
+    m.quad(at_node(t, i, lo, up_lo), at_node(t, i + 1, lo, up_lo), at_node(t, i + 1, hi, up_hi), at_node(t, i, hi, up_hi), ink)
+}
+
+/// An upright panel along the road at offset `d`, facing the road from its side.
+fn panel(mut m: simkit.Mesh, t: Track, i: u32, d: f32, low: f32, high: f32, ink: simkit.Mat) {
+    let a = at_node(t, i, d, low)
+    let b = at_node(t, i + 1, d, low)
+    let c = at_node(t, i + 1, d, high)
+    let e = at_node(t, i, d, high)
+    if d > 0.0 {
+        m.quad(a, b, c, e, ink)
+    } else {
+        m.quad(a, e, c, b, ink)
+    }
+}
+
+fn road_piece(mut m: simkit.Mesh, t: Track, i: u32) {
+    let n = t.nodes[i.to_u64()]
+    let next = t.nodes[(i + 1).to_u64()]
+    let h = n.half
+    let grain = 0.93 + 0.14 * dice(i, 3)
+    let gravel = n.surface == SURF_GRAVEL
+    let top = if gravel { simkit.paint(0.62, 0.47, 0.30).tint(grain) } else { simkit.surface(0.23, 0.24, 0.26, 0.78, 0.0).tint(grain) }
+    strip(mut m, t, i, -h, 0.0, 0.0, 0.0, top)
+    strip(mut m, t, i, 0.0, h, 0.0, 0.0, top.tint(0.96))
+    if !gravel {
+        let white = simkit.paint(0.92, 0.92, 0.86)
+        strip(mut m, t, i, -h + 0.18, -h + 0.32, 0.012, 0.012, white)
+        strip(mut m, t, i, h - 0.32, h - 0.18, 0.012, 0.012, white)
+        if i % 5 < 2 && n.section != SEC_TUNNEL {
+            strip(mut m, t, i, -0.08, 0.08, 0.012, 0.012, white)
+        }
+    } else {
+        // Two worn wheel lines.
+        let rut = top.tint(1.16)
+        strip(mut m, t, i, -1.75, -0.95, 0.008, 0.008, rut)
+        strip(mut m, t, i, 0.95, 1.75, 0.008, 0.008, rut)
+    }
+    if has_kerb(n) && has_kerb(next) {
+        let ink = if i % 2 == 0 { simkit.paint(0.86, 0.10, 0.08) } else { simkit.paint(0.94, 0.94, 0.90) }
+        strip(mut m, t, i, -h - 0.55, -h + 0.25, 0.03, 0.06, ink)
+        strip(mut m, t, i, h - 0.25, h + 0.55, 0.06, 0.03, ink)
+    }
+    // Shoulders, dropping to meet the ground.
+    if n.section != SEC_TUNNEL && n.section != SEC_BRIDGE {
+        let soil = if n.section == SEC_VILLAGE { simkit.paint(0.62, 0.58, 0.52) } else { simkit.paint(0.50, 0.42, 0.28).tint(grain) }
+        let verge = if n.section == SEC_VILLAGE { soil } else { simkit.paint(0.28, 0.50, 0.17).tint(grain) }
+        for s in 0..2 {
+            let side: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let a = h * side
+            let b = (h + 1.1) * side
+            let c = (h + 2.5) * side
+            let d = (h + 5.5) * side
+            let drop = t.land(at_node(t, i, d, 0.0).x, at_node(t, i, d, 0.0).z) - n.y
+            let fall = simkit.clampf(drop, -1.6, 1.2)
+            if side > 0.0 {
+                strip(mut m, t, i, a, b, -0.005, -0.015, soil)
+                strip(mut m, t, i, b, c, -0.015, -0.03, verge)
+                strip(mut m, t, i, c, d, -0.03, fall, verge)
+            } else {
+                strip(mut m, t, i, b, a, -0.015, -0.005, soil)
+                strip(mut m, t, i, c, b, -0.03, -0.015, verge)
+                strip(mut m, t, i, d, c, fall, -0.03, verge)
+            }
+        }
+    }
+}
+
+fn house(mut m: simkit.Mesh, t: Track, i: u32, d: f32) {
+    let n = t.nodes[i.to_u64()]
+    let base = at_node(t, i, d, -0.5)
+    let k = dice(i, 11)
+    let wall = if k < 0.33 { simkit.paint(0.95, 0.90, 0.78) } else if k < 0.66 { simkit.paint(0.90, 0.55, 0.38) } else { simkit.paint(0.55, 0.72, 0.82) }
+    let tall = 3.2 + dice(i, 12) * 2.2
+    m.obox(simkit.v3(base.x, base.y + tall * 0.5, base.z), 2.6, tall * 0.5, 3.2, n.heading, wall)
+    m.obox(simkit.v3(base.x, base.y + tall + 0.25, base.z), 3.0, 0.25, 3.6, n.heading, simkit.paint(0.62, 0.24, 0.16))
+    m.obox(simkit.v3(base.x, base.y + tall + 0.75, base.z), 1.7, 0.3, 3.5, n.heading, simkit.paint(0.55, 0.20, 0.14))
+    let face: f32 = if d > 0.0 { -2.65 } else { 2.65 }
+    let window = simkit.glow(0.16, 0.20, 0.28, 0.25)
+    for w in 0..3 {
+        let along = (w.to_f32() - 1.0) * 1.9
+        let x = base.x + std.f32.cos(n.heading) * face + std.f32.sin(n.heading) * along
+        let z = base.z - std.f32.sin(n.heading) * face + std.f32.cos(n.heading) * along
+        m.obox(simkit.v3(x, base.y + 2.0, z), 0.08, 0.55, 0.45, n.heading, window)
+    }
+}
+
+fn tree(mut m: simkit.Mesh, at: simkit.V3, size: f32, pine: bool, tone: f32) {
+    m.cylinder(at, 0.22 * size, 0.16 * size, 1.4 * size, 5, simkit.paint(0.34, 0.22, 0.13))
+    if pine {
+        let leaf = simkit.paint(0.10, 0.34, 0.18).tint(tone)
+        m.cylinder(simkit.v3(at.x, at.y + 1.1 * size, at.z), 1.5 * size, 0.35 * size, 2.0 * size, 6, leaf)
+        m.cylinder(simkit.v3(at.x, at.y + 2.5 * size, at.z), 1.05 * size, 0.04, 2.1 * size, 6, leaf.tint(1.12))
+    } else {
+        let leaf = simkit.paint(0.25, 0.48, 0.14).tint(tone)
+        m.cylinder(simkit.v3(at.x, at.y + 1.2 * size, at.z), 0.8 * size, 1.55 * size, 1.1 * size, 6, leaf)
+        m.cylinder(simkit.v3(at.x, at.y + 2.3 * size, at.z), 1.55 * size, 0.2 * size, 1.3 * size, 6, leaf.tint(1.1))
+    }
+}
+
+/// Barriers and everything built on one node.
+fn furniture(mut m: simkit.Mesh, t: Track, i: u32) {
+    let n = t.nodes[i.to_u64()]
+    let h = n.half
+    let next = t.nodes[(i + 1).to_u64()]
+    if n.section == SEC_TUNNEL {
+        let stone = simkit.paint(0.42, 0.38, 0.34).tint(0.9 + 0.2 * dice(i, 5))
+        panel(mut m, t, i, h + 0.7, -0.1, 4.6, stone)
+        panel(mut m, t, i, -h - 0.7, -0.1, 4.6, stone)
+        // Paving out to the walls, over the grass of the land underneath.
+        let paving = simkit.paint(0.20, 0.20, 0.21)
+        strip(mut m, t, i, h, h + 0.7, -0.005, -0.005, paving)
+        strip(mut m, t, i, -h - 0.7, -h, -0.005, -0.005, paving)
+        m.quad(at_node(t, i, -h - 0.7, 4.6), at_node(t, i, h + 0.7, 4.6), at_node(t, i + 1, h + 0.7, 4.6), at_node(t, i + 1, -h - 0.7, 4.6), stone.tint(0.6))
+        // The hill over the top.
+        let rock = simkit.paint(0.46, 0.44, 0.34).tint(0.85 + 0.3 * dice(i / 3, 6))
+        let crown = 7.5 + dice(i / 4, 8) * 2.0
+        strip(mut m, t, i, -h - 1.4, h + 1.4, crown, crown, rock)
+        for s in 0..2 {
+            let side: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let a = (h + 7.0) * side
+            let b = (h + 1.4) * side
+            if side > 0.0 {
+                strip(mut m, t, i, b, a, crown, 0.5, rock.tint(0.9))
+            } else {
+                strip(mut m, t, i, a, b, 0.5, crown, rock.tint(0.9))
+            }
+        }
+        if i % 4 == 0 {
+            let lamp = simkit.glow(1.0, 0.82, 0.45, 1.4)
+            panel(mut m, t, i, h + 0.66, 3.5, 3.75, lamp)
+            panel(mut m, t, i, -h - 0.66, 3.5, 3.75, lamp)
+        }
+        // The two mouths.
+        let before = t.nodes[(i - 1).to_u64()]
+        if before.section != SEC_TUNNEL || next.section != SEC_TUNNEL {
+            let face = simkit.paint(0.70, 0.62, 0.50)
+            let c = at_node(t, i, 0.0, 5.6)
+            m.obox(c, h + 1.8, 1.0, 0.7, n.heading, face)
+            let l = at_node(t, i, h + 1.5, 2.2)
+            m.obox(l, 0.75, 2.6, 0.7, n.heading, face)
+            let r = at_node(t, i, -h - 1.5, 2.2)
+            m.obox(r, 0.75, 2.6, 0.7, n.heading, face)
+        }
+        return
+    }
+    if n.section == SEC_BRIDGE {
+        let iron = simkit.surface(0.72, 0.20, 0.14, 0.5, 0.3)
+        for s in 0..2 {
+            let side: f32 = if s == 0 { 1.0 } else { -1.0 }
+            let d = (h + 0.6) * side
+            panel(mut m, t, i, d, 0.0, 0.75, simkit.paint(0.80, 0.78, 0.72))
+            panel(mut m, t, i, d, -1.0, 0.0, iron)
+            if i % 2 == 0 {
+                m.obox(at_node(t, i, d, 1.2), 0.08, 0.5, 0.08, n.heading, iron)
+            }
+            panel(mut m, t, i, d, 1.6, 1.8, iron)
+            if i % 12 == 0 {
+                let top = at_node(t, i, (h + 1.0) * side, -0.6)
+                m.block(top.x - 0.5, -3.0, top.z - 0.5, top.x + 0.5, top.y, top.z + 0.5, simkit.paint(0.66, 0.62, 0.56))
+                m.obox(at_node(t, i, (h + 1.0) * side, 3.5), 0.3, 3.5, 0.3, n.heading, iron)
+            }
+        }
+        return
+    }
+    for s in 0..2 {
+        let side: f32 = if s == 0 { 1.0 } else { -1.0 }
+        let kind = if side > 0.0 { n.left_kind } else { n.right_kind }
+        let far = if side > 0.0 { n.left } else { n.right }
+        let d = (far + 0.05) * side
+        if kind == EDGE_RAIL {
+            let steel = simkit.surface(0.78, 0.80, 0.84, 0.35, 0.7)
+            panel(mut m, t, i, d, 0.38, 0.72, steel)
+            panel(mut m, t, i, 0.0 - (0.0 - d), 0.55, 0.58, steel.tint(0.6))
+            if i % 2 == 0 {
+                m.obox(at_node(t, i, d + 0.12 * side, 0.28), 0.06, 0.42, 0.06, n.heading, simkit.paint(0.45, 0.45, 0.47))
+            }
+        } else if kind == EDGE_WALL {
+            let stone = simkit.paint(0.66, 0.60, 0.50).tint(0.85 + 0.3 * dice(i, 9))
+            panel(mut m, t, i, d, -0.3, 0.8, stone)
+            strip(mut m, t, i, if side > 0.0 { d } else { d - 0.4 }, if side > 0.0 { d + 0.4 } else { d }, 0.8, 0.8, stone.tint(1.2))
+        } else if i % 4 == 0 {
+            // Marker posts close by: they are what makes speed felt.
+            let p = at_node(t, i, (h + 1.5) * side, 0.35)
+            m.obox(p, 0.07, 0.45, 0.07, n.heading, simkit.paint(0.94, 0.94, 0.92))
+            m.obox(simkit.v3(p.x, p.y + 0.36, p.z), 0.08, 0.09, 0.08, n.heading, if side > 0.0 { simkit.glow(1.0, 0.75, 0.1, 0.5) } else { simkit.glow(1.0, 0.15, 0.08, 0.5) })
+        }
+        // Arrow boards on the outside of tight bends.
+        if n.curve * side < -0.024 && i % 5 == 0 {
+            let p = at_node(t, i, (far + 0.7) * side, 1.1)
+            m.obox(p, 0.08, 0.55, 0.75, n.heading, simkit.paint(0.95, 0.80, 0.08))
+            let face = at_node(t, i, (far + 0.58) * side, 1.1)
+            m.obox(face, 0.03, 0.4, 0.14, n.heading, simkit.paint(0.08, 0.08, 0.09))
+            m.obox(simkit.v3(p.x, p.y - 0.85, p.z), 0.06, 0.35, 0.06, n.heading, simkit.paint(0.4, 0.4, 0.4))
+        }
+        if n.section == SEC_VILLAGE && i % 7 == (if side > 0.0 { 0 } else { 3 }) {
+            house(mut m, t, i, (far + 4.0) * side)
+        }
+        // Woods behind the barrier.
+        let thick: u32 = if n.section == SEC_FOREST { 3 } else if n.section == SEC_HILL { 9 } else if n.section == SEC_COAST && side > 0.0 { 8 } else { 0 }
+        if thick > 0 && !near_village(t, i.to_u64()) && (i + (if side > 0.0 { 0 } else { 2 })) % thick == 0 {
+            let off = (far + 2.5 + dice(i, 21) * 9.0) * side
+            let p = at_node(t, i, off, 0.0)
+            let spot = t.locate(p.x, p.z, i)
+            if std.f32.abs(spot.d) > spot.node_half + 3.0 {
+                let y = simkit.lerpf(n.y, t.land(p.x, p.z), simkit.clampf((std.f32.abs(off) - h - 2.5) / 3.0, 0.0, 1.0))
+                tree(mut m, simkit.v3(p.x, y - 0.25, p.z), 0.9 + dice(i, 22) * 0.9, n.section == SEC_FOREST || dice(i, 23) < 0.4, 0.8 + 0.4 * dice(i, 24))
+            }
+        }
+    }
+}
+
+/// A checkpoint or finish arch.
+fn gate(mut m: simkit.Mesh, t: Track, i: u32, ink: simkit.Mat) {
+    let n = t.nodes[i.to_u64()]
+    let h = n.half
+    let grey = simkit.paint(0.25, 0.26, 0.30)
+    m.obox(at_node(t, i, h + 1.0, 2.4), 0.18, 2.4, 0.18, n.heading, grey)
+    m.obox(at_node(t, i, -h - 1.0, 2.4), 0.18, 2.4, 0.18, n.heading, grey)
+    m.obox(at_node(t, i, 0.0, 5.0), h + 1.2, 0.5, 0.15, n.heading, ink)
+    for k in 0..7 {
+        let d = (k.to_f32() - 3.0) * h / 3.5
+        m.obox(at_node(t, i, d, 4.72), h / 9.0, 0.2, 0.18, n.heading, if k % 2 == 0 { simkit.paint(0.95, 0.95, 0.95) } else { grey })
+    }
+}
+
+/// The ground cells near the road, each handed to the length nearest it.
+fn country_cells(mut ground: Vec<simkit.Mesh>, t: Track) {
+    let w = t.wide.to_u64()
+    let none = t.count()
+    for gz in 0..t.deep - 1 {
+        for gx in 0..t.wide - 1 {
+            let at = (gz * t.wide + gx).to_u64()
+            let node = std.num.min(std.num.min(t.near[at], t.near[at + 1]), std.num.min(t.near[at + w], t.near[at + w + 1]))
+            if node == none {
+                continue
+            }
+            let x = t.x0 + gx.to_f32() * CELL
+            let z = t.z0 + gz.to_f32() * CELL
+            let a = simkit.v3(x, t.grid[at], z)
+            let b = simkit.v3(x + CELL, t.grid[at + 1], z)
+            let c = simkit.v3(x, t.grid[at + w], z + CELL)
+            let d = simkit.v3(x + CELL, t.grid[at + w + 1], z + CELL)
+            let n = t.nodes[node.to_u64()]
+            if n.section == SEC_BRIDGE && a.y < 0.0 && d.y < 0.0 {
+                continue
+            }
+            let m = (node / CHUNK).to_u64()
+            let m1 = std.num.min(m, ground.len() - 1)
+            ground[m1].tri(a, d, b, land_ink(a, d, b, gx, gz, n.section))
+            ground[m1].tri(a, c, d, land_ink(a, c, d, gx + 7, gz, n.section))
+        }
+    }
+}
+
+fn land_ink(a: simkit.V3, b: simkit.V3, c: simkit.V3, gx: u32, gz: u32, section: u32) -> simkit.Mat {
+    let low = std.f32.min(a.y, std.f32.min(b.y, c.y))
+    let high = std.f32.max(a.y, std.f32.max(b.y, c.y))
+    let tone = 0.86 + 0.28 * dice(gx, gz)
+    if low < 1.2 {
+        return simkit.paint(0.80, 0.70, 0.46).tint(tone)
+    }
+    if high - low > 4.5 {
+        return simkit.paint(0.56, 0.48, 0.38).tint(tone)
+    }
+    if section == SEC_FOREST {
+        return simkit.paint(0.20, 0.38, 0.14).tint(tone)
+    }
+    if section == SEC_VILLAGE {
+        return simkit.paint(0.46, 0.55, 0.26).tint(tone)
+    }
+    simkit.paint(0.36, 0.56, 0.18).tint(tone)
+}
+
+pub struct Scene {
+    meshes: Vec<simkit.Mesh>
+    centre: Vec<simkit.V3>
+    radius: Vec<f32>
+}
+
+/// The middle and reach of a mesh, for culling.
+fn bounds(m: simkit.Mesh) -> (simkit.V3, f32) {
+    let n = m.v.len() / 12
+    if n == 0 {
+        return (simkit.v3(0.0, 0.0, 0.0), 0.0)
+    }
+    let lo = simkit.v3(m.v[0], m.v[1], m.v[2])
+    let hi = lo
+    for i in 0..n {
+        let x = m.v[i * 12]
+        let y = m.v[i * 12 + 1]
+        let z = m.v[i * 12 + 2]
+        lo = simkit.v3(std.f32.min(lo.x, x), std.f32.min(lo.y, y), std.f32.min(lo.z, z))
+        hi = simkit.v3(std.f32.max(hi.x, x), std.f32.max(hi.y, y), std.f32.max(hi.z, z))
+    }
+    let mid = lo.add(hi).scale(0.5)
+    (mid, hi.sub(mid).len())
+}
+
+/// Ground lengths first, then the same number of furniture lengths, then the far country.
+pub fn scene_new(t: Track, gates: Vec<u32>) -> Scene {
+    let count = t.count() / CHUNK + 1
+    let ground: Vec<simkit.Mesh> = []
+    let things: Vec<simkit.Mesh> = []
+    for _ in 0..count {
+        ground.push(simkit.mesh_new())
+        things.push(simkit.mesh_new())
+    }
+    for i in 1..t.count() - 2 {
+        let c = (i / CHUNK).to_u64()
+        road_piece(mut ground[c], t, i)
+        furniture(mut things[c], t, i)
+    }
+    country_cells(mut ground, t)
+    for k in 0..gates.len() {
+        let i = gates[k]
+        let ink = if k == 0 { simkit.paint(0.10, 0.55, 0.22) } else if k + 1 == gates.len() { simkit.paint(0.80, 0.12, 0.10) } else { simkit.paint(0.12, 0.38, 0.80) }
+        gate(mut things[(i / CHUNK).to_u64()], t, i, ink)
+    }
+    for k in 0..t.posts.len() {
+        let p = t.posts[k]
+        let spot = t.locate(p.x, p.z, nearest_node(t, p.x, p.z))
+        let n = t.nodes[spot.index.to_u64()]
+        let y = simkit.lerpf(n.y, t.land(p.x, p.z), simkit.clampf((std.f32.abs(spot.d) - n.half - 2.5) / 3.0, 0.0, 1.0))
+        let j = k.to_u32()
+        tree(mut things[(spot.index / CHUNK).to_u64()], simkit.v3(p.x, y - 0.2, p.z), p.r * 2.8, n.section == SEC_FOREST, 0.85 + 0.3 * dice(j, 31))
+    }
+    let meshes: Vec<simkit.Mesh> = []
+    for g in ground {
+        meshes.push(copy_mesh(g))
+    }
+    for g in things {
+        meshes.push(copy_mesh(g))
+    }
+    far_country(mut meshes, t)
+    let centre: Vec<simkit.V3> = []
+    let radius: Vec<f32> = []
+    for m in meshes {
+        let b = bounds(m)
+        centre.push(b.0)
+        radius.push(b.1)
+    }
+    Scene { meshes: move meshes, centre: move centre, radius: move radius }
+}
+
+fn copy_mesh(m: simkit.Mesh) -> simkit.Mesh {
+    let out = simkit.mesh_new()
+    for x in m.v {
+        out.v.push(x)
+    }
+    out
+}
+
+/// The nearest node by search, for things placed without one.
+fn nearest_node(t: Track, x: f32, z: f32) -> u32 {
+    let best: f32 = 100000000.0
+    let at: u32 = 0
+    for k in 0..t.count() / 6 {
+        let d = t.distance2(k * 6, x, z)
+        if d < best {
+            best = d
+            at = k * 6
+        }
+    }
+    at
+}
+
+/// Hills far off and the sea, in a few wide tiles.
+fn far_country(mut meshes: Vec<simkit.Mesh>, t: Track) {
+    let step = CELL * BIG.to_f32()
+    let w = t.big_wide.to_u64()
+    let tile: u32 = 9
+    for tz in 0..(t.big_deep - 2) / tile + 1 {
+        for tx in 0..(t.big_wide - 2) / tile + 1 {
+            let m = simkit.mesh_new()
+            for gz in tz * tile..std.num.min((tz + 1) * tile, t.big_deep - 1) {
+                for gx in tx * tile..std.num.min((tx + 1) * tile, t.big_wide - 1) {
+                    let at = (gz * t.big_wide + gx).to_u64()
+                    let x = t.x0 + gx.to_f32() * step
+                    let z = t.z0 + gz.to_f32() * step
+                    let a = simkit.v3(x, t.coarse[at] - 0.4, z)
+                    let b = simkit.v3(x + step, t.coarse[at + 1] - 0.4, z)
+                    let c = simkit.v3(x, t.coarse[at + w] - 0.4, z + step)
+                    let d = simkit.v3(x + step, t.coarse[at + w + 1] - 0.4, z + step)
+                    if std.f32.max(std.f32.max(a.y, b.y), std.f32.max(c.y, d.y)) < -2.0 {
+                        continue
+                    }
+                    m.tri(a, d, b, land_ink(a, d, b, gx, gz, SEC_FOREST).tint(1.15))
+                    m.tri(a, c, d, land_ink(a, c, d, gx + 3, gz, SEC_HILL))
+                }
+            }
+            if m.v.len() > 0 {
+                meshes.push(move m)
+            }
+        }
+    }
+    let sea = simkit.mesh_new()
+    let water = simkit.surface(0.07, 0.34, 0.50, 0.18, 0.1)
+    let wide = t.wide.to_f32() * CELL + 1600.0
+    let deep = t.deep.to_f32() * CELL + 1600.0
+    for i in 0..8 {
+        for j in 0..8 {
+            let x0 = t.x0 - 800.0 + wide * i.to_f32() / 8.0
+            let z0 = t.z0 - 800.0 + deep * j.to_f32() / 8.0
+            sea.floor(x0, z0, x0 + wide / 8.0, z0 + deep / 8.0, 0.0, water)
+        }
+    }
+    meshes.push(move sea)
+}
