@@ -24,6 +24,7 @@ shows the size of the module it actually loaded.
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
+| Coast Rally | `games/rally/` | 214.8 KB | [docs/rally.md](docs/rally.md) |
 | Mountain Train | `games/train/` | 209.2 KB | [docs/train.md](docs/train.md) |
 | Harbour Pilot | `games/boat/` | 208.5 KB | [docs/boat.md](docs/boat.md) |
 | Farm Day | `games/tractor/` | 228.7 KB | [docs/tractor.md](docs/tractor.md) |
