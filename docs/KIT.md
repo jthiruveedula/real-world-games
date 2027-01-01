@@ -385,6 +385,48 @@ do not call them (headlamps are dark unless a game sets `U_HEAD`); use
 | `mixer.shot(id, start)` | Start one-shot voice `id` this frame, or not; call every frame |
 | `mixer.write(out)`, `mixer.label()` | Send to the host; button text |
 
+### Vibration (`haptic.blood`)
+
+A gentle buzz for phones and tablets that can vibrate. Keep a `simkit.Haptics`
+in your `World`, ask for a cue when something happens, and let the host drain it.
+
+| Name | Meaning |
+| --- | --- |
+| `Haptics`, `haptics_new()` | The waiting cue and the gap since the last one |
+| `.tap()` | Light tap: a button the child pressed |
+| `.bump()` | Soft bump: nudging a fence or a post |
+| `.thud()` | Heavy thud: a hard landing or a big load set down |
+| `.success()` | Three short pulses: a job or level done |
+| `.rumble()` | Tiny tick: rough ground or a straining engine; safe to call every step |
+| `.tick(dt)` | Call once a frame, before asking for cues |
+| `.drain(out) -> u32` | Writes on, off, on... in milliseconds; 0 for nothing |
+
+Only one cue waits at a time and the stronger one wins (success, thud, bump,
+tap, rumble). A short gap follows each cue; a stronger cue may break it.
+
+```
+// world.blood
+buzz: simkit.Haptics,              // in World
+buzz: simkit.haptics_new(),        // in world_new
+w.buzz.tick(inp.dt)                // once a frame
+if landed { w.buzz.thud() }
+
+// exports.blood, and "sim_haptic" in ffi.symbols in package.blood
+@export("sim_haptic")
+pub fn export_haptic(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.buzz.drain(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+```
+
+The host calls it once after each frame. It vibrates only where the browser can
+(`navigator.vibrate`: Android; not iPhone or iPad), only after the player has
+touched the page, and never while the tab is hidden. On a touch device that can
+vibrate, a button beside the sound button turns it off; that choice is separate
+from mute and is remembered.
+
 ### Host helpers (`host.blood`)
 
 | Name | Meaning |
@@ -417,6 +459,7 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_progress(h)` | Optional, with `sim_restore`. One number for how far the child has got; 0 means nothing to keep. The host stores it when it changes |
 | `sim_restore(h, saved)` | Optional. Called once after `sim_init` with a stored number. Ignore any value `sim_progress` could not have given |
 | `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
+| `sim_haptic(h, out) -> u32` | Optional. After each frame: up to 16 floats, a vibration pattern in milliseconds; returns the count |
 
 The module imports nothing. Exports take the box with
 `std.hot.try_box_take<World>(h)` and must put it back with
@@ -582,6 +625,25 @@ sound only after a key press or touch.
 screen spot meets the flat plane `y = ground`, or nothing if it misses or is
 farther than `far`. Use the same `cam` and `fovy` you draw with. For a press
 rather than a hold, act when `touch.free` appears and was not there last frame.
+
+## Phones and browsers
+
+The host needs WebGL 2 and 64-bit numbers between WebAssembly and JavaScript:
+about Chrome 85, Samsung Internet 14, Firefox 79 and Safari 15. Anything older
+gets a plain message instead of a blank page.
+
+What the host does on its own, so a game does not have to:
+
+- **Slow devices.** When frames stay slow the picture is drawn at fewer pixels,
+  then without smoothing; it recovers when things are calm. `inp.width` and
+  `inp.height` do not change, so pads and text stay put. `inp.pixels_wide` and
+  `inp.pixels_high` are the size actually drawn.
+- **Notches and home bars.** The canvas stays inside the safe area, and pointer
+  positions are measured from its corner.
+- **Game controllers.** The stick or cross sends W A S D; A Space, B H, Y C;
+  the left and right triggers S and W. A game that takes keys needs nothing more.
+- **Home screen.** The front page has a manifest. There is no offline copy, so a
+  new version is never held back by an old one.
 
 ## Limits
 

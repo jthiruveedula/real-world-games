@@ -1,0 +1,74 @@
+namespace simkit
+
+// Vibration for the feel of things. A game keeps one `Haptics` in its World, calls `tick`
+// once a frame, names a cue when something happens and drains it in `sim_haptic`. The host
+// buzzes the phone where it can; where it cannot (an iPhone) nothing happens. The pulses
+// are short and light: these are small hands.
+
+// Cues, weakest first. A stronger one beats a weaker one.
+pub const CUE_NONE: u32 = 0
+pub const CUE_RUMBLE: u32 = 1
+pub const CUE_TAP: u32 = 2
+pub const CUE_BUMP: u32 = 3
+pub const CUE_THUD: u32 = 4
+pub const CUE_SUCCESS: u32 = 5
+
+pub struct Haptics {
+    /// The strongest cue asked for since the last drain.
+    wanted: u32
+    /// The last cue sent, and how long until one no stronger may follow it.
+    sent: u32
+    wait: f32
+}
+
+pub fn haptics_new() -> Haptics { Haptics { wanted: CUE_NONE, sent: CUE_NONE, wait: 0.0 } }
+
+fn Haptics.ask(mut h: Haptics, cue: u32) { h.wanted = std.num.max(h.wanted, cue) }
+
+/// A button, a pick-up: something small happened.
+pub fn Haptics.tap(mut h: Haptics) { h.ask(CUE_TAP) }
+/// A soft knock against something.
+pub fn Haptics.bump(mut h: Haptics) { h.ask(CUE_BUMP) }
+/// A heavy landing or coupling.
+pub fn Haptics.thud(mut h: Haptics) { h.ask(CUE_THUD) }
+/// A job done: three little pulses.
+pub fn Haptics.success(mut h: Haptics) { h.ask(CUE_SUCCESS) }
+/// Rough ground or a straining engine. Call it every frame it lasts: the gap spaces it out.
+pub fn Haptics.rumble(mut h: Haptics) { h.ask(CUE_RUMBLE) }
+
+/// Let time pass. Call once a frame.
+pub fn Haptics.tick(mut h: Haptics, dt: f32) { h.wait = std.f32.max(h.wait - dt, 0.0) }
+
+/// For `sim_haptic`: write the pattern in milliseconds (on, off, on, ...) and return how
+/// many numbers, 0 for nothing. The cue is used up either way.
+pub fn Haptics.drain(mut h: Haptics, mut out: [f32]) -> u32 {
+    let cue = h.wanted
+    h.wanted = CUE_NONE
+    if cue == CUE_NONE || (h.wait > 0.0 && cue <= h.sent) || out.len() < 5 {
+        return 0
+    }
+    h.sent = cue
+    if cue == CUE_SUCCESS {
+        h.wait = 0.40
+        out[0] = 18.0
+        out[1] = 70.0
+        out[2] = 18.0
+        out[3] = 70.0
+        out[4] = 30.0
+        return 5
+    }
+    if cue == CUE_THUD {
+        h.wait = 0.25
+        out[0] = 40.0
+    } else if cue == CUE_BUMP {
+        h.wait = 0.15
+        out[0] = 22.0
+    } else if cue == CUE_TAP {
+        h.wait = 0.08
+        out[0] = 12.0
+    } else {
+        h.wait = 0.22
+        out[0] = 8.0
+    }
+    1
+}
