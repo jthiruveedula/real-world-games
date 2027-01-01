@@ -1,0 +1,96 @@
+namespace digger
+
+fn still(dt: f32, calm: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    inp.calm = calm
+    inp
+}
+
+fn press_right() -> simkit.Input {
+    let inp = still(0.05, false)
+    inp.keys.right = true
+    inp
+}
+
+test "the opening holds the digger until it ends, and plays once" {
+    let w = world_new()
+    w.update(still(0.05, false))
+    assert(w.shot.holding())
+    for _ in 0..60 { w.update(still(0.05, false)) }
+    assert(w.shot.holding() && w.g.rig.swing == 0.0)
+    for _ in 0..20 { w.update(still(0.05, false)) }
+    assert(!w.shot.playing())
+    w.open(L_TRUCK)
+    w.update(still(0.05, false))
+    assert(!w.shot.playing())
+}
+
+test "a press skips the opening and counts as the first move" {
+    let w = world_new()
+    w.update(still(0.05, false))
+    w.update(press_right())
+    assert(!w.shot.playing())
+    assert(w.g.rig.swing != 0.0)
+}
+
+test "a finger skips the opening and takes the stick at once" {
+    let w = world_new()
+    w.update(still(0.05, false))
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    inp.px.push(200.0)
+    inp.py.push(400.0)
+    inp.ids[0] = 7
+    w.update(inp)
+    assert(!w.shot.playing() && w.left.on)
+}
+
+test "reduced motion opens straight into play" {
+    let w = world_new()
+    w.update(still(0.05, true))
+    assert(!w.shot.playing() && w.shot.had_opening())
+}
+
+test "a finished job gets one short shot that a press ends" {
+    let w = world_new()
+    w.shot.spend()
+    // Enough soil already tipped out: the first job is won on the next tick.
+    w.g.dumped = 900
+    w.update(still(0.05, false))
+    assert(w.g.won >= 0.0 && w.shot.playing() && !w.shot.holding())
+    for _ in 0..24 { w.update(still(0.05, false)) }
+    assert(w.shot.playing() && w.g.won > WIN_PAUSE)
+    w.update(press_right())
+    assert(!w.shot.playing())
+}
+
+test "Next skips the finish shot and goes on with the same press" {
+    let w = world_new()
+    w.shot.spend()
+    w.g.dumped = 900
+    for _ in 0..24 { w.update(still(0.05, false)) }
+    assert(w.shot.playing())
+    let next = still(0.05, false)
+    next.codes.push(32)
+    w.update(next)
+    assert(!w.shot.playing() && w.g.level == L_TRUCK)
+}
+
+test "TIP counts when its frame is too short for a tick" {
+    let w = world_new()
+    w.update(still(0.05, true))
+    w.steps = simkit.steps_new(TICK)
+    let inp = still(0.004, true)
+    inp.codes.push(KEY_TIP)
+    w.update(inp)
+    assert(w.g.tip_time == 0.0)
+    for _ in 0..5 { w.update(still(0.004, true)) }
+    assert(w.g.tip_time > 0.0)
+}

@@ -17,20 +17,20 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **224.0 KB** (budget 300 KB).
+Module size: **227.9 KB** (budget 300 KB).
 
 ## Other games on the same kit
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
-| Coast Rally | `games/rally/` | 253.8 KB | [docs/rally.md](docs/rally.md) |
+| Coast Rally | `games/rally/` | 258.1 KB | [docs/rally.md](docs/rally.md) |
 | Mountain Train | `games/train/` | 219.4 KB | [docs/train.md](docs/train.md) |
 | Harbour Pilot | `games/boat/` | 218.5 KB | [docs/boat.md](docs/boat.md) |
-| Farm Day | `games/tractor/` | 249.1 KB | [docs/tractor.md](docs/tractor.md) |
-| Little Airfield | `games/plane/` | 207.0 KB | [docs/plane.md](docs/plane.md) |
-| Rescue Day | `games/fire/` | 241.1 KB | [docs/fire.md](docs/fire.md) |
+| Farm Day | `games/tractor/` | 253.1 KB | [docs/tractor.md](docs/tractor.md) |
+| Little Airfield | `games/plane/` | 210.8 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 245.1 KB | [docs/fire.md](docs/fire.md) |
 | Rocket Day | `games/rocket/` | 158.3 KB | [docs/rocket.md](docs/rocket.md) |
-| Digger Site | `games/digger/` | 149.2 KB | [docs/digger.md](docs/digger.md) |
+| Digger Site | `games/digger/` | 153.2 KB | [docs/digger.md](docs/digger.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.

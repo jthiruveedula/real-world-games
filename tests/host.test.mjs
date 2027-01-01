@@ -380,6 +380,34 @@ test('a pad picks an on-screen button with a bumper and presses it with X', asyn
   assert.deepEqual(codesOf(g), [13]);
 });
 
+test('Back on a pad presses the Menu, Close or Reset button, and holds it where it was', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  for (const name of ['Menu', 'Close', 'Reset']) {
+    const g = await boot({ pads: [{ axes: [0, 0], buttons }], labels: `300\t700\t40\tGO\n40\t30\t24\t${name}\n` });
+    g.fire('gamepadconnected');
+    g.run(0.3);
+    buttons[8].pressed = true;
+    g.run(0.3);
+    assert.deepEqual(g.calls.input.slice(14, 18), [1, 99, 40, 30]);
+    assert.deepEqual(codesOf(g), []);
+    buttons[8].pressed = false;
+    g.run(0.05);
+    assert.equal(g.calls.input[14], 0);
+  }
+});
+
+test('Back on a pad starts over with R only where there are no buttons at all', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  buttons[8] = { pressed: true, value: 1 };
+  for (const [labels, codes] of [[undefined, [82]], ['300\t700\t40\tGO\n', []]]) {
+    const g = await boot({ pads: [{ axes: [0, 0], buttons }], labels });
+    g.fire('gamepadconnected');
+    g.run(0.3);
+    assert.deepEqual(codesOf(g), codes);
+    assert.equal(g.calls.input[14], 0);
+  }
+});
+
 test('sounds are made while loading, and a steady mix is sent to the card once', async () => {
   const g = await boot();
   assert.equal(g.calls.made, 2);

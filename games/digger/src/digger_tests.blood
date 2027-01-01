@@ -114,3 +114,23 @@ test "four buckets fill the truck, which drives the soil away" {
     assert(g.trucks_gone >= 1 && g.hauled >= TRUCK_FULL)
     assert(g.soil_anywhere() == 0)
 }
+
+// "Fill the truck" is about 100 CSS pixels in the page's 16px names.
+test "menu buttons are wide enough for their names, and clear of each other" {
+    let sizes: [(f32, f32); 6] = [(320.0, 568.0), (375.0, 667.0), (390.0, 844.0), (1024.0, 600.0), (568.0, 320.0), (667.0, 375.0)]
+    for size in sizes {
+        let (width, height) = size
+        let spots = menu_spots(width, height)
+        assert(spots.len() == (LEVELS + 1).to_u64())
+        for i in 0..spots.len() {
+            let a = spots[i]
+            assert(a.w * 2.0 >= 108.0)
+            assert(a.x - a.w >= 0.0 && a.x + a.w <= width)
+            assert(a.holds(a.x + a.w - 1.0, a.y) && !a.holds(a.x + a.w + 1.0, a.y))
+            for j in 0..i {
+                let b = spots[j]
+                assert(std.f32.abs(a.x - b.x) >= a.w + b.w || std.f32.abs(a.y - b.y) >= a.r + b.r)
+            }
+        }
+    }
+}

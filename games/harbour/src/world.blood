@@ -70,6 +70,8 @@ pub struct World {
     /// +1 signalling left, -1 right, 0 neither.
     signal: i32
     cheer_at: f32
+    shot: simkit.Cinema
+    shot_id: u32
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -121,8 +123,10 @@ pub fn world_new(seed: u32) -> World {
     let blink_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(indicator_mesh(1.0))
     extra.push(indicator_mesh(-1.0))
+    let shot_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(simkit.shot_mesh())
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, brake_id: brake_id, contact_id: contact_id, night_id: night_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0 }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, brake_id: brake_id, contact_id: contact_id, night_id: night_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0, shot: simkit.cinema_new(), shot_id: shot_id }
 }
 
 fn water_mesh() -> simkit.Mesh {
@@ -155,6 +159,12 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.time += inp.dt
     w.buzz.tick(inp.dt)
     let delivered = w.drops.done
+    // A new press ends a shot before the truck reads it, so the same press is the first move.
+    if !w.shot.had_opening() {
+        w.shot.open(opening_path(), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
     let touches = simkit.read_touches(inp, TOP_BUTTONS)
     // A held key lights the same button a finger would.
     let keyed: u32 = (if inp.camera_key { 1 << simkit.BTN_CAMERA } else { 0 }) | (if inp.rain_key { 1 << simkit.BTN_RAIN } else { 0 }) | (if inp.reset_key { 1 << simkit.BTN_RESET } else { 0 })
@@ -193,9 +203,12 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.backing = 0.0
     }
     w.was_reset = reset
-    w.watch_stuck(inp.easy, input, inp.dt)
-    // Fixed ticks, with the leftover time blending the two newest states.
-    w.steps.add(inp.dt)
+    // Nothing moves until the child can see it from behind the truck.
+    if !w.shot.holding() {
+        w.watch_stuck(inp.easy, input, inp.dt)
+        // Fixed ticks, with the leftover time blending the two newest states.
+        w.steps.add(inp.dt)
+    }
     let v = w.now
     while w.steps.next() {
         w.before = v
@@ -230,6 +243,10 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.car.pos.y += 0.25 * std.f32.abs(std.f32.sin(w.jolt * 18.0)) * w.jolt / JOLT_SECONDS
     }
     w.rig.follow(w.car.pos, w.car.yaw, w.now.speed(), inp, look, w.city.colliders, simkit.chase_spec())
+    let round = w.drops.done % w.drops.stops.len().to_u32() == 0
+    if w.drops.done != delivered && round {
+        w.shot.finish(finish_path(w.camera()), 4, FINISH_SECONDS, inp)
+    }
     let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: pedals.throttle > 0.05, wet: w.wet, z: w.now.z, delivered: w.drops.done }
     w.sound.update(inp.mute_key, heard, inp.dt)
 }
@@ -316,6 +333,9 @@ pub fn World.bearing(w: World) -> f32 {
 
 /// Lines of text for the host to show as they are.
 pub fn World.hud_text(w: World, touch: bool) -> str {
+    // The cards over the shots.
+    if w.shot.holding() { return "Harbour Run\nDeliver the parcels!" }
+    if w.shot.playing() { return "All delivered!\nGreat driving!" }
     let kmh = (w.now.speed() * 3.6).to_u32_sat()
     let t = w.drops.target()
     let dx = t.x - w.now.x
@@ -401,7 +421,7 @@ fn World.draw_glow(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, 
 }
 
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
-    let cam = w.camera()
+    let cam = w.shot.camera(w.camera())
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
@@ -484,7 +504,11 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let turn = simkit.wrap_angle(w.now.yaw - w.before.yaw) / TICK
     simkit.draw_post(mut d, mut out, inp.pixels_wide, inp.pixels_high, simkit.smear(w.now.speed(), turn, inp.calm), MESH_SKY)
     simkit.hud_begin(mut d, mut out)
-    simkit.draw_pointer(mut d, mut out, inp, w.bearing(), MESH_DISC, MESH_ARROW)
+    w.shot.draw(mut d, mut out, inp, w.shot_id)
+    // The arrow is steered by the game's camera, so it waits for that view.
+    if !w.shot.playing() {
+        simkit.draw_pointer(mut d, mut out, inp, w.bearing(), MESH_DISC, MESH_ARROW)
+    }
     w.drive.draw(mut d, mut out, inp, MESH_DISC)
     simkit.draw_buttons(mut d, mut out, inp, w.held, TOP_BUTTONS, MESH_DISC, MESH_ARROW)
     w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()

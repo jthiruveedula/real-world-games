@@ -1,0 +1,142 @@
+namespace harbour
+
+fn held(code: f32, calm: bool) -> simkit.Input {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    if code > 0.0 {
+        raw[4] = 1.0
+        raw[5] = code
+    }
+    let inp = simkit.read_input(raw)
+    inp.calm = calm
+    inp
+}
+
+fn quiet(calm: bool) -> simkit.Input { held(0.0, calm) }
+
+/// The up arrow.
+fn gas() -> simkit.Input { held(38.0, false) }
+
+/// Stand on every drop in turn, so the round ends on the last frame.
+fn deliver_round(mut w: World, calm: bool) {
+    for _ in 0..w.drops.stops.len() {
+        let t = w.drops.target()
+        w.now = vehicle_at(t.x, t.z, 0.0)
+        w.before = w.now
+        w.update(quiet(calm))
+    }
+}
+
+fn gap(a: simkit.V3, b: simkit.V3) -> f32 {
+    let d = a.sub(b)
+    std.f32.sqrt(d.x * d.x + d.y * d.y + d.z * d.z)
+}
+
+test "the opening holds the town until it ends, plays once, and hands back without a jump" {
+    let w = world_new(7)
+    w.update(quiet(false))
+    assert(w.shot.holding())
+    let car = w.traffic.cars[0].dist
+    let last = w.shot.camera(w.camera()).eye
+    let step: f32 = 100.0
+    for _ in 0..80 {
+        w.update(quiet(false))
+        let eye = w.shot.camera(w.camera()).eye
+        if w.shot.playing() {
+            assert(w.traffic.cars[0].dist == car)
+        } else if step == 100.0 {
+            step = gap(eye, last)
+        }
+        last = eye
+    }
+    assert(!w.shot.playing() && w.traffic.cars[0].dist != car)
+    assert(step < 0.05)
+    w.update(quiet(false))
+    assert(!w.shot.playing())
+}
+
+test "a press skips the opening and counts as the first move" {
+    let w = world_new(7)
+    w.update(quiet(false))
+    assert(w.shot.holding())
+    w.update(gas())
+    assert(!w.shot.playing())
+    assert(w.now.u > 0.0)
+}
+
+test "reduced motion opens straight into play and finishes without a shot" {
+    let w = world_new(7)
+    w.update(quiet(true))
+    assert(!w.shot.playing() && w.shot.had_opening())
+    deliver_round(mut w, true)
+    assert(w.halt && !w.shot.playing())
+}
+
+test "the last parcel starts a finish shot that a press ends" {
+    let w = world_new(7)
+    w.shot.spend()
+    deliver_round(mut w, false)
+    assert(w.shot.playing() && !w.shot.holding())
+    w.update(gas())
+    assert(!w.shot.playing())
+    w.update(quiet(false))
+    w.update(gas())
+    assert(!w.halt && w.now.u > 0.0)
+}
+
+test "a finish shot ends by itself on the game's own view" {
+    let w = world_new(7)
+    w.shot.spend()
+    deliver_round(mut w, false)
+    for _ in 0..60 {
+        w.update(quiet(false))
+    }
+    assert(!w.shot.playing())
+    assert(gap(w.shot.camera(w.camera()).eye, w.camera().eye) == 0.0)
+}
+
+/// Rooftops reach about this high along the loop.
+const ROOFS: f32 = 20.0
+
+/// Colliders big both ways are buildings; lamps, benches and the sea wall are passed over.
+fn houses(w: World) -> Vec<simkit.Box2> {
+    let out: Vec<simkit.Box2> = []
+    for b in w.city.colliders {
+        if std.f32.min(b.x1 - b.x0, b.z1 - b.z0) >= 3.0 { out.push(b) }
+    }
+    out
+}
+
+fn clear_of_walls(mut w: World, live: simkit.Camera) {
+    let walls = houses(w)
+    for i in 0..100 {
+        w.shot.t = i.to_u32().to_f32() * 0.01 * w.shot.seconds
+        let eye = w.shot.camera(live).eye
+        assert(eye.y > 0.5)
+        if eye.y < ROOFS {
+            assert(!simkit.inside_block(walls, eye.x, eye.z, 0.5))
+        }
+    }
+}
+
+test "neither shot goes through a wall" {
+    let w = world_new(7)
+    w.update(quiet(false))
+    clear_of_walls(mut w, w.camera())
+    let stop = w.drops.stops[w.drops.stops.len() - 1]
+    for way in 0..2 {
+        let yaw = simkit.PI * 0.5 + way.to_u32().to_f32() * simkit.PI
+        let v = vehicle_at(stop.x, stop.z, yaw)
+        let pose = car_pose(v, v, 0.0)
+        let rig = simkit.rig_new()
+        rig.follow(pose.pos, pose.yaw, 0.0, quiet(false), simkit.NO_POINTER, w.city.colliders, simkit.chase_spec())
+        let live = rig.camera(0.0, simkit.chase_spec())
+        w.shot.finish(finish_path(live), 4, FINISH_SECONDS, quiet(false))
+        clear_of_walls(mut w, live)
+    }
+}

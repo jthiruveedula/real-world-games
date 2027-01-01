@@ -4,7 +4,7 @@ fn near(a: f32, b: f32, by: f32) -> bool { std.f32.abs(a - b) <= by }
 
 fn gas(throttle: f32, brake: f32, steer: f32) -> Drive { Drive { throttle: throttle, brake: brake, steer: steer, vmax: 10.0 } }
 
-test "the world builds" { assert(all_meshes().len() == 32) }
+test "the world builds" { assert(all_meshes().len() == 33) }
 
 test "the engine reaches 9 m/s in about 4 s and 19 m" {
     let e = engine_at(0.0, 0.0, 0.0)

@@ -1,0 +1,33 @@
+namespace tractor
+
+// The camera shots: one as the visit starts, one when a job is done. Both are offsets from the
+// game's own camera, and both end on it.
+
+const OPENING_SECONDS: f32 = 3.4
+const FINISH_SECONDS: f32 = 2.6
+
+/// The game's camera swung about what it looks at, raised, and moved in or out. It stays above the
+/// ground whatever the swing.
+fn around(live: simkit.Camera, turn: f32, lift: f32, reach: f32, zoom: f32) -> simkit.ShotPoint {
+    let r = live.eye.sub(live.target)
+    let s = std.f32.sin(turn)
+    let c = std.f32.cos(turn)
+    let moved = v((r.x * c + r.z * s) * reach, r.y * reach + lift, (r.z * c - r.x * s) * reach)
+    simkit.ShotPoint { eye: moved.sub(r), aim: v(0.0, 0.0, 0.0), zoom: zoom }
+}
+
+/// High over the farm, down beside the tractor, and onto the game's own view.
+fn World.opening_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
+    let live = w.camera(inp)
+    let wide = around(live, -0.9, 8.0, 2.1, 0.1)
+    let beside = around(live, 1.1, -2.0, 0.62, 0.0)
+    [wide, beside, simkit.live_point(), simkit.live_point()]
+}
+
+/// Lean in on one side of the finished tractor, sweep over to the other, and settle back.
+fn World.finish_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
+    let live = w.camera(inp)
+    let close = around(live, 0.5, -1.0, 0.7, 0.0)
+    let over = around(live, -0.5, 3.0, 0.85, 0.04)
+    [simkit.live_point(), close, over, simkit.live_point()]
+}

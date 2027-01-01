@@ -16,6 +16,8 @@ const KEY_MENU: u32 = 80
 const KEY_R: u32 = 82
 
 pub const FOV: f32 = 0.8
+/// How far round from straight behind the camera stands.
+const CAM_SIDE: f32 = 0.55
 
 /// Seconds after a job is done before Next may be pressed.
 pub const WIN_PAUSE: f32 = 1.0
@@ -36,10 +38,19 @@ pub fn pads(drive: bool, expert: bool, won: bool) -> Vec<simkit.Pad> {
     all
 }
 
+/// A menu button: a pill with round ends, `w` half its width and `r` half its height.
 @derive(Copy)
-pub struct Spot { x: f32, y: f32, r: f32 }
+pub struct Spot { x: f32, y: f32, r: f32, w: f32 }
 
-/// The job menu: eight job discs, then the each-joint switch.
+/// Is the point on the pill?
+pub fn Spot.holds(s: Spot, x: f32, y: f32) -> bool {
+    let dx = std.f32.max(std.f32.abs(x - s.x) - (s.w - s.r), 0.0)
+    let dy = y - s.y
+    dx * dx + dy * dy <= s.r * s.r
+}
+
+/// The job menu: eight job buttons, then the each-joint switch. They are wider than
+/// they are tall, so the page's 16px names fit on the narrowest phone.
 pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     let cols: u32 = if width > height { 4 } else { 2 }
     let rows = LEVELS / cols
@@ -48,11 +59,12 @@ pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
     let cw = width / cols.to_f32()
     let ch = (height * 0.83 - top) / rows.to_f32()
     let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 56.0)
+    let half = simkit.clampf(cw * 0.5 - 6.0, r, 78.0)
     let all: Vec<Spot> = []
     for i in 0..LEVELS {
-        all.push(Spot { x: ((i % cols).to_f32() + 0.5) * cw, y: top + ((i / cols).to_f32() + 0.5) * ch, r: r })
+        all.push(Spot { x: ((i % cols).to_f32() + 0.5) * cw, y: top + ((i / cols).to_f32() + 0.5) * ch, r: r, w: half })
     }
-    all.push(Spot { x: width * 0.5, y: height * 0.91, r: simkit.clampf(height * 0.055, 22.0, 32.0) })
+    all.push(Spot { x: width * 0.5, y: height * 0.91, r: simkit.clampf(height * 0.055, 22.0, 32.0), w: 70.0 })
     all
 }
 
@@ -83,6 +95,8 @@ pub struct World {
     meshes: Vec<simkit.Mesh>
     g: Game
     steps: simkit.Steps
+    /// TIP was pressed and no tick has used it yet: a fast screen has frames without one.
+    tip_due: bool
     /// The buttons down last frame.
     down: u32
     touching: bool
@@ -113,6 +127,8 @@ pub struct World {
     scraping: f32
     falling: f32
     buzz: simkit.Haptics
+    /// The opening and finish shots.
+    shot: simkit.Cinema
 }
 
 pub fn world_new() -> World {
@@ -120,7 +136,7 @@ pub fn world_new() -> World {
     for _i in 0..41 {
         hbuf.push(simkit.v3(0.0, 0.0, 0.0))
     }
-    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, menu: false, picked: 0, expert: false, drive: false, left: no_stick(), right: no_stick(), cam_yaw: 0.0, cam_x: 0.0, cam_z: 0.0, snap: true, shown: 0.0, calm: false, hbuf: hbuf, mix: simkit.mixer_new(move sound_loop_list()), teeth_before: simkit.v3(0.0, 0.0, 0.0), hum: 0.0, scraping: 0.0, falling: 0.0, buzz: simkit.haptics_new() }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), tip_due: false, down: 0, touching: false, keys_before: 0, wait: false, menu: false, picked: 0, expert: false, drive: false, left: no_stick(), right: no_stick(), cam_yaw: 0.0, cam_x: 0.0, cam_z: 0.0, snap: true, shown: 0.0, calm: false, hbuf: hbuf, mix: simkit.mixer_new(move sound_loop_list()), teeth_before: simkit.v3(0.0, 0.0, 0.0), hum: 0.0, scraping: 0.0, falling: 0.0, buzz: simkit.haptics_new(), shot: simkit.cinema_new() }
 }
 
 /// What is kept between visits: two bits of stars a job, then the joint switch.
@@ -145,7 +161,33 @@ fn has_code(inp: simkit.Input, code: u32) -> bool {
     false
 }
 
+const OPENING_SECONDS: f32 = 3.4
+const FINISH_SECONDS: f32 = 2.6
+
+/// A point of a shot, measured the way the game's camera faces: to its right, up and
+/// ahead for the eye, then up and ahead for the aim.
+fn shot_point(yaw: f32, side: f32, up: f32, ahead: f32, aim_up: f32, aim_ahead: f32, zoom: f32) -> simkit.ShotPoint {
+    let s = std.f32.sin(yaw)
+    let c = std.f32.cos(yaw)
+    simkit.ShotPoint { eye: simkit.v3(s * ahead - c * side, up, c * ahead + s * side), aim: simkit.v3(s * aim_ahead, aim_up, c * aim_ahead), zoom: zoom }
+}
+
+/// High over the site, down beside the bucket, and onto the game's own view.
+fn opening_path(yaw: f32) -> [simkit.ShotPoint; 4] {
+    let wide = shot_point(yaw, -10.0, 6.0, -5.0, 0.0, 1.5, 0.08)
+    let low = shot_point(yaw, 5.5, -3.2, 3.0, 0.5, 0.8, 0.0)
+    [wide, low, simkit.live_point(), simkit.live_point()]
+}
+
+/// Lean in on one side of the finished work, sweep to the other, and settle back.
+fn finish_path(yaw: f32) -> [simkit.ShotPoint; 4] {
+    let close = shot_point(yaw, 5.0, -2.4, 3.0, 0.0, 0.8, 0.0)
+    let round = shot_point(yaw, -5.0, -0.8, 2.0, 0.0, 0.8, 0.0)
+    [simkit.live_point(), close, round, simkit.live_point()]
+}
+
 pub fn World.open(mut w: World, level: u32) {
+    w.shot.stop()
     w.g.start(level)
     w.menu = false
     w.drive = false
@@ -156,6 +198,7 @@ pub fn World.open(mut w: World, level: u32) {
 }
 
 fn World.close(mut w: World) {
+    w.shot.stop()
     w.picked = w.g.level
     w.menu = true
     w.left = no_stick()
@@ -288,11 +331,18 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let pointing = inp.px.len() > 0
     if !pointing && keys == 0 { w.wait = false }
     w.mix.key(inp.mute_key)
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    if !w.menu && !w.shot.had_opening() {
+        w.shot.open(opening_path(w.g.rig.facing() + CAM_SIDE), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
 
     let o = no_orders()
     let dig = false
     if w.menu {
         w.down = 0
+        w.tip_due = false
         if !w.wait {
             let n = LEVELS + 1
             if (tapped & (1 | 4)) != 0 { w.picked = (w.picked + n - 1) % n }
@@ -306,9 +356,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             } else if pointing && !w.touching {
                 let spots = menu_spots(inp.width, inp.height)
                 for i in 0..spots.len() {
-                    let dx = inp.px[0] - spots[i].x
-                    let dy = inp.py[0] - spots[i].y
-                    if dx * dx + dy * dy <= spots[i].r * spots[i].r {
+                    if spots[i].holds(inp.px[0], inp.py[0]) {
                         w.choose(i.to_u32())
                         break
                     }
@@ -352,7 +400,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
                     o.curl = simkit.clampf(o.curl + flag(dig) - flag((down & (1 << PAD_TIP)) != 0), -1.0, 1.0)
                 } else {
                     o.dig = dig
-                    o.tip = (pressed & (1 << PAD_TIP)) != 0
+                    if (pressed & (1 << PAD_TIP)) != 0 { w.tip_due = true }
                 }
             }
         }
@@ -360,7 +408,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.touching = pointing
 
     let events: u32 = 0
-    if !w.menu {
+    if !w.menu && !w.shot.holding() {
+        o.tip = w.tip_due
         w.steps.add(inp.dt)
         while w.steps.next() {
             w.g.tick(o, TICK)
@@ -368,12 +417,14 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             w.g.events = 0
             // A press counts once, however many ticks the frame holds.
             o.tip = false
+            w.tip_due = false
         }
     }
     if (events & EV_WIN) != 0 {
         w.wait = true
         w.left = no_stick()
         w.right = no_stick()
+        w.shot.finish(finish_path(w.cam_yaw), 4, FINISH_SECONDS, inp)
     }
     w.sounds(events, inp.dt)
     w.feel(events, inp.dt, inp.calm)
@@ -394,7 +445,7 @@ fn World.feel(mut w: World, e: u32, dt: f32, calm: bool) {
 fn World.aim(mut w: World, dt: f32) {
     let g = w.g.rig
     let heading = if w.drive { g.yaw } else { g.facing() }
-    let want = heading + 0.55
+    let want = heading + CAM_SIDE
     let fx = g.x + std.f32.sin(heading) * 1.9
     let fz = g.z + std.f32.cos(heading) * 1.9
     if w.snap {

@@ -8,6 +8,7 @@ fn still(mut w: World) {
     raw[0] = 0.016
     raw[1] = 390.0
     raw[2] = 844.0
+    w.shot.spend()
     w.update(simkit.read_input(raw))
 }
 
