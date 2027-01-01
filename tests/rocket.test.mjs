@@ -18,12 +18,14 @@ async function boot() {
   const scratch = alloc(1 << 20), inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const game = x.sim_init(2027);
   const text = (n) => new TextDecoder().decode(new Uint8Array(x.memory.buffer, scratch, n));
-  const frame = ({ keys = [], tap = null, width = 1280, height = 720, dt = 1 / 60, calm = 0 } = {}) => {
+  const frame = ({ keys = [], tap = null, fingers = null, touch = 0, width = 1280, height = 720, dt = 1 / 60, calm = 0 } = {}) => {
     const input = new Float32Array(x.memory.buffer, inAt, INPUT);
     input.fill(0);
-    input.set([dt, width, height, 0, keys.length, ...keys]);
+    input.set([dt, width, height, touch, keys.length, ...keys]);
     input[13] = calm;
-    if (tap) input.set([1, 1, tap[0], tap[1]], 14);
+    const down = fingers ?? (tap ? [[1, tap[0], tap[1]]] : []);
+    input[14] = down.length;
+    down.forEach((f, i) => input.set(f, 15 + i * 3));
     input[30] = width;
     input[31] = height;
     const used = x.sim_frame(game, inAt, INPUT, outAt, OUT);
@@ -175,4 +177,108 @@ test('calm frames and small screens draw too', async () => {
   for (const [width, height] of [[320, 568], [667, 375], [1280, 720]]) {
     assert.ok(g.frame({ width, height, calm: 1 }).length > 20);
   }
+});
+
+/** Where each on-screen button is, by name. */
+function buttons(g, width, height) {
+  return Object.fromEntries(g.labels(width, height).map((l) => [l[3], [Number(l[0]), Number(l[1])]]));
+}
+
+const FINGER = { Left: 1, Right: 2, GO: 3, act: 4 };
+
+/** One pilot's hands, tick by tick: which buttons are wanted down. */
+function wanted(tick) {
+  const t = tick % 600;
+  return {
+    // Tilt first, so a level that starts in the air is started by steering.
+    Left: (t >= 20 && t < 45) || (t >= 300 && t < 330),
+    Right: (t >= 90 && t < 130) || (t >= 420 && t < 423),
+    GO: (t >= 60 && t < 260) || (t >= 300 && t < 380) || (t >= 450 && t % 30 < 18),
+    act: t % 97 >= 90,
+  };
+}
+
+test('keys and on-screen buttons fly the same flight, tick for tick', async () => {
+  const size = { width: 667, height: 375, touch: 1 };
+  for (const steady of [true, false]) {
+    for (let level = 0; level < LEVELS; level++) {
+      const byKey = await boot(), byButton = await boot();
+      // Arrows on one level, WASD and the space bar on the next.
+      const code = level % 2 ? { Left: 65, Right: 68, GO: 87, act: 32 } : { Left: LEFT, Right: RIGHT, GO: UP, act: ENTER };
+      for (const g of [byKey, byButton]) {
+        g.frame(size);
+        const spot = (i) => g.labels(size.width, size.height)[i].map(Number);
+        if (!steady) {
+          const [x, y] = spot(LEVELS);
+          g.frame({ ...size, fingers: [[1, x, y]] });
+          g.frame(size);
+          assert.equal(g.labels(size.width, size.height)[LEVELS][3], 'Steady OFF');
+        }
+        const [x, y] = spot(level);
+        g.frame({ ...size, fingers: [[1, x, y]] });
+        g.frame(size);
+      }
+      for (let tick = 0; tick < 1500; tick++) {
+        const want = wanted(tick);
+        const spots = buttons(byButton, size.width, size.height);
+        const act = Object.keys(spots).find((n) => !['Left', 'Right', 'GO', 'Menu'].includes(n));
+        const keys = Object.keys(FINGER).filter((n) => want[n] && (n !== 'act' || act)).map((n) => code[n]);
+        const fingers = Object.keys(FINGER)
+          .filter((n) => want[n] && (n !== 'act' || act))
+          .map((n) => [FINGER[n], ...spots[n === 'act' ? act : n]]);
+        const a = byKey.frame({ ...size, keys });
+        const b = byButton.frame({ ...size, fingers });
+        const where = `level ${level + 1}, steady ${steady}, tick ${tick}`;
+        assert.equal(byKey.hud(), byButton.hud(), where);
+        assert.deepEqual(a, b, where);
+        assert.deepEqual(byKey.haptic(), byButton.haptic(), where);
+      }
+    }
+  }
+});
+
+test('a palm left resting does not fly the rocket or block the menu', async () => {
+  const size = { width: 1024, height: 600, touch: 1 };
+  const g = await boot();
+  g.frame(size);
+  // A palm lies where GO will be while the other hand picks the first level.
+  choose(g, 0);
+  const go = buttons(g, size.width, size.height).GO;
+  g.frame({ ...size, keys: [MENU] });
+  const palm = [7, ...go];
+  g.frame({ ...size, fingers: [palm] });
+  const [x, y] = g.labels(size.width, size.height)[0].map(Number);
+  g.frame({ ...size, fingers: [palm, [8, x, y]] });
+  const waiting = g.hud();
+  for (let i = 0; i < 120; i++) g.frame({ ...size, fingers: [palm] });
+  assert.equal(g.hud(), waiting);
+  g.haptic();
+  g.frame(size);
+  g.frame({ ...size, fingers: [palm] });
+  assert.deepEqual(g.haptic(), [12]);
+});
+
+test('up and down walk the level menu without starting a level', async () => {
+  const g = await boot();
+  g.frame();
+  g.frame({ keys: [MENU] });
+  const menu = g.labels();
+  assert.equal(menu.length, LEVELS + 1);
+  for (const key of [UP, 40, 87, 83]) {
+    g.frame({ keys: [key] });
+    g.frame();
+    assert.equal(g.labels().length, LEVELS + 1, `key ${key}`);
+  }
+});
+
+test('the first tick of a tilt on the pad already shows: jets, lean and a sound', async () => {
+  const g = await boot();
+  g.frame();
+  choose(g, 0);
+  for (let i = 0; i < 60; i++) g.frame();
+  const idle = draws(g.frame());
+  const tilted = draws(g.frame({ keys: [LEFT] }));
+  assert.ok(tilted.length >= idle.length + 4, `${idle.length} draws, then ${tilted.length}`);
+  const rocket = (list) => list.find((d) => d.mesh === M_BOOSTER || d.mesh === M_UPPER).model;
+  assert.notDeepEqual(rocket(tilted).slice(0, 2), rocket(idle).slice(0, 2));
 });

@@ -275,3 +275,41 @@ test "a long burn stops shaking" {
     }
     assert(shakes > 2 && late == 0)
 }
+
+test "on the pad the GO button is pointed out" {
+    let g = game_new()
+    g.begin(0)
+    let c = g.cue()
+    assert((c & (1 << PAD_GO)) != 0)
+    assert((c & (1 << PAD_ACT)) == 0)
+}
+
+test "the smoke comes from a fixed pool" {
+    let g = game_new()
+    g.begin(0)
+    assert(g.puffs.len() == PUFFS.to_u64())
+    run(mut g, 2000, true, 0.0)
+    assert(g.puffs.len() == PUFFS.to_u64())
+    g.begin(1)
+    for p in g.puffs { assert(p.age >= PUFF_LIFE) }
+}
+
+test "the button to press is pointed out, and none once the stars are passed" {
+    let g = game_new()
+    g.begin(3)
+    g.enter(FLY)
+    assert(!g.passed_stars())
+    g.r.ground = false
+    g.r.y = 900.0
+    assert(g.passed_stars())
+    assert((g.cue() & (1 << PAD_GO)) == 0)
+}
+
+test "the star level says to let go after flying past" {
+    let w = world_new()
+    w.open(3)
+    w.g.enter(FLY)
+    w.g.r.ground = false
+    w.g.r.y = 900.0
+    assert(w.words(true).contains("Let go of GO"))
+}
