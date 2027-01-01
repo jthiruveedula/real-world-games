@@ -82,3 +82,71 @@ test "a truck at speed when the round ends brakes to a stand without reversing" 
     }
     assert(w.now.u < 0.2)
 }
+
+test "a held key lights its button at the top" {
+    let w = world_new(7)
+    frame(mut w, 67.0, 0.0, 0.0)
+    assert((w.held & (1 << simkit.BTN_CAMERA)) != 0)
+    frame(mut w, 84.0, 0.0, 0.0)
+    assert((w.held & (1 << simkit.BTN_RAIN)) != 0)
+    assert(w.raining)
+    frame(mut w, 82.0, 0.0, 0.0)
+    assert((w.held & (1 << simkit.BTN_RESET)) != 0)
+    frame(mut w, 0.0, 0.0, 0.0)
+    assert(w.held == 0)
+}
+
+/// One touch-screen frame with easy drive on.
+fn easy_frame(mut w: World, key: f32, x: f32, y: f32) {
+    let raw: Vec<f32> = []
+    for _ in 0..40 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    raw[3] = 1.0
+    raw[37] = 1.0
+    raw[38] = 1.0
+    if key > 0.0 {
+        raw[4] = 1.0
+        raw[5] = key
+    }
+    if x > 0.0 {
+        raw[14] = 1.0
+        raw[15] = 1.0
+        raw[16] = x
+        raw[17] = y
+    }
+    w.update(simkit.read_input(raw))
+}
+
+test "after Reset the truck waits for a touch again in easy drive" {
+    let w = world_new(7)
+    for _ in 0..40 {
+        easy_frame(mut w, 0.0, 150.0, 500.0)
+    }
+    for _ in 0..20 {
+        easy_frame(mut w, 0.0, 0.0, 0.0)
+    }
+    assert(w.now.u > 1.0)
+    easy_frame(mut w, 82.0, 0.0, 0.0)
+    for _ in 0..40 {
+        easy_frame(mut w, 0.0, 0.0, 0.0)
+    }
+    assert(std.f32.abs(w.now.u) < 0.5)
+}
+
+test "easy drive backs away from a wall when nobody steers" {
+    let w = world_new(7)
+    for _ in 0..12 {
+        easy_frame(mut w, 0.0, 150.0, 500.0)
+    }
+    // Without help the truck ends nose first in the east wall and stays there.
+    let west = false
+    for _ in 0..2400 {
+        easy_frame(mut w, 0.0, 0.0, 0.0)
+        west = west || w.now.x < 0.0
+    }
+    assert(west)
+}

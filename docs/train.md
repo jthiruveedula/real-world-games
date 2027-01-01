@@ -29,7 +29,8 @@ Only the buttons the current screen needs are shown.
 | Points: Yard, Far, Loop | 1, 2, 3 | Yard, Far, Loop |
 | Whistle | Space | Toot |
 | Camera: follow, side, above | C | View |
-| Next trip, again (after a win) | Enter, R | Next, Again |
+| Next trip, again (after a win) | Enter, R (Go also goes on) | Next, Again |
+| Do the glowing job (Back, Drop, points, Next) | H, or B on a controller | none |
 | Menu | Esc | Menu |
 | Sound on or off | M | Sound |
 
@@ -54,6 +55,9 @@ following the guide still finishes the trip.
 
 For a child who cannot read the hint yet, four seconds of nothing makes the
 button to press next glow (`World.nudge`). Any touch or key puts it out.
+
+The Go button is green and Stop is red, for children who cannot read yet. A toot
+also puffs a ring of steam from the engine, so it is seen as well as heard.
 
 ## Build and test
 

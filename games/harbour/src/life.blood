@@ -8,6 +8,16 @@ const BALLOONS: u32 = 12
 /// Seconds the balloons and the words of a delivery stay.
 pub const CHEER_SECONDS: f32 = 3.0
 
+/// Where a thrown parcel is `since` seconds after leaving the truck.
+pub fn toss_at(from: simkit.V3, to: simkit.V3, since: f32) -> simkit.V3 {
+    let u = std.f32.min(since / TOSS_SECONDS, 1.0)
+    let land = to.add(simkit.v3(0.0, 0.5, 0.0))
+    let at = from.add(land.sub(from).scale(u))
+    at.add(simkit.v3(0.0, 4.0 * std.f32.sin(u * simkit.PI), 0.0))
+}
+
+const TOSS_SECONDS: f32 = 0.8
+
 /// A white bird with its wings in a V; squashing it up and down flaps them.
 pub fn gull_mesh() -> simkit.Mesh {
     let m = simkit.mesh_new()
@@ -117,6 +127,11 @@ pub fn World.draw_life(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool)
     // Balloons go up just ahead of the truck, where a child is already looking.
     let since = w.time - w.cheer_at
     if w.cheer_at >= 0.0 && since < CHEER_SECONDS {
+        // The parcel flies out of the truck and lands where it was wanted.
+        let from = w.car.pos.add(simkit.v3(0.0, 1.8, 0.0))
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(toss_at(from, w.dropped, if calm { TOSS_SECONDS } else { since }), since * 3.0))
+        d.mesh(mut out, MESH_PARCEL)
+        drawn += w.extra[6].triangles()
         let ahead = w.car.pos.add(simkit.v3(5.0 * std.f32.sin(w.car.yaw), 0.0, 5.0 * std.f32.cos(w.car.yaw)))
         for i in 0..BALLOONS {
             let k = i.to_f32()

@@ -184,8 +184,8 @@ fn Play.helped(mut p: Play, cmd: Cmd) -> (f32, f32) {
         return (u, bd)
     }
     let d = p.distance()
-    // Gone a little past and waiting: ease back by itself.
-    if d < -tolerance(p.stage) && d > -40.0 && !cmd.go && !cmd.stop && (p.still > 1.0 || p.sim.dir < 0.0) {
+    // Gone a little past: ease back by itself after a wait, or as soon as Go asks for help.
+    if d < -tolerance(p.stage) && d > -40.0 && !cmd.stop && (cmd.go && p.sim.stopped() || p.still > 1.0 || p.sim.dir < 0.0) {
         if p.sim.dir > 0.0 {
             let done = p.sim.reverse()
         }
