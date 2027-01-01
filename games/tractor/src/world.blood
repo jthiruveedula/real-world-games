@@ -39,13 +39,15 @@ pub struct World {
     load: f32
     /// Gentle vibrations for knocks and jobs done.
     buzz: simkit.Haptics
+    /// One bit for each job ever finished; the menu puts a star on those.
+    done: u32
 }
 
 pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World { buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
+    World { done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
@@ -170,6 +172,25 @@ pub fn World.start(mut w: World, level: u32) {
     w.idle = 0.0
     w.party = 0.0
     w.spot_t = 0.0
+}
+
+pub fn World.job_done(w: World, level: u32) -> bool { (w.done & (1 << (level - 1))) != 0 }
+
+/// The stars, the helper and the job, as one number for the host to keep.
+pub fn World.progress(w: World) -> u32 { w.done * 1000 + w.game.stage * 100 + w.game.level }
+
+/// Carry on from a kept `progress`; a number that never came from there changes nothing.
+pub fn World.restore(mut w: World, saved: u32) {
+    let done = saved / 1000
+    let stage = saved / 100 % 10
+    let level = saved % 100
+    if done < 1024 && stage <= HORSE && level >= 1 && level <= LEVELS {
+        let screen = w.screen
+        w.done = done
+        w.game.stage = stage
+        w.start(level)
+        w.screen = screen
+    }
 }
 
 fn World.choose(mut w: World, tile: u32) {
@@ -387,6 +408,9 @@ fn World.settle(mut w: World, dt: f32, calm: bool) {
     let follow = field_phase(w.game.phase) && w.game.lowered && t.v > 0.3
     let party: f32 = if w.game.phase == PH_DONE && w.party < 8.0 { w.party } else { 0.0 }
     w.game.life.step(dt, t, follow, party, w.time)
+    if w.game.phase == PH_DONE {
+        w.done = w.done | (1 << (w.game.level - 1))
+    }
     w.voices(dt)
 }
 

@@ -292,3 +292,18 @@ test "the horn buzzes once and a parked tractor never does" {
     w.update(simkit.read_input(raw))
     assert(w.buzz.drain(mut out) == 0)
 }
+
+test "a finished job keeps its star through a reload" {
+    let w = world_new(7)
+    w.screen = SCREEN_PLAY
+    w.start(3)
+    w.game.phase = PH_DONE
+    w.settle(1.0 / 60.0, true)
+    assert(w.job_done(3) && !w.job_done(2))
+    let back = world_new(8)
+    back.restore(w.progress())
+    assert(back.job_done(3) && back.game.level == 3)
+    back.restore(0)
+    back.restore(4000000000)
+    assert(back.job_done(3) && back.game.level == 3)
+}

@@ -269,6 +269,10 @@ fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
                 d.vec4(mut out, simkit.U_TINT, 0.06, 0.04, 0.10, 0.82)
             }
             simkit.mark(mut d, mut out, inp, M_DISC, t.x, t.y, t.r, 0.0)
+            if t.id >= T_LEVEL && t.id < T_BACK && w.job_done(t.id - T_LEVEL + 1) {
+                d.vec4(mut out, simkit.U_TINT, 1.0, 0.72, 0.05, 1.0)
+                simkit.mark(mut d, mut out, inp, M_STAR, t.x + t.r * 0.68, t.y - t.r * 0.68, t.r * 0.36, 0.0)
+            }
         }
         return
     }
