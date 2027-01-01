@@ -16,12 +16,16 @@ simulation and game logic is Blood, in `games/rally/src/`.
 | Back on the road (tap), start again (hold) | R | Reset |
 | Sound on or off | M | sound button |
 
+With Easy drive on, a tap anywhere off the buttons starts the count, and starts over after
+the finish. The clock, splits and medals are then hidden, and finishing always celebrates.
+
 The first press starts a 3-2-1 count. Four checkpoints give split times against your best
 run, and a ghost car shows that run while the page stays open. Medals: gold 2:20, silver
 2:40, bronze 3:30. The best time is saved between visits.
 
 Driving help is on at the start: it leans the steering toward the road and slows for tight
-bends. A car that is stuck, upside down, far off the road or going the wrong way is put
+bends. Steering held into a barrier, or off the open side of the road, slides along it and
+drives away. A car that is stuck, upside down, far off the road or going the wrong way is put
 back on the road. Nothing ends a run.
 
 ## The car
