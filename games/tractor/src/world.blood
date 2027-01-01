@@ -570,6 +570,7 @@ fn World.voices(mut w: World, dt: f32) {
     w.game.events = 0
     // The horn is seen as well as heard: steam out of the stack.
     if (e & EV_HORN) != 0 && playing {
+        w.game.life.honk = 1.2
         let pipe = t.rear().add(fwd(t.yaw).scale(1.75)).add(side(t.yaw).scale(0.3))
         for i in 0..8 {
             w.game.life.puff(SPECK_SMOKE, v(pipe.x, 3.0, pipe.z), 0.9, 2.6, 0.24, 1.0)

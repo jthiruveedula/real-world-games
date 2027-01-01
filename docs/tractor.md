@@ -59,7 +59,9 @@ the child is driving (not for Chick, in a menu or after a job), and a finger hel
 or a menu does nothing until it is lifted.
 A finger that rests, without sliding, on the left half drives to the ground under it. A key or
 stick held through a win or a menu also does nothing until it is let go. A game pad's A button
-goes on to the next job, and the horn puffs from the exhaust.
+goes on to the next job, and the horn puffs from the exhaust
+and sets the sheep and ducks hopping. A Horse player who sits with the tool up sees a hand tap the
+Tool button.
 
 ## Size
 

@@ -211,3 +211,27 @@ test "the horn is seen as well as heard" {
     frames(mut w, h, 1)
     assert(w.game.life.specks.len() >= before + 6)
 }
+
+test "the horn sets the animals hopping" {
+    let w = dog()
+    let raw = screen(W, H)
+    key(mut raw, 72)
+    frames(mut w, raw, 1)
+    assert(w.game.life.honk > 0.0)
+    frames(mut w, screen(W, H), 120)
+    assert(w.game.life.honk == 0.0)
+}
+
+fn drawn_floats(mut w: World, idle: f32) -> u32 {
+    w.idle = idle
+    let out: [f32; 32768] = [0.0; 32768]
+    w.render(simkit.read_input(screen(W, H)), mut out[..])
+}
+
+test "a hand points at Tool while the tool is still up" {
+    let w = world_new(7)
+    w.game.stage = HORSE
+    w.start(1)
+    frames(mut w, screen(W, H), 5)
+    assert(drawn_floats(mut w, 10.0) > drawn_floats(mut w, 0.0))
+}
