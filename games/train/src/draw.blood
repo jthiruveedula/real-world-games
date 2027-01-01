@@ -308,6 +308,9 @@ fn World.menu_marks(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.In
     for b in picker(inp.width, inp.height) {
         let chosen = if b.id < 3 { b.id == w.stage } else { b.id - 9 == w.level }
         if chosen {
+            // A pale ring, so the choice shows by shape as well as colour.
+            d.vec4(mut out, simkit.U_TINT, 1.0, 0.97, 0.88, 1.0)
+            simkit.mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, b.r * 1.12, 0.0)
             d.vec4(mut out, simkit.U_TINT, 0.80, 0.36, 0.04, 0.96)
         } else {
             d.vec4(mut out, simkit.U_TINT, 0.10, 0.06, 0.18, 0.88)
