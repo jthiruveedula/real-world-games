@@ -48,6 +48,9 @@ visit, which opens on the first level still without one.
 | C | View | behind, side, pilot's seat |
 | P | Menu | ages and levels (keys 1-9 and 0, then Q W E for the age); tap a disc or its caption |
 | Enter, N | Again, Next | after landing |
+
+A controller has no Enter or N: its A button (Space) goes on to the next level two seconds
+after the landing. A finger that only rests does not count as input.
 | R | | start the level again |
 | M | sound button | mute |
 

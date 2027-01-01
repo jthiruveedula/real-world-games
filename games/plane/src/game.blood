@@ -56,6 +56,8 @@ pub struct Game {
     view: u32
     down: u32
     touching: bool
+    /// Fingers down last frame of the menu.
+    fingers: u64
     stick_on: bool
     ox: f32
     oy: f32
@@ -88,7 +90,7 @@ pub struct Game {
 pub fn game_new(level: u32, stage: u32) -> Game {
     let start = level_start(level)
     let eye = simkit.v3(start.x, start.y + 4.0, start.z - 12.0)
-    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, horn_down: false, done: 0, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
+    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, fingers: 0, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, horn_down: false, done: 0, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
     g.cam_off = if start.ground { 0.75 } else { 0.0 }
     g
 }
@@ -203,10 +205,15 @@ pub fn Game.update(mut g: Game, inp: simkit.Input) {
         g.stick_on = false
         // The finger on Menu is still down: it is not a new tap on the menu.
         g.touching = true
+        g.fingers = inp.px.len()
         return
     }
     let was = g.phase
     g.pressed(touch.pressed)
+    // A controller has no Enter or N: its A button (Space) goes on once the landing has been seen.
+    if was == PHASE_DONE && g.phase == PHASE_DONE && inp.keys.handbrake && !g.horn_down && g.since > 2.0 {
+        g.pressed(1 << PAD_NEXT)
+    }
     if inp.reset_key {
         g.begin(g.level)
     }
@@ -235,7 +242,8 @@ fn Game.steer_input(mut g: Game, inp: simkit.Input, free: u64) {
 fn Game.fly_frame(mut g: Game, inp: simkit.Input, touch: simkit.Pads, fresh: bool, was: u32) {
     g.steer_input(inp, touch.free)
     let throttling = (touch.held & ((1 << PAD_FASTER) | (1 << PAD_SLOWER) | (1 << PAD_BRAKE))) != 0
-    let acting = g.sx != 0.0 || g.sy != 0.0 || touch.free != simkit.NO_POINTER || throttling
+    // A finger that is only resting (a palm) is not flying: help still comes.
+    let acting = g.sx != 0.0 || g.sy != 0.0 || fresh || throttling
     g.idle = if acting { 0.0 } else { g.idle + inp.dt }
     if g.phase == PHASE_WAIT {
         // Any touch or key, or six seconds of looking, and off it goes.

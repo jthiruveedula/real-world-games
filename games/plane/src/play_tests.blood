@@ -265,3 +265,59 @@ test "a toot buzzes the phone once, and waiting on the runway does not" {
     w.update(frame(667.0, 375.0, 32, 0, -1.0, -1.0))
     assert(w.buzz.drain(mut out) == 0)
 }
+
+/// Two fingers at once; an x below 0 leaves the second one up.
+fn two(ax: f32, ay: f32, bx: f32, by: f32, key: u32) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = DT
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    if key != 0 {
+        raw[4] = 1.0
+        raw[5] = key.to_f32()
+    }
+    raw[14] = if bx < 0.0 { 1.0 } else { 2.0 }
+    raw[15] = 1.0
+    raw[16] = ax
+    raw[17] = ay
+    raw[18] = 2.0
+    raw[19] = bx
+    raw[20] = by
+    simkit.read_input(raw)
+}
+
+test "a palm resting on the menu does not stop a tap from picking a level" {
+    let g = game_new(1, STAGE_LITTLE)
+    g.menu = true
+    for _ in 0..10 {
+        g.update(two(1000.0, 590.0, -1.0, 0.0, 0))
+    }
+    assert(g.menu)
+    for s in menu_layout(1024.0, 600.0) {
+        if s.id == SPOT_LEVEL + 2 && g.menu {
+            g.update(two(1000.0, 590.0, s.x, s.y, 0))
+        }
+    }
+    assert(!g.menu)
+    assert(g.level == 3)
+}
+
+test "a still finger is not flying, so help still comes" {
+    let g = game_new(1, STAGE_MIDDLE)
+    g.phase = PHASE_FLY
+    for _ in 0..300 {
+        g.update(two(1000.0, 590.0, -1.0, 0.0, 0))
+    }
+    assert(g.idle > 4.0)
+}
+
+test "a controller's A button goes on after the landing" {
+    let g = game_new(1, STAGE_LITTLE)
+    g.phase = PHASE_DONE
+    g.since = 0.0
+    for _ in 0..90 {
+        g.update(two(0.0, 0.0, -1.0, 0.0, 0))
+    }
+    g.update(two(0.0, 0.0, -1.0, 0.0, 32))
+    assert(g.level == 2)
+}
