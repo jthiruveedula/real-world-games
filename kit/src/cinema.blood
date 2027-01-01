@@ -19,13 +19,13 @@ const HELD_CODES: u32 = 8
 /// One point of a shot: how far the eye and the aim are from the game's camera, and how much the
 /// view widens.
 @derive(Copy)
-pub struct Move { eye: V3, aim: V3, zoom: f32 }
+pub struct ShotPoint { eye: V3, aim: V3, zoom: f32 }
 
 /// No offset: the game's own view.
-pub fn live_point() -> Move { Move { eye: v3(0.0, 0.0, 0.0), aim: v3(0.0, 0.0, 0.0), zoom: 0.0 } }
+pub fn live_point() -> ShotPoint { ShotPoint { eye: v3(0.0, 0.0, 0.0), aim: v3(0.0, 0.0, 0.0), zoom: 0.0 } }
 
 pub struct Cinema {
-    points: [Move; 4]
+    points: [ShotPoint; 4]
     count: u32
     t: f32
     seconds: f32
@@ -91,7 +91,7 @@ fn Cinema.fresh(mut c: Cinema, inp: Input) -> bool {
     found
 }
 
-fn Cinema.start(mut c: Cinema, kind: u32, points: [Move; 4], count: u32, seconds: f32, inp: Input) {
+fn Cinema.start(mut c: Cinema, kind: u32, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
     if inp.calm || count == 0 { return }
     c.kind = kind
     c.points = points
@@ -103,18 +103,18 @@ fn Cinema.start(mut c: Cinema, kind: u32, points: [Move; 4], count: u32, seconds
 }
 
 /// The opening, once a visit: later calls do nothing. With reduced motion there is no shot.
-pub fn Cinema.open(mut c: Cinema, points: [Move; 4], count: u32, seconds: f32, inp: Input) {
+pub fn Cinema.open(mut c: Cinema, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
     if c.opened { return }
     c.opened = true
     c.start(SHOT_OPENING, points, count, seconds, inp)
 }
 
 /// The shot for a job done.
-pub fn Cinema.finish(mut c: Cinema, points: [Move; 4], count: u32, seconds: f32, inp: Input) {
+pub fn Cinema.finish(mut c: Cinema, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
     c.start(SHOT_FINISH, points, count, seconds, inp)
 }
 
-/// Move the shot on by one frame. True while it still holds the picture; a new press, reduced
+/// ShotPoint the shot on by one frame. True while it still holds the picture; a new press, reduced
 /// motion or the end of the path gives it back in the same frame.
 pub fn Cinema.step(mut c: Cinema, inp: Input) -> bool {
     if c.kind == SHOT_NONE { return false }
@@ -139,7 +139,7 @@ fn spline3(a: V3, b: V3, c: V3, d: V3, u: f32) -> V3 {
 }
 
 /// Where the shot is now, as offsets from the game's camera.
-pub fn Cinema.offset(c: Cinema) -> Move {
+pub fn Cinema.offset(c: Cinema) -> ShotPoint {
     if c.kind == SHOT_NONE { return live_point() }
     if c.count < 2 { return c.points[0] }
     let spans = c.count - 1
@@ -153,7 +153,7 @@ pub fn Cinema.offset(c: Cinema) -> Move {
     let b = c.points[i]
     let d = c.points[i + 1]
     let e = c.points[if i + 2 < c.count { i + 2 } else { c.count - 1 }]
-    Move { eye: spline3(a.eye, b.eye, d.eye, e.eye, u), aim: spline3(a.aim, b.aim, d.aim, e.aim, u), zoom: spline(a.zoom, b.zoom, d.zoom, e.zoom, u) }
+    ShotPoint { eye: spline3(a.eye, b.eye, d.eye, e.eye, u), aim: spline3(a.aim, b.aim, d.aim, e.aim, u), zoom: spline(a.zoom, b.zoom, d.zoom, e.zoom, u) }
 }
 
 /// The camera to draw with: the game's own, moved by the shot.

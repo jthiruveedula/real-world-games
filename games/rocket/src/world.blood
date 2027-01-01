@@ -127,16 +127,16 @@ const OPENING_SECONDS: f32 = 3.4
 const FINISH_SECONDS: f32 = 2.6
 
 /// Out over the island, down past the rocket, and onto the game's own view.
-fn opening_path() -> [simkit.Move; 4] {
-    let wide = simkit.Move { eye: simkit.v3(-24.0, 14.0, 34.0), aim: simkit.v3(-7.0, 3.0, 0.0), zoom: 0.06 }
-    let low = simkit.Move { eye: simkit.v3(13.0, -1.0, -8.0), aim: simkit.v3(0.0, 4.0, 0.0), zoom: 0.0 }
+fn opening_path() -> [simkit.ShotPoint; 4] {
+    let wide = simkit.ShotPoint { eye: simkit.v3(-24.0, 14.0, 34.0), aim: simkit.v3(-7.0, 3.0, 0.0), zoom: 0.06 }
+    let low = simkit.ShotPoint { eye: simkit.v3(13.0, -1.0, -8.0), aim: simkit.v3(0.0, 4.0, 0.0), zoom: 0.0 }
     [wide, low, simkit.live_point(), simkit.live_point()]
 }
 
 /// Lean in beside the landed rocket, sweep to the other side, and settle back.
-fn finish_path(far: f32) -> [simkit.Move; 4] {
-    let close = simkit.Move { eye: simkit.v3(far * 0.28, 0.0, -far * 0.30), aim: simkit.v3(0.0, 0.5, 0.0), zoom: 0.0 }
-    let round = simkit.Move { eye: simkit.v3(-far * 0.24, 4.0, -far * 0.12), aim: simkit.v3(0.0, 1.5, 0.0), zoom: 0.0 }
+fn finish_path(far: f32) -> [simkit.ShotPoint; 4] {
+    let close = simkit.ShotPoint { eye: simkit.v3(far * 0.28, 0.0, -far * 0.30), aim: simkit.v3(0.0, 0.5, 0.0), zoom: 0.0 }
+    let round = simkit.ShotPoint { eye: simkit.v3(-far * 0.24, 4.0, -far * 0.12), aim: simkit.v3(0.0, 1.5, 0.0), zoom: 0.0 }
     [simkit.live_point(), close, round, simkit.live_point()]
 }
 
