@@ -2,7 +2,7 @@
 # Build every game and collect the files that go online into _site/.
 set -eu
 cd "$(dirname "$0")"
-games="harbour train boat tractor plane fire rocket"
+games="harbour train boat tractor plane fire rocket digger"
 mkdir -p _site
 cp site/* _site/
 for game in $games; do
