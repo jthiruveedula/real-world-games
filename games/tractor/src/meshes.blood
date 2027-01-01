@@ -50,6 +50,9 @@ pub const M_WAY: u32 = 43
 pub const M_SPECK: u32 = 44
 /// The badge on a job already done.
 pub const M_STAR: u32 = 52
+/// The flat square for the camera shots' bars, after the last strip.
+pub const M_SHOT: u32 = M_STRIP + ROWS * 6
+
 /// One mesh for each field row and state: `M_STRIP + row * 6 + state`.
 pub const M_BEACON: u32 = 53
 pub const M_FARMER: u32 = 54
@@ -153,5 +156,6 @@ pub fn meshes() -> Vec<simkit.Mesh> {
             all.push(strip(j, s.to_u32()))
         }
     }
+    all.push(simkit.shot_mesh())
     all
 }

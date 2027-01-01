@@ -1,0 +1,82 @@
+namespace tractor
+
+fn shot_frame(dt: f32, up: bool, calm: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    raw[13] = if calm { 1.0 } else { 0.0 }
+    let inp = simkit.read_input(raw)
+    inp.keys.throttle = up
+    inp
+}
+
+fn watch(mut w: World, frames: u32) {
+    for _ in 0..frames {
+        let inp = shot_frame(0.016, false, false)
+        w.update(mut inp)
+    }
+}
+
+test "the opening holds the farm until it ends, ends on the game's view, and plays once" {
+    let w = world_new(3)
+    watch(mut w, 150)
+    assert(w.shot.holding() && w.steps.blend() == 0.0 && w.game.truck.v == 0.0 && w.idle == 0.0)
+    watch(mut w, 100)
+    assert(!w.shot.playing())
+    let m = w.shot.offset()
+    assert(m.eye.len() == 0.0 && m.aim.len() == 0.0 && m.zoom == 0.0)
+    w.start(2)
+    watch(mut w, 1)
+    assert(!w.shot.playing())
+}
+
+test "the press that skips the opening also wakes the chick" {
+    let w = world_new(3)
+    watch(mut w, 2)
+    assert(w.game.awake <= 0.0)
+    let inp = shot_frame(0.05, true, false)
+    w.update(mut inp)
+    assert(!w.shot.playing())
+    assert(w.game.awake > 0.0)
+}
+
+test "a finished job gets one short shot, and a press ends it" {
+    let w = world_new(3)
+    w.shot.spend()
+    watch(mut w, 1)
+    w.game.enter(PH_BARN_IN)
+    let inp = shot_frame(0.016, false, false)
+    let path = w.finish_path(inp)
+    assert(path[0].eye.len() == 0.0 && path[3].eye.len() == 0.0)
+    for point in path {
+        let eye = w.camera(inp).eye.add(point.eye)
+        assert(eye.y > 1.0)
+    }
+    w.shot.finish(path, 4, 2.6, inp)
+    assert(w.shot.playing() && !w.shot.holding())
+    let press = shot_frame(0.016, true, false)
+    w.update(mut press)
+    assert(!w.shot.playing())
+}
+
+test "winning starts the finish shot, which gives the view back by itself" {
+    let w = world_new(3)
+    w.shot.spend()
+    let frames: u32 = 0
+    while w.game.phase != PH_DONE && frames < 6000 {
+        let inp = shot_frame(0.05, true, false)
+        w.update(mut inp)
+        frames += 1
+    }
+    assert(w.game.phase == PH_DONE && w.shot.playing() && !w.shot.holding())
+    watch(mut w, 200)
+    assert(!w.shot.playing())
+}
+
+test "reduced motion has no shot, and nothing waits" {
+    let w = world_new(3)
+    let inp = shot_frame(0.05, false, true)
+    w.update(mut inp)
+    assert(!w.shot.playing() && w.shot.had_opening())
+}

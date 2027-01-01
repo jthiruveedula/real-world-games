@@ -254,6 +254,7 @@ test "a driver who pushes into the hedge can always get out" {
 
 test "the engine strains under the pedal and settles when it is let go" {
     let w = world_new(7)
+    w.shot.spend()
     w.screen = SCREEN_PLAY
     w.game.stage = HORSE
     w.pedal = true
@@ -274,6 +275,7 @@ test "the engine strains under the pedal and settles when it is let go" {
 
 test "the horn buzzes once and a parked tractor never does" {
     let w = world_new(7)
+    w.shot.spend()
     w.screen = SCREEN_PLAY
     let out: [f32; 16] = [0.0; 16]
     let raw: [f32; 32] = [0.0; 32]
@@ -298,12 +300,14 @@ test "the horn buzzes once and a parked tractor never does" {
 
 test "a finished job keeps its star through a reload" {
     let w = world_new(7)
+    w.shot.spend()
     w.screen = SCREEN_PLAY
     w.start(3)
     w.game.phase = PH_DONE
     w.settle(1.0 / 60.0, true)
     assert(w.job_done(3) && !w.job_done(2))
     let back = world_new(8)
+    back.shot.spend()
     back.restore(w.progress())
     assert(back.job_done(3) && back.game.level == 3)
     back.restore(0)

@@ -87,7 +87,7 @@ fn World.draw_farm(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
     let p = w.pose()
-    let cam = w.camera(inp)
+    let cam = w.shot.camera(w.camera(inp))
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
@@ -265,6 +265,8 @@ fn World.draw_guides(w: World, mut d: simkit.Draw, mut out: [f32], p: Truck) {
 
 fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, cam: simkit.Camera, p: Truck) {
     let g = w.game
+    // Under the buttons, so they stay in sight and in reach.
+    w.shot.draw(mut d, mut out, inp, M_SHOT)
     if w.screen == SCREEN_MENU {
         for t in menu_layout(inp.width, inp.height) {
             let picked = t.id == g.stage || t.id == T_LEVEL + g.level - 1
@@ -299,6 +301,10 @@ fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
                 simkit.mark(mut d, mut out, inp, M_HAND, t.x - t.r * (0.2 + tap * 0.4), t.y + t.r * (1.1 + tap * 0.5), t.r, 0.5)
             }
         }
+    }
+    // The hands wait for the opening to end.
+    if w.shot.holding() {
+        return
     }
     // At the end of a chick's job the hand shows where to tap next.
     if g.stage == CHICK && g.phase == PH_DONE {
