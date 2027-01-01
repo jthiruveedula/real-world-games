@@ -18,10 +18,22 @@ pub fn body_mesh() -> simkit.Mesh {
     // Cabin glass and roof.
     m.hexa(simkit.v3(-0.80, 0.34, -1.60), simkit.v3(0.80, 0.34, -1.60), simkit.v3(0.80, 0.34, 0.70), simkit.v3(-0.80, 0.34, 0.70), simkit.v3(-0.66, 0.84, -1.22), simkit.v3(0.66, 0.84, -1.22), simkit.v3(0.66, 0.84, 0.05), simkit.v3(-0.66, 0.84, 0.05), glass)
     m.block(-0.68, 0.84, -1.26, 0.68, 0.92, 0.09, paint)
+    // Painted pillars framing the rear window, so it reads as a hatch and not a slab.
+    for s in 0..2 {
+        let o: f32 = if s == 0 { -0.815 } else { 0.665 }
+        let i = o + 0.15
+        let u: f32 = if s == 0 { -0.675 } else { 0.545 }
+        let v = u + 0.13
+        m.hexa(simkit.v3(o, 0.33, -1.625), simkit.v3(i, 0.33, -1.625), simkit.v3(i, 0.33, -1.48), simkit.v3(o, 0.33, -1.48), simkit.v3(u, 0.85, -1.245), simkit.v3(v, 0.85, -1.245), simkit.v3(v, 0.85, -1.10), simkit.v3(u, 0.85, -1.10), paint)
+    }
+    // The tail: bright enough to read in shade, with a plate and a dark bumper.
+    m.block(-0.86, -0.02, -1.935, 0.86, 0.33, -1.90, simkit.glow(0.96, 0.36, 0.05, 0.42))
+    m.block(-0.24, 0.04, -1.945, 0.24, 0.17, -1.93, simkit.glow(0.94, 0.94, 0.9, 0.45))
+    m.block(-0.84, -0.24, -1.965, 0.84, -0.04, -1.90, dark)
     // Stripes, scoop, spoiler, splitter.
     m.block(-0.20, 0.915, -1.22, 0.20, 0.93, 0.05, white)
     m.block(-0.22, 0.92, -0.35, 0.22, 1.02, 0.05, dark)
-    m.block(-0.78, 0.88, -1.72, 0.78, 0.94, -1.38, white)
+    m.block(-0.80, 0.90, -1.72, 0.80, 0.945, -1.50, white)
     m.block(-0.70, 0.62, -1.62, -0.62, 0.90, -1.46, dark)
     m.block(0.62, 0.62, -1.62, 0.70, 0.90, -1.46, dark)
     m.block(-0.90, -0.24, 1.86, 0.90, -0.16, 2.08, dark)
@@ -33,7 +45,7 @@ pub fn body_mesh() -> simkit.Mesh {
         m.block(x - 0.035, -0.02, -0.80, x + 0.035, 0.12, 0.55, white)
         // Mirrors and mud flaps.
         m.block(x * 1.12 - 0.09, 0.38, 0.45, x * 1.12 + 0.09, 0.52, 0.62, paint)
-        m.block(x * 0.90 - 0.15, -0.38, -1.90, x * 0.90 + 0.15, -0.05, -1.86, simkit.paint(0.75, 0.08, 0.06))
+        m.block(x * 0.90 - 0.15, -0.38, -1.90, x * 0.90 + 0.15, -0.05, -1.86, simkit.paint(0.16, 0.16, 0.17))
     }
     // Headlamps and rally lamps.
     let lamp = simkit.glow(1.0, 0.96, 0.82, 0.9)
@@ -42,7 +54,7 @@ pub fn body_mesh() -> simkit.Mesh {
     m.block(-0.28, -0.06, 1.95, -0.06, 0.10, 2.02, lamp)
     m.block(0.06, -0.06, 1.95, 0.28, 0.10, 2.02, lamp)
     // Exhaust.
-    m.block(-0.55, -0.24, -2.0, -0.38, -0.14, -1.9, simkit.surface(0.6, 0.6, 0.62, 0.3, 0.9))
+    m.block(-0.55, -0.27, -2.01, -0.38, -0.14, -1.9, simkit.surface(0.6, 0.6, 0.62, 0.3, 0.9))
     m
 }
 

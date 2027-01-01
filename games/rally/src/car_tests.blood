@@ -249,3 +249,47 @@ test "any input, however silly, gives finite numbers" {
         assert(c.speed() < 90.0)
     }
 }
+
+test "the steering rack reaches nine tenths of the asked angle within a quarter second" {
+    let c = car_at(0.0, 0.0, 0.0, 0.0)
+    let g = ground_of(SURF_TARMAC)
+    while c.speed() < 15.0 {
+        c.step(pedals(1.0, 0.0, 0.0), g)
+    }
+    let t: f32 = 0.0
+    while c.steer < 0.9 * steer_limit(c.speed()) && t < 1.0 {
+        c.step(pedals(0.3, 0.0, 1.0), g)
+        t += TICK
+    }
+    assert(t <= 0.25)
+}
+
+test "half throttle pulls away slower than full throttle" {
+    let half = car_at(0.0, 0.0, 0.0, 0.0)
+    let full = car_at(0.0, 0.0, 0.0, 0.0)
+    let g = ground_of(SURF_TARMAC)
+    run(mut half, pedals(0.5, 0.0, 0.0), g, 4.0)
+    run(mut full, pedals(1.0, 0.0, 0.0), g, 4.0)
+    assert(half.speed() < full.speed() * 0.85)
+    assert(half.speed() > 8.0)
+}
+
+test "a light touch on the brake slows the car without locking a wheel" {
+    let c = car_at(0.0, 0.0, 0.0, 0.0)
+    let g = ground_of(SURF_TARMAC)
+    while c.speed() < 25.0 {
+        c.step(pedals(1.0, 0.0, 0.0), g)
+    }
+    let d = pedals(0.0, 0.25, 0.0)
+    d.abs = false
+    let from = c.speed()
+    let worst: f32 = 0.0
+    for _ in 0..480 {
+        c.step(d, g)
+        for i in 0..4 {
+            worst = std.f32.max(worst, std.f32.abs(c.wheels[i].slip_ratio))
+        }
+    }
+    assert(c.speed() < from - 4.0)
+    assert(worst < 0.08)
+}
