@@ -105,6 +105,12 @@ for (const easy of [true, false]) {
         g.frame({ ...touch, tap: { id: 7, x: width / 2, y: height / 2 } });
         g.frame(touch);
         assert.match(g.hud(true), /Ready|km\/h/, `a tap did not start at ${width}x${height}`);
+        // A tap on the open road, then nothing: the car still sets off at Go.
+        const road = await boot();
+        road.frame(touch);
+        road.frame({ ...touch, tap: { id: 7, x: width / 2, y: height * 0.3 } });
+        for (let i = 0; i < 60 * 6; i++) road.frame(touch);
+        assert.ok(parseInt(road.hud(true), 10) > 20, `did not set off at ${width}x${height}: ${road.hud(true)}`);
       }
       g.race();
       g.frame(touch);
@@ -112,7 +118,7 @@ for (const easy of [true, false]) {
       if (easy) {
         assert.match(done, /YOU DID IT/);
         assert.doesNotMatch(done, /GOLD|SILVER|BRONZE|Best|\d:\d\d/);
-        for (let i = 0; i < 120; i++) g.frame(touch);
+        for (let i = 0; i < 180; i++) g.frame(touch);
         g.frame({ ...touch, tap: { id: 8, x: width / 2, y: height / 2 } });
         g.frame(touch);
         assert.doesNotMatch(g.hud(true), /YOU DID IT/);

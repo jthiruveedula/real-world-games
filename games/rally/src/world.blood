@@ -620,6 +620,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
 
     if w.state == RACE_READY {
         if gas || w.asked.brake > 0.3 || tapped {
+            // The tap counts as taking the wheel, so the easy gas comes on at Go.
+            w.drive.started = w.drive.started || tapped
             w.state = RACE_COUNT
             w.count_left = 3.0
             w.sound.countdown = true
@@ -636,8 +638,9 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         }
     } else if w.state == RACE_DONE {
         w.done_for += dt
-        if (w.done_for > 4.0 && go_again) || (w.done_for > 1.5 && tapped) {
+        if (w.done_for > 4.0 && go_again) || (w.done_for > 2.5 && tapped) {
             w.restart()
+            w.drive.started = w.drive.started || tapped
         }
     }
 
