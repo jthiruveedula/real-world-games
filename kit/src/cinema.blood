@@ -22,7 +22,7 @@ const HELD_CODES: u32 = 8
 pub struct Move { eye: V3, aim: V3, zoom: f32 }
 
 /// No offset: the game's own view.
-pub fn live_move() -> Move { Move { eye: v3(0.0, 0.0, 0.0), aim: v3(0.0, 0.0, 0.0), zoom: 0.0 } }
+pub fn live_point() -> Move { Move { eye: v3(0.0, 0.0, 0.0), aim: v3(0.0, 0.0, 0.0), zoom: 0.0 } }
 
 pub struct Cinema {
     points: [Move; 4]
@@ -39,7 +39,7 @@ pub struct Cinema {
 }
 
 pub fn cinema_new() -> Cinema {
-    Cinema { points: [live_move(); 4], count: 0, t: 0.0, seconds: 1.0, kind: SHOT_NONE, opened: false, held_keys: 0, held_codes: [0; 8], held_ids: [0; 5], held_fingers: 0 }
+    Cinema { points: [live_point(); 4], count: 0, t: 0.0, seconds: 1.0, kind: SHOT_NONE, opened: false, held_keys: 0, held_codes: [0; 8], held_ids: [0; 5], held_fingers: 0 }
 }
 
 pub fn Cinema.playing(c: Cinema) -> bool { c.kind != SHOT_NONE }
@@ -140,7 +140,7 @@ fn spline3(a: V3, b: V3, c: V3, d: V3, u: f32) -> V3 {
 
 /// Where the shot is now, as offsets from the game's camera.
 pub fn Cinema.offset(c: Cinema) -> Move {
-    if c.kind == SHOT_NONE { return live_move() }
+    if c.kind == SHOT_NONE { return live_point() }
     if c.count < 2 { return c.points[0] }
     let spans = c.count - 1
     let at = eased(c.t / c.seconds) * spans.to_f32()

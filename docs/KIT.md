@@ -486,8 +486,8 @@ from mute and is remembered.
     // overlay:         w.shot.draw(mut d, mut out, inp, quad), before the buttons
     // leaving a level: w.shot.stop()
 
-- A path is up to four `simkit.Move` values: offsets of the eye and the aim from the game's camera, and
-  extra field of view. End an opening, and start and end a finish, on `simkit.live_move()`, so the
+- A path is up to four `simkit.ShotPoint` values: offsets of the eye and the aim from the game's camera, and
+  extra field of view. End an opening, and start and end a finish, on `simkit.live_point()`, so the
   picture cannot jump.
 - Any new key or finger ends the shot inside `step`. Call `step` before the game reads the frame's input,
   so the same press is also the first move. What was already held does not count.
