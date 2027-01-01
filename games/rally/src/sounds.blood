@@ -1,7 +1,14 @@
 namespace rally
 
-// Placeholder only: the real car sounds replace this file.
+// Coast Rally: a four-cylinder turbo rally car, made at load with no audio files.
+//
+// Only one engine loop is meant to be heard at a time. Two loops playing the same note
+// start at unrelated angles, so a steady blend of them can cancel and leave a hole. The
+// loop is instead chosen by rpm and throttle, with some give so it does not flutter, and
+// a change is faded over a tenth of a second at equal power. No loop is stretched by
+// more than about 1.4 times.
 
+/// One frame of the car, as the game reports it. Booleans and impacts last one frame.
 pub struct CarSound {
     rpm: f32
     throttle: f32
@@ -19,13 +26,473 @@ pub struct CarSound {
     finish: bool
 }
 
+// Voice ids. 0..4 are the engine on the throttle, 4..8 off it, one of each per speed.
+const LIMITER: u32 = 8
+const TURBO: u32 = 9
+const SCRUB: u32 = 10
+const SQUEAL: u32 = 11
+const GRAVEL: u32 = 12
+const STONES: u32 = 13
+const WET: u32 = 14
+const WIND: u32 = 15
+const TUNNEL: u32 = 16
+const BLOWOFF: u32 = 17
+const POPS: u32 = 18
+const CLUNK: u32 = 19
+const THUMP: u32 = 20
+const CRASH: u32 = 21
+const BEEP: u32 = 22
+const GO: u32 = 23
+const CHECKPOINT: u32 = 24
+const FINISH: u32 = 25
+const VOICES: u32 = 26
+const ENGINES: u32 = 9
+
+// What the mixer remembers between frames.
+const READY: u64 = 0
+const SPOOL: u64 = 1
+const POWER: u64 = 2
+const BAND: u64 = 3
+const CUT: u64 = 4
+const REST: u64 = 5
+const FADES: u64 = 8
+
+/// Engine cycles a second in each loop; the rpm it was made at is 120 times this.
+const CYCLES: [f32; 4] = [12.0, 20.0, 34.0, 58.0]
+/// The rpm midway between one loop and the next.
+const BETWEEN: [f32; 3] = [1859.0, 3129.0, 5328.0]
+
 pub fn sound_loop_list() -> Vec<bool> {
-    let loops: Vec<bool> = [true]
+    let loops: Vec<bool> = []
+    for id in 0..VOICES {
+        loops.push(id < BLOWOFF)
+    }
     loops
 }
 
-pub fn sound_samples(id: u32) -> Vec<f32> { simkit.engine_voice() }
+// ---- building blocks ----
+
+/// A ringing resonance run round a loop twice, so its end runs on into its start.
+fn ring(x: Vec<f32>, hz: f32, q: f32) -> Vec<f32> {
+    let w = simkit.TAU * hz / simkit.SOUND_RATE.to_f32()
+    let alpha = std.f32.sin(w) / (2.0 * q)
+    let b = alpha / (1.0 + alpha)
+    let a1 = -2.0 * std.f32.cos(w) / (1.0 + alpha)
+    let a2 = (1.0 - alpha) / (1.0 + alpha)
+    let n = x.len()
+    let out: Vec<f32> = []
+    let x1: f32 = 0.0
+    let x2: f32 = 0.0
+    let y1: f32 = 0.0
+    let y2: f32 = 0.0
+    for lap in 0..2 {
+        for i in 0..n {
+            let y = b * (x[i] - x2) - a1 * y1 - a2 * y2
+            x2 = x1
+            x1 = x[i]
+            y2 = y1
+            y1 = y
+            if lap == 1 {
+                out.push(y)
+            }
+        }
+    }
+    out
+}
+
+/// Take away what lies below `hz`, again round the loop.
+fn thin(mut x: Vec<f32>, hz: f32) {
+    let take = 1.0 - std.f32.exp(-simkit.TAU * hz / simkit.SOUND_RATE.to_f32())
+    let low: f32 = 0.0
+    for i in 0..x.len() {
+        low += (x[i] - low) * take
+    }
+    for i in 0..x.len() {
+        low += (x[i] - low) * take
+        x[i] = x[i] - low
+    }
+}
+
+/// Bring a loop to the loudness `rms`, rounding off any peak so none passes 0.8.
+fn level(mut v: Vec<f32>, rms: f32) {
+    simkit.centre(mut v)
+    let power: f32 = 0.000001
+    for s in v {
+        power += s * s
+    }
+    let k = rms / std.f32.sqrt(power / v.len().to_u32().to_f32()) / 0.8
+    for i in 0..v.len() {
+        let u = v[i] * k
+        v[i] = 0.8 * u / std.f32.sqrt(1.0 + u * u)
+    }
+    simkit.centre(mut v)
+}
+
+/// 0 to 1 over the first `rise` seconds and back to 0 over the last 30 ms.
+fn edges(t: f32, length: f32, rise: f32) -> f32 {
+    simkit.clampf(t / rise, 0.0, 1.0) * simkit.clampf((length - t) * 33.0, 0.0, 1.0)
+}
+
+// ---- the engine ----
+
+/// Four cylinders, not quite alike, each firing once a cycle into the exhaust and intake
+/// resonances. The unevenness puts the half orders between the firing notes.
+fn engine(cycle: f32, power: bool, seed: u32) -> Vec<f32> {
+    let air = simkit.band(0.5, 300.0, 3000.0, seed)
+    let strong: [f32; 4] = if power { [1.0, 0.86, 1.1, 0.92] } else { [1.0, 0.7, 1.15, 0.78] }
+    let late: [f32; 4] = [0.0, 0.007, -0.005, 0.004]
+    let uneven: f32 = if power { 1.0 } else { 2.5 }
+    let beat: Vec<f32> = []
+    let breath: Vec<f32> = []
+    for i in 0..air.len() {
+        let x = std.f32.rem_euclid(cycle * simkit.time_of(i), 1.0)
+        let p: f32 = 0.0
+        for k in 0..4 {
+            // How long since this cylinder fired, counted in firing gaps.
+            let since = std.f32.rem_euclid(x - k.to_u32().to_f32() * 0.25 - late[k] * uneven, 1.0) * 4.0
+            p += strong[k] * (std.f32.exp(-since * 6.0) - std.f32.exp(-since * 22.0))
+        }
+        beat.push(p)
+        breath.push(air[i] * p)
+    }
+    let pipe = ring(beat, 320.0, 3.0)
+    let intake = ring(beat, if power { 950.0 } else { 600.0 }, 2.5)
+    let bark = ring(beat, 2100.0, 2.0)
+    let v: Vec<f32> = []
+    for i in 0..beat.len() {
+        let x = if power {
+            0.35 * beat[i] + 2.0 * pipe[i] + 2.4 * intake[i] + 2.8 * bark[i] + 0.4 * breath[i]
+        } else {
+            0.3 * beat[i] + 2.0 * pipe[i] + 0.8 * intake[i] + 0.5 * breath[i]
+        }
+        v.push(x)
+    }
+    thin(mut v, 150.0)
+    level(mut v, if power { 0.3 } else { 0.22 })
+    v
+}
+
+/// The top loop chopped fourteen times a second: the rev limiter's stutter.
+fn limiter() -> Vec<f32> {
+    let v = engine(CYCLES[3], true, 4)
+    for i in 0..v.len() {
+        let x = std.f32.rem_euclid(14.0 * simkit.time_of(i), 1.0)
+        let open = simkit.clampf(x * 20.0, 0.0, 1.0) * simkit.clampf((0.62 - x) * 20.0, 0.0, 1.0)
+        v[i] = v[i] * (0.15 + 0.85 * open)
+    }
+    simkit.centre(mut v)
+    v
+}
+
+/// The same engine heard off close stone walls: two deep rings and a short slap.
+fn tunnel() -> Vec<f32> {
+    let dry = engine(CYCLES[2], true, 9)
+    let deep = ring(dry, 190.0, 7.0)
+    let boom = ring(dry, 430.0, 7.0)
+    let v: Vec<f32> = []
+    for i in 0..dry.len() {
+        v.push(deep[i] + boom[i])
+    }
+    let n = v.len()
+    let back = simkit.seconds(0.023)
+    for _ in 0..4 {
+        for i in 0..n {
+            v[i] = v[i] + 0.45 * v[(i + n - back) % n]
+        }
+    }
+    thin(mut v, 150.0)
+    level(mut v, 0.26)
+    v
+}
+
+// ---- turbo, tyres, road and air ----
+
+fn turbo() -> Vec<f32> {
+    let air = simkit.band(1.0, 1500.0, 3200.0, 15)
+    let v: Vec<f32> = []
+    for i in 0..air.len() {
+        let t = simkit.time_of(i)
+        v.push(simkit.wave(2200.0, t) + 0.2 * simkit.wave(3300.0, t) + 0.5 * air[i])
+    }
+    level(mut v, 0.22)
+    v
+}
+
+/// Rubber sliding but still gripping: a rough, low rub.
+fn scrub() -> Vec<f32> {
+    let v = simkit.band(1.0, 220.0, 1100.0, 21)
+    for i in 0..v.len() {
+        v[i] = v[i] * (1.0 + 0.5 * simkit.wave(31.0, simkit.time_of(i)))
+    }
+    level(mut v, 0.24)
+    v
+}
+
+/// Rubber let go: two wavering notes with overtones, all below 3 kHz.
+fn squeal() -> Vec<f32> {
+    let air = simkit.band(1.0, 600.0, 1600.0, 31)
+    let v: Vec<f32> = []
+    for i in 0..air.len() {
+        let t = simkit.time_of(i)
+        let waver = 5.0 * simkit.wave(7.0, t) + 2.0 * simkit.wave(13.0, t)
+        let x: f32 = 0.35 * air[i]
+        for k in 0..2 {
+            let hz: f32 = if k == 0 { 760.0 } else { 910.0 }
+            let p = std.f32.rem_euclid(hz * t, 1.0) * simkit.TAU + waver
+            x += std.f32.sin(p) + 0.35 * std.f32.sin(2.0 * p) + 0.12 * std.f32.sin(3.0 * p)
+        }
+        v.push(x)
+    }
+    level(mut v, 0.25)
+    v
+}
+
+/// Loose stones under the tyres: a lumpy roar.
+fn gravel() -> Vec<f32> {
+    let v = simkit.band(1.5, 140.0, 1900.0, 41)
+    let lumps = simkit.band(1.5, 8.0, 40.0, 42)
+    for i in 0..v.len() {
+        v[i] = v[i] * (0.8 + 0.7 * lumps[i])
+    }
+    level(mut v, 0.24)
+    v
+}
+
+/// Single stones flung into the arches.
+fn stones() -> Vec<f32> {
+    let n = simkit.seconds(1.5)
+    let v: Vec<f32> = []
+    for _ in 0..n {
+        v.push(0.0)
+    }
+    let rng = simkit.rng_seed(43)
+    for _ in 0..55 {
+        let at = (rng.unit() * n.to_u32().to_f32()).to_u32_sat().to_u64()
+        let hz = rng.range(800.0, 3200.0)
+        let fall = rng.range(180.0, 450.0)
+        let hit = rng.range(0.25, 1.0)
+        for j in 0..simkit.seconds(0.025) {
+            let t = simkit.time_of(j)
+            let env = simkit.clampf(t * 2000.0, 0.0, 1.0) * std.f32.exp(-t * fall) * simkit.clampf((0.025 - t) * 200.0, 0.0, 1.0)
+            let k = (at + j) % n
+            v[k] = v[k] + hit * env * simkit.wave(hz, t)
+        }
+    }
+    simkit.centre(mut v)
+    simkit.normalise(mut v)
+    v
+}
+
+fn wet() -> Vec<f32> {
+    let v = simkit.band(1.0, 1100.0, 3000.0, 51)
+    level(mut v, 0.2)
+    v
+}
+
+fn wind() -> Vec<f32> {
+    let v = simkit.band(2.0, 160.0, 900.0, 61)
+    for i in 0..v.len() {
+        let t = simkit.time_of(i)
+        v[i] = v[i] * (0.75 + 0.25 * simkit.wave(0.5, t) + 0.12 * simkit.wave(1.5, t))
+    }
+    level(mut v, 0.22)
+    v
+}
+
+// ---- one-shots ----
+
+/// The wastegate letting go on a lift: a fluttering "pshh-tu-tu".
+fn blowoff() -> Vec<f32> {
+    let v = simkit.band(0.45, 700.0, 2800.0, 71)
+    for i in 0..v.len() {
+        let t = simkit.time_of(i)
+        let flutter = 1.0 + 0.7 * simkit.wave(23.0, t) * simkit.clampf(t * 6.0, 0.0, 1.0)
+        v[i] = v[i] * flutter * std.f32.exp(-t * 7.0) * edges(t, 0.45, 0.005)
+    }
+    simkit.normalise(mut v)
+    v
+}
+
+/// Unburnt fuel going off in the exhaust: a ragged string of bangs.
+fn pops() -> Vec<f32> {
+    let crack = simkit.band(0.8, 200.0, 2600.0, 81)
+    let when: [f32; 5] = [0.0, 0.11, 0.19, 0.36, 0.55]
+    let hard: [f32; 5] = [1.0, 0.6, 0.85, 0.45, 0.3]
+    let v: Vec<f32> = []
+    for i in 0..crack.len() {
+        let t = simkit.time_of(i)
+        let x: f32 = 0.0
+        for k in 0..5 {
+            let d = t - when[k]
+            if d >= 0.0 {
+                let bang = crack[i] * std.f32.exp(-d * 70.0) + simkit.wave(150.0, d) * std.f32.exp(-d * 35.0) + 0.5 * simkit.wave(330.0, d) * std.f32.exp(-d * 45.0)
+                x += hard[k] * bang * simkit.clampf(d * 700.0, 0.0, 1.0)
+            }
+        }
+        v.push(x * edges(t, 0.8, 0.001))
+    }
+    simkit.normalise(mut v)
+    v
+}
+
+/// A knock of metal and body: `low` is the deep note, `ring_on` how long the panels sing,
+/// `rough` how much crunch.
+fn knock(length: f32, low: f32, ring_on: f32, rough: f32, seed: u32) -> Vec<f32> {
+    let grit = simkit.band(length, 250.0, 2800.0, seed)
+    let v: Vec<f32> = []
+    for i in 0..grit.len() {
+        let t = simkit.time_of(i)
+        let die = std.f32.exp(-t * 5.0 / length)
+        let deep = simkit.wave(low, t) * std.f32.exp(-t * 11.0) + simkit.wave(low * 2.3, t) * std.f32.exp(-t * 14.0)
+        let panel = simkit.wave(410.0, t) + 0.7 * simkit.wave(630.0, t) + 0.5 * simkit.wave(1130.0, t)
+        let crunch = grit[i] * die * (1.0 + 0.6 * simkit.wave(27.0, t))
+        v.push((deep + ring_on * panel * die * die + rough * crunch) * edges(t, length, 0.004))
+    }
+    simkit.centre(mut v)
+    simkit.normalise(mut v)
+    v
+}
+
+/// Up to four notes, each starting `gap` after the last and dying at `fall`.
+fn tune(hz: [f32; 4], count: u64, gap: f32, length: f32, fall: f32) -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..simkit.seconds(length) {
+        let t = simkit.time_of(i)
+        let x: f32 = 0.0
+        for k in 0..count {
+            let d = t - gap * k.to_u32().to_f32()
+            if d >= 0.0 {
+                let note = simkit.wave(hz[k], d) + 0.3 * simkit.wave(hz[k] * 2.0, d)
+                x += note * std.f32.exp(-d * fall) * simkit.clampf(d * 150.0, 0.0, 1.0)
+            }
+        }
+        v.push(x * edges(t, length, 0.004))
+    }
+    simkit.normalise(mut v)
+    v
+}
+
+pub fn sound_samples(id: u32) -> Vec<f32> {
+    if id < 4 { return engine(CYCLES[id.to_u64()], true, 1 + id) }
+    if id < 8 { return engine(CYCLES[(id - 4).to_u64()], false, 5 + id) }
+    if id == LIMITER { return limiter() }
+    if id == TURBO { return turbo() }
+    if id == SCRUB { return scrub() }
+    if id == SQUEAL { return squeal() }
+    if id == GRAVEL { return gravel() }
+    if id == STONES { return stones() }
+    if id == WET { return wet() }
+    if id == WIND { return wind() }
+    if id == TUNNEL { return tunnel() }
+    if id == BLOWOFF { return blowoff() }
+    if id == POPS { return pops() }
+    if id == CLUNK { return knock(0.16, 130.0, 0.5, 0.4, 91) }
+    if id == THUMP { return knock(0.45, 95.0, 0.4, 0.8, 92) }
+    if id == CRASH { return knock(1.0, 70.0, 0.35, 1.3, 93) }
+    if id == BEEP { return tune([660.0, 0.0, 0.0, 0.0], 1, 0.0, 0.2, 6.0) }
+    if id == GO { return tune([1320.0, 0.0, 0.0, 0.0], 1, 0.0, 0.6, 3.0) }
+    if id == CHECKPOINT { return tune([880.0, 1320.0, 0.0, 0.0], 2, 0.11, 0.5, 7.0) }
+    tune([523.0, 659.0, 784.0, 1047.0], 4, 0.15, 1.3, 3.5)
+}
+
+// ---- the mix ----
+
+/// Play a one-shot at `gain` if `now`. Its level is only set when it starts, so the
+/// frames that follow do not turn it down.
+fn fire(mut mix: simkit.Mixer, id: u32, now: bool, gain: f32) {
+    if now {
+        mix.voice(id, gain, 1.0)
+    }
+    mix.shot(id, now)
+}
 
 pub fn sound_frame(mut mix: simkit.Mixer, s: CarSound, dt: f32) {
-    mix.voice(0, 0.15, 0.4 + s.rpm / 4000.0)
+    let rpm = simkit.clampf(s.rpm, 700.0, 8000.0)
+    let gas = simkit.clampf(s.throttle, 0.0, 1.0)
+    let speed = simkit.clampf(s.speed, 0.0, 90.0)
+    let slip = simkit.clampf(s.slip, 0.0, 1.0)
+    let loose = simkit.clampf(s.gravel, 0.0, 1.0)
+    let damp = simkit.clampf(s.wet, 0.0, 1.0)
+    let walls = simkit.clampf(s.tunnel, 0.0, 1.0)
+
+    if mix.recall(READY) == 0.0 {
+        // The host fades a level in, so give every one-shot one before its first use.
+        for id in BLOWOFF..VOICES {
+            mix.voice(id, 0.25, 1.0)
+        }
+        mix.keep(READY, 1.0)
+    }
+
+    // On or off the throttle, and which of the four speeds, each with some give.
+    let was = mix.recall(POWER) > 0.5
+    let on = if gas > 0.45 { true } else if gas < 0.25 { false } else { was }
+    mix.keep(POWER, if on { 1.0 } else { 0.0 })
+    let band = simkit.clampf(mix.recall(BAND), 0.0, 3.0).to_u32_sat()
+    while band < 3 && rpm > BETWEEN[band.to_u64()] * 1.05 {
+        band += 1
+    }
+    while band > 0 && rpm < BETWEEN[(band - 1).to_u64()] * 0.95 {
+        band -= 1
+    }
+    mix.keep(BAND, band.to_f32())
+    let limited = rpm >= 7500.0 && gas > 0.6
+    let wanted = if limited { LIMITER } else if on { band } else { band + 4 }
+
+    // Fade towards the wanted loop at equal power.
+    let total: f32 = 0.000001
+    for k in 0..ENGINES {
+        let at = FADES + k.to_u64()
+        let step = dt / 0.1
+        let w = simkit.clampf(mix.recall(at) + if k == wanted { step } else { -step }, 0.0, 1.0)
+        mix.keep(at, w)
+        let g = std.f32.sin(w * 1.5707963)
+        total += g * g
+    }
+    let cut = if s.shift { 0.12 } else { mix.recall(CUT) }
+    mix.keep(CUT, std.f32.max(cut - dt, 0.0))
+    let engine_level = (0.23 + 0.3 * gas + 0.1 * rpm / 8000.0) * (if cut > 0.0 { 0.25 } else { 1.0 }) * (1.0 + 0.1 * walls)
+    for k in 0..ENGINES {
+        let g = std.f32.sin(mix.recall(FADES + k.to_u64()) * 1.5707963) / std.f32.sqrt(total)
+        let made_at = if k == LIMITER { 6960.0 } else { CYCLES[(k % 4).to_u64()] * 120.0 }
+        // Silent loops are pitched too, so the next one is already in tune.
+        mix.voice(k, g * engine_level, simkit.clampf(rpm / made_at, 0.1, 1.6))
+    }
+    mix.voice(TUNNEL, 0.45 * walls * engine_level, simkit.clampf(rpm / 4080.0, 0.2, 2.0))
+
+    // The turbo takes a moment to spin up, and less to slow.
+    let spool = mix.recall(SPOOL)
+    let boost = gas * simkit.clampf((rpm - 2000.0) / 3000.0, 0.0, 1.0)
+    let lag: f32 = if boost > spool { 2.2 } else { 5.0 }
+    mix.keep(SPOOL, simkit.smooth_to(spool, boost, lag, dt))
+    mix.voice(TURBO, 0.11 * spool * spool, 0.6 + 0.7 * spool)
+
+    // Lifting off, or changing up flat out, dumps the boost.
+    let rest = mix.recall(REST)
+    let lifted = was && !on && rest <= 0.0
+    let flat = s.shift && gas > 0.5
+    mix.keep(REST, if lifted { 0.4 } else { std.f32.max(rest - dt, 0.0) })
+    fire(mut mix, BLOWOFF, (lifted || flat) && spool > 0.3, 0.1 + 0.18 * spool)
+    fire(mut mix, POPS, lifted && rpm > 3800.0, 0.34)
+    fire(mut mix, CLUNK, s.shift, 0.3)
+
+    let rolling = simkit.clampf(speed / 8.0, 0.0, 1.0)
+    let sealed = 1.0 - loose
+    let sliding = simkit.clampf((slip - 0.35) / 0.4, 0.0, 1.0)
+    mix.voice(SCRUB, 0.26 * sealed * rolling * simkit.clampf(slip * 2.5, 0.0, 1.0) * (1.0 - 0.5 * damp), 0.85 + 0.25 * slip)
+    mix.voice(SQUEAL, 0.2 * sealed * rolling * sliding * (1.0 - 0.8 * damp), 0.9 + 0.2 * slip)
+    let fast = std.f32.sqrt(simkit.clampf(speed / 35.0, 0.0, 1.0))
+    mix.voice(GRAVEL, 0.3 * loose * fast * (1.0 + 0.35 * slip) * (1.0 + 0.3 * walls), 0.7 + speed / 80.0)
+    mix.voice(STONES, 0.2 * loose * simkit.clampf(speed / 20.0, 0.0, 1.0) * (0.6 + 0.6 * slip), 0.8 + speed / 100.0)
+    mix.voice(WET, 0.17 * damp * fast, 0.85 + speed / 200.0)
+    let rush = simkit.clampf(speed / 60.0, 0.0, 1.0)
+    mix.voice(WIND, 0.34 * rush * rush * (1.0 + 0.3 * walls), 0.8 + speed / 150.0)
+
+    let land = simkit.clampf(s.landing, 0.0, 1.0)
+    let smash = simkit.clampf(s.crash, 0.0, 1.0)
+    fire(mut mix, THUMP, land > 0.0, 0.2 + 0.3 * land)
+    fire(mut mix, CRASH, smash > 0.0, 0.2 + 0.3 * smash)
+    fire(mut mix, BEEP, s.countdown, 0.28)
+    fire(mut mix, GO, s.go, 0.32)
+    fire(mut mix, CHECKPOINT, s.checkpoint, 0.3)
+    fire(mut mix, FINISH, s.finish, 0.34)
 }
