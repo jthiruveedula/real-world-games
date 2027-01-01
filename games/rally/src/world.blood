@@ -634,12 +634,25 @@ fn World.opening_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
 }
 
 /// Out alongside the car, on toward its nose, and home. The front point stays just ahead of the
-/// doors, so the run home goes past the body and not over the roof.
+/// doors, so the run home goes past the body and not over the roof. A tall screen is narrow, so
+/// it stands further back to keep the whole car in.
 fn World.finish_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
     let side = w.open_side()
-    let flank = w.viewpoint(inp, -1.0, 4.6 * side, 1.1)
-    let front = w.viewpoint(inp, 1.8, 4.8 * side, 0.9)
+    let aspect = simkit.aspect_of(inp)
+    let back = if aspect < 1.0 { 0.8 / simkit.clampf(aspect, 0.46, 0.6) } else { 1.0 }
+    let flank = w.viewpoint(inp, -1.0 * back, 4.6 * side * back, 1.1)
+    let front = w.viewpoint(inp, 1.8 * back, 4.8 * side * back, 0.9)
     [simkit.live_point(), flank, front, simkit.live_point()]
+}
+
+/// The camera to draw with. On a tall screen the finish shot looks at the car's middle for as
+/// long as it is away from the chase view, or the tail leaves the picture on the way out.
+fn World.filmed(w: World, inp: simkit.Input, at: Pose) -> simkit.Camera {
+    let cam = w.shot.camera(w.camera(inp, at))
+    if simkit.aspect_of(inp) >= 1.0 || w.shot.holding() { return cam }
+    let pull = simkit.clampf(w.shot.offset().eye.len() * 0.5, 0.0, 1.0)
+    let middle = simkit.v3(at.x, at.y + 0.2, at.z)
+    simkit.Camera { eye: cam.eye, target: cam.target.add(middle.sub(cam.target).scale(pull)), fov: cam.fov }
 }
 
 /// True when a finger is down that was not there last frame.
@@ -1022,7 +1035,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let at = w.shown()
     let pos = simkit.v3(at.x, at.y, at.z)
     let live = w.camera(inp, at)
-    let cam = w.shot.camera(live)
+    let cam = w.filmed(inp, at)
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
