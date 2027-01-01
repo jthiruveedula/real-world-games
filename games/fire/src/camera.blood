@@ -33,7 +33,10 @@ fn seen_from(live: simkit.Camera, eye: simkit.V3, at: simkit.V3, zoom: f32) -> s
 pub fn opening_path(aspect: f32) -> [simkit.ShotPoint; 4] {
     let live = home(aspect)
     let wide = seen_from(live, simkit.v3(-30.0, 30.0, -68.0), simkit.v3(0.0, 2.0, -28.0), 0.08)
-    let front = seen_from(live, simkit.v3(-7.5, 3.6, -31.0), simkit.v3(0.0, 2.0, -42.0), 0.0)
+    // A tall screen is narrow, so it stands further back to keep the whole engine in.
+    let back: f32 = if aspect < 1.0 { 1.4 } else { 1.0 }
+    let face = simkit.v3(0.0, 2.0, -42.0)
+    let front = seen_from(live, face.add(simkit.v3(-7.5, 1.6, 11.0).scale(back)), face, 0.0)
     [wide, front, simkit.live_point(), simkit.live_point()]
 }
 
