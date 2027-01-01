@@ -23,7 +23,7 @@ Module size: **227.9 KB** (budget 300 KB).
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
-| Coast Rally | `games/rally/` | 258.1 KB | [docs/rally.md](docs/rally.md) |
+| Coast Rally | `games/rally/` | 258.5 KB | [docs/rally.md](docs/rally.md) |
 | Mountain Train | `games/train/` | 219.4 KB | [docs/train.md](docs/train.md) |
 | Harbour Pilot | `games/boat/` | 220.2 KB | [docs/boat.md](docs/boat.md) |
 | Farm Day | `games/tractor/` | 253.1 KB | [docs/tractor.md](docs/tractor.md) |
