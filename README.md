@@ -1,6 +1,6 @@
 # Real World Games
 
-Six gentle driving, sailing and flying games for children, playable at
+Seven gentle driving, sailing and flying games for children, playable at
 <https://jthiruveedula.github.io/real-world-games/>. Every push to `main` is tested,
 built and put online by `.github/workflows/deploy.yml`; `./site.sh` builds the same
 files into `_site/`. The first game, and the source of the shared kit, is Harbour Run.
@@ -29,6 +29,7 @@ shows the size of the module it actually loaded.
 | Farm Day | `games/tractor/` | 220.5 KB | [docs/tractor.md](docs/tractor.md) |
 | Little Airfield | `games/plane/` | 192.4 KB | [docs/plane.md](docs/plane.md) |
 | Rescue Day | `games/fire/` | 213.1 KB | [docs/fire.md](docs/fire.md) |
+| Rocket Day | `games/rocket/` | 127.3 KB | [docs/rocket.md](docs/rocket.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
@@ -87,7 +88,7 @@ windows.
 | --- | --- |
 | `kit/` | shared package `simkit`: maths, meshes, draw list, shaders, cameras, input, post-processing, fixed step, sky, light, shadow, rain, spray, glow, beam, sound helpers |
 | `games/harbour/` | Harbour Run: world, vehicle, city, traffic, water, sounds |
-| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/` | the five games listed above |
+| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/`, `rocket/` | the six games listed above |
 | `games/sample/` | the smallest game on the kit, to copy |
 | `host-shim/` | the page and the JavaScript host, shared by all games |
 
