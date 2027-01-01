@@ -1,0 +1,32 @@
+namespace simkit
+
+test "a stronger cue wins the frame and a drain uses it up" {
+    let h = haptics_new()
+    let out: [f32; 16] = [0.0; 16]
+    assert(h.drain(mut out) == 0)
+    h.thud()
+    h.tap()
+    assert(h.drain(mut out) == 1 && out[0] == 40.0)
+    h.tick(1.0)
+    assert(h.drain(mut out) == 0)
+    h.success()
+    assert(h.drain(mut out) == 5 && out[4] == 30.0)
+}
+
+test "rumble is spaced out and a stronger cue cuts through the gap" {
+    let h = haptics_new()
+    let out: [f32; 16] = [0.0; 16]
+    let sent: u32 = 0
+    for _ in 0..60 {
+        h.tick(0.016666667)
+        h.rumble()
+        sent += h.drain(mut out)
+    }
+    assert(sent >= 3 && sent <= 5)
+    h.thud()
+    assert(h.drain(mut out) == 1)
+    h.tap()
+    assert(h.drain(mut out) == 0)
+    h.success()
+    assert(h.drain(mut out) == 5)
+}
