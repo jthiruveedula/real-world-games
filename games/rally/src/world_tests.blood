@@ -1,0 +1,78 @@
+namespace rally
+
+/// A walled straight of one surface, the car pinned nose first against one side of
+/// it, then gas and full steering into that side held. side is 1 left, -1 right.
+fn pinned(surface: u32, side: f32) -> World {
+    let w = world_new(3)
+    w.place(300.0)
+    let from = w.node.to_u64()
+    let base = w.track.nodes[from]
+    let sh = std.f32.sin(base.heading)
+    let ch = std.f32.cos(base.heading)
+    for k in 0..200 {
+        let i = from + k - 20
+        let n = w.track.nodes[i]
+        // Straighten and level the stretch so only the barrier is under test.
+        let s = (k.to_u32().to_f32() - 20.0) * SPACING
+        n.x = base.x + sh * s
+        n.z = base.z + ch * s
+        n.y = base.y
+        n.heading = base.heading
+        n.curve = 0.0
+        n.surface = surface
+        n.left = 5.0
+        n.right = 5.0
+        n.left_kind = EDGE_WALL
+        n.right_kind = EDGE_WALL
+        w.track.nodes[i] = n
+    }
+    w.place(300.0)
+    w.state = RACE_RUN
+    let car = w.car
+    car.x += ch * side * 3.0
+    car.z -= sh * side * 3.0
+    car.yaw = base.heading + side * 1.2
+    w.car = car
+    w.asked = simkit.DriveInput { steer: side, throttle: 1.0, brake: 0.0, handbrake: false }
+    w
+}
+
+fn gets_away(surface: u32, side: f32) {
+    let w = pinned(surface, side)
+    let base = w.track.nodes[w.node.to_u64()]
+    let jump: f32 = 0.0
+    let spin: f32 = 0.0
+    for frame in 0..360 {
+        let was = w.car
+        w.physics(1.0 / 60.0)
+        let now = w.car
+        let dx = now.x - was.x
+        let dz = now.z - was.z
+        jump = std.f32.max(jump, std.f32.sqrt(dx * dx + dz * dz) - now.speed() / 60.0)
+        spin = std.f32.max(spin, std.f32.abs(simkit.wrap_angle(now.yaw - was.yaw)))
+        if frame >= 120 {
+            // Driving again two seconds in, and still driving after.
+            assert(now.forward_speed() > 4.0)
+        }
+    }
+    let along = (w.car.x - base.x) * std.f32.sin(base.heading) + (w.car.z - base.z) * std.f32.cos(base.heading)
+    assert(along > 25.0)
+    assert(jump < 0.15)
+    assert(spin < 0.1)
+}
+
+test "a car held against the left wall on tarmac drives away" {
+    gets_away(SURF_TARMAC, 1.0)
+}
+
+test "a car held against the right wall on tarmac drives away" {
+    gets_away(SURF_TARMAC, -1.0)
+}
+
+test "a car held against the left wall on gravel drives away" {
+    gets_away(SURF_GRAVEL, 1.0)
+}
+
+test "a car held against the right wall on gravel drives away" {
+    gets_away(SURF_GRAVEL, -1.0)
+}

@@ -1,0 +1,556 @@
+namespace rally
+
+// The car: a rigid body on four sprung wheels. Nothing here knows about the road;
+// the caller samples the ground under each wheel and passes it in.
+// Body axes: `a` forward, `b` to the left. Positive yaw and yaw rate turn left,
+// positive pitch is nose up, positive roll is right side down. Wheels are
+// front left, front right, rear left, rear right.
+
+/// Physics tick.
+pub const TICK: f32 = 0.0041666668
+pub const GRAVITY: f32 = 9.81
+pub const MASS: f32 = 1200.0
+const PITCH_INERTIA: f32 = 1500.0
+const ROLL_INERTIA: f32 = 520.0
+const YAW_INERTIA: f32 = 1650.0
+pub const FRONT_AXLE: f32 = 1.17
+pub const REAR_AXLE: f32 = 1.38
+pub const HALF_TRACK: f32 = 0.78
+pub const CG_HEIGHT: f32 = 0.48
+pub const WHEEL_RADIUS: f32 = 0.31
+const WHEEL_INERTIA: f32 = 1.25
+pub const TRAVEL: f32 = 0.2
+const SPRING_FRONT: f32 = 38000.0
+const SPRING_REAR: f32 = 34000.0
+const BUMP_DAMP: f32 = 3200.0
+const REBOUND_DAMP: f32 = 4200.0
+const ROLL_BAR_FRONT: f32 = 16000.0
+const ROLL_BAR_REAR: f32 = 11000.0
+const DRAG: f32 = 0.5
+const DOWNFORCE: f32 = 0.32
+const FINAL_DRIVE: f32 = 4.5
+const DRIVE_LOSS: f32 = 0.88
+pub const GEARS: i32 = 6
+pub const IDLE_RPM: f32 = 1100.0
+pub const LIMIT_RPM: f32 = 7600.0
+const SHIFT_UP_RPM: f32 = 7150.0
+pub const SHIFT_TIME: f32 = 0.18
+const BRAKE_FRONT: f32 = 1500.0
+const BRAKE_REAR: f32 = 900.0
+const HANDBRAKE: f32 = 1900.0
+const RPM_PER_RAD: f32 = 9.5493
+
+pub const SURF_TARMAC: u32 = 0
+pub const SURF_GRAVEL: u32 = 1
+pub const SURF_GRASS: u32 = 2
+pub const SURF_WET: u32 = 3
+pub const SURF_KERB: u32 = 4
+
+/// How a surface treats a tyre. `angle` and `ratio` are the slip at peak grip,
+/// `shape` sets how much is lost beyond it (more is a bigger fall-off).
+@derive(Copy)
+pub struct Surface {
+    grip: f32
+    angle: f32
+    ratio: f32
+    shape: f32
+    rough: f32
+    drag: f32
+}
+
+pub fn surface_of(id: u32) -> Surface {
+    if id == SURF_GRAVEL {
+        return Surface { grip: 0.8, angle: 0.25, ratio: 0.2, shape: 1.2, rough: 0.009, drag: 0.03 }
+    }
+    if id == SURF_GRASS {
+        return Surface { grip: 0.55, angle: 0.21, ratio: 0.17, shape: 1.3, rough: 0.018, drag: 0.08 }
+    }
+    if id == SURF_WET {
+        return Surface { grip: 0.82, angle: 0.12, ratio: 0.09, shape: 1.5, rough: 0.001, drag: 0.016 }
+    }
+    if id == SURF_KERB {
+        return Surface { grip: 0.95, angle: 0.14, ratio: 0.11, shape: 1.4, rough: 0.012, drag: 0.016 }
+    }
+    Surface { grip: 1.14, angle: 0.13, ratio: 0.1, shape: 1.45, rough: 0.0012, drag: 0.014 }
+}
+
+/// The ground under one wheel. `nx`/`nz` is the slope as rise per metre (gradient).
+@derive(Copy)
+pub struct Ground {
+    height: f32
+    gx: f32
+    gz: f32
+    surface: u32
+}
+
+pub fn flat(height: f32, surface: u32) -> Ground { Ground { height: height, gx: 0.0, gz: 0.0, surface: surface } }
+
+/// What the driver asks for. `steer` is +1 full left.
+@derive(Copy)
+pub struct Drive {
+    steer: f32
+    throttle: f32
+    brake: f32
+    handbrake: bool
+    abs: bool
+    traction: bool
+    stability: bool
+}
+
+pub fn coast() -> Drive { Drive { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false, abs: true, traction: true, stability: true } }
+
+@derive(Copy)
+pub struct Wheel {
+    press: f32
+    load: f32
+    omega: f32
+    turn: f32
+    slip: f32
+    slip_ratio: f32
+    slip_angle: f32
+    surface: u32
+    ground: f32
+    abs_cut: f32
+}
+
+fn wheel_new() -> Wheel { Wheel { press: 0.0, load: 0.0, omega: 0.0, turn: 0.0, slip: 0.0, slip_ratio: 0.0, slip_angle: 0.0, surface: 0, ground: 0.0, abs_cut: 1.0 } }
+
+@derive(Copy)
+pub struct Car {
+    x: f32
+    y: f32
+    z: f32
+    vx: f32
+    vy: f32
+    vz: f32
+    yaw: f32
+    yaw_rate: f32
+    pitch: f32
+    pitch_rate: f32
+    roll: f32
+    roll_rate: f32
+    gear: i32
+    rpm: f32
+    shifting: f32
+    steer: f32
+    wheels: [Wheel; 4]
+    air: f32
+    awd: bool
+    traction_cut: f32
+    loose: f32
+    accel_long: f32
+    accel_side: f32
+    // Events, set by the step that saw them and cleared by the reader.
+    shifted: bool
+    landing: f32
+    crash: f32
+    kerb_hit: bool
+    odometer: f32
+    slide_hold: f32
+}
+
+/// Forward and left on the ground plane.
+pub fn Car.ahead(c: Car) -> simkit.V3 { simkit.v3(std.f32.sin(c.yaw), 0.0, std.f32.cos(c.yaw)) }
+pub fn Car.leftward(c: Car) -> simkit.V3 { simkit.v3(std.f32.cos(c.yaw), 0.0, -std.f32.sin(c.yaw)) }
+/// Speed along the nose.
+pub fn Car.forward_speed(c: Car) -> f32 { c.vx * std.f32.sin(c.yaw) + c.vz * std.f32.cos(c.yaw) }
+pub fn Car.side_speed(c: Car) -> f32 { c.vx * std.f32.cos(c.yaw) - c.vz * std.f32.sin(c.yaw) }
+pub fn Car.speed(c: Car) -> f32 { std.f32.sqrt(c.vx * c.vx + c.vz * c.vz) }
+/// Angle between where the car points and where it goes; positive when it moves left.
+pub fn Car.sideslip(c: Car) -> f32 {
+    if c.speed() < 3.0 {
+        return 0.0
+    }
+    std.f32.atan2(c.side_speed(), std.f32.abs(c.forward_speed()))
+}
+
+pub fn axle_of(i: u64) -> f32 { if i < 2 { FRONT_AXLE } else { -REAR_AXLE } }
+pub fn side_of(i: u64) -> f32 { if i == 0 || i == 2 { HALF_TRACK } else { -HALF_TRACK } }
+
+/// Where wheel `i` stands on the map.
+pub fn Car.wheel_x(c: Car, i: u64) -> f32 { c.x + std.f32.sin(c.yaw) * axle_of(i) + std.f32.cos(c.yaw) * side_of(i) }
+pub fn Car.wheel_z(c: Car, i: u64) -> f32 { c.z + std.f32.cos(c.yaw) * axle_of(i) - std.f32.sin(c.yaw) * side_of(i) }
+
+fn static_load(i: u64) -> f32 {
+    let lever = if i < 2 { REAR_AXLE } else { FRONT_AXLE }
+    MASS * GRAVITY * 0.5 * lever / (FRONT_AXLE + REAR_AXLE)
+}
+
+fn spring_of(i: u64) -> f32 { if i < 2 { SPRING_FRONT } else { SPRING_REAR } }
+
+/// A car settled and still on flat ground of the given height.
+pub fn car_at(x: f32, height: f32, z: f32, yaw: f32) -> Car {
+    let w: [Wheel; 4] = [wheel_new(), wheel_new(), wheel_new(), wheel_new()]
+    for i in 0..4 {
+        w[i].press = static_load(i) / spring_of(i)
+        w[i].load = static_load(i)
+        w[i].ground = height
+    }
+    Car { x: x, y: height + CG_HEIGHT, z: z, vx: 0.0, vy: 0.0, vz: 0.0, yaw: yaw, yaw_rate: 0.0, pitch: 0.0, pitch_rate: 0.0, roll: 0.0, roll_rate: 0.0, gear: 1, rpm: IDLE_RPM, shifting: 0.0, steer: 0.0, wheels: w, air: 0.0, awd: true, traction_cut: 1.0, loose: 0.0, accel_long: 0.0, accel_side: 0.0, shifted: false, landing: 0.0, crash: 0.0, kerb_hit: false, odometer: 0.0, slide_hold: 0.0 }
+}
+
+pub fn gear_ratio(gear: i32) -> f32 {
+    if gear < 0 { return -3.4 }
+    if gear <= 1 { return 3.2 }
+    if gear == 2 { return 2.2 }
+    if gear == 3 { return 1.67 }
+    if gear == 4 { return 1.33 }
+    if gear == 5 { return 1.09 }
+    0.9
+}
+
+/// Crank torque at full throttle, in newton metres.
+pub fn engine_torque(rpm: f32) -> f32 {
+    let t: [f32; 8] = [180.0, 190.0, 245.0, 300.0, 335.0, 330.0, 296.0, 255.0]
+    let at = simkit.clampf(rpm / 1000.0, 0.0, 7.0)
+    let i = std.num.min(at.to_u32_sat(), 6).to_u64()
+    simkit.lerpf(t[i], t[i + 1], at - i.to_f32())
+}
+
+/// Share of peak grip at a combined slip, where 1 is the peak.
+pub fn grip_curve(slip: f32, shape: f32) -> f32 {
+    let b = std.f32.tan(1.5707964 / shape)
+    std.f32.sin(shape * std.f32.atan(b * slip))
+}
+
+/// Tyre force in the wheel's own axes: (along, across, combined slip).
+fn tyre(s: Surface, load: f32, ratio: f32, angle: f32) -> simkit.V3 {
+    let nx = ratio / s.ratio
+    let ny = angle / s.angle
+    let n = std.f32.sqrt(nx * nx + ny * ny)
+    if n < 0.000001 {
+        return simkit.v3(0.0, 0.0, 0.0)
+    }
+    // Grip per newton falls a little as a tyre is loaded harder.
+    let mu = s.grip * simkit.clampf(1.0 - 0.07 * (load / 3000.0 - 1.0), 0.75, 1.1)
+    let f = mu * load * grip_curve(n, s.shape)
+    simkit.v3(f * nx / n, -f * ny / n, n)
+}
+
+/// Ripples in the surface, fixed to the ground.
+pub fn ripple(x: f32, z: f32, rough: f32) -> f32 {
+    rough * (std.f32.sin(x * 5.1 + z * 1.3) * std.f32.sin(z * 4.3 - x * 2.1) + 0.5 * std.f32.sin(x * 11.0 - z * 9.0))
+}
+
+fn toward(value: f32, target: f32, step: f32) -> f32 {
+    if value < target { std.f32.min(value + step, target) } else { std.f32.max(value - step, target) }
+}
+
+/// The most front-wheel angle that is any use at this speed.
+pub fn steer_limit(u: f32) -> f32 { std.f32.min(0.56, 2.55 * 12.5 / std.f32.max(u * u, 1.0) + 0.055) }
+
+/// Move the front wheels towards what the driver asks, gently at speed and quicker
+/// back towards straight.
+fn Car.turn_wheels(mut c: Car, d: Drive, dt: f32) {
+    let u = std.f32.abs(c.forward_speed())
+    let slide = c.sideslip()
+    let limit = steer_limit(u)
+    // Steering into a slide may use as much lock as the slide needs.
+    if d.steer * slide > 0.0 {
+        limit = std.f32.min(0.56, limit + std.f32.abs(slide))
+    }
+    let want = d.steer * limit
+    if d.stability && c.forward_speed() > 5.0 {
+        want += simkit.clampf(slide * 0.45, -0.25, 0.25)
+    }
+    want = simkit.clampf(want, -0.56, 0.56)
+    let quick = if std.f32.abs(want) < std.f32.abs(c.steer) || want * c.steer < 0.0 { 2.8 } else { 2.1 / (1.0 + u * 0.035) }
+    c.steer = toward(c.steer, want, quick * dt)
+}
+
+fn Car.wheel_speed(c: Car) -> f32 {
+    let front = (c.wheels[0].omega + c.wheels[1].omega) * 0.5
+    let rear = (c.wheels[2].omega + c.wheels[3].omega) * 0.5
+    if c.awd { (front + rear) * 0.5 } else { rear }
+}
+
+/// Pick a gear, run the engine and return the torque at the wheels, both axles together.
+fn Car.engine(mut c: Car, throttle: f32, dt: f32) -> f32 {
+    let ratio = gear_ratio(c.gear) * FINAL_DRIVE
+    let coupled = std.f32.abs(c.wheel_speed() * ratio) * RPM_PER_RAD
+    let road = std.f32.abs(c.forward_speed() / WHEEL_RADIUS * ratio) * RPM_PER_RAD
+    c.shifting = std.f32.max(c.shifting - dt, 0.0)
+    if c.shifting == 0.0 && c.gear > 0 && c.air == 0.0 {
+        if road > SHIFT_UP_RPM && c.gear < GEARS && throttle > 0.1 {
+            c.gear += 1
+            c.shifting = SHIFT_TIME
+            c.shifted = true
+        } else if c.gear > 1 {
+            let lower = road * gear_ratio(c.gear - 1) / gear_ratio(c.gear)
+            if lower < (if throttle > 0.7 { 6100.0 } else { 5300.0 }) {
+                c.gear -= 1
+                c.shifting = SHIFT_TIME
+                c.shifted = true
+            }
+        }
+    }
+    // The clutch slips while the wheels are slower than the engine wants to be.
+    let floor = IDLE_RPM + throttle * 3200.0
+    let want = std.f32.max(coupled, floor)
+    let settle = if c.shifting > 0.0 { 12.0 } else { 30.0 }
+    c.rpm = std.f32.min(simkit.smooth_to(c.rpm, want, settle, dt), LIMIT_RPM + 150.0)
+    if c.shifting > 0.0 {
+        return 0.0
+    }
+    let torque = if coupled >= LIMIT_RPM { 0.0 } else { engine_torque(c.rpm) * throttle }
+    let drag = if coupled > IDLE_RPM + 200.0 { (18.0 + coupled * 0.009) * (1.0 - throttle) } else { 0.0 }
+    let turning = simkit.clampf(c.wheel_speed(), -1.0, 1.0) * simkit.clampf(ratio, -1.0, 1.0)
+    (torque * DRIVE_LOSS - drag * turning) * ratio
+}
+
+/// One tick. `ground[i]` is the road under wheel `i`.
+pub fn Car.step(mut c: Car, d: Drive, ground: [Ground; 4]) {
+    let dt = TICK
+    c.turn_wheels(d, dt)
+    let u = c.forward_speed()
+    let v = c.side_speed()
+
+    // Brake held at a standstill selects reverse, and then the pedals swap.
+    if c.gear > 0 && d.brake > 0.5 && d.throttle < 0.1 && u < 0.6 {
+        c.gear = -1
+    } else if c.gear < 0 && d.throttle > 0.5 && u > -0.6 {
+        c.gear = 1
+    }
+    let gas = if c.gear < 0 { d.brake } else { d.throttle }
+    let pedal = if c.gear < 0 { d.throttle } else { d.brake }
+
+    let spinning: f32 = 0.0
+    for i in 0..4 {
+        if c.awd || i > 1 {
+            spinning = std.f32.max(spinning, c.wheels[i].slip_ratio * (if c.gear < 0 { -1.0 } else { 1.0 }))
+        }
+    }
+    if d.traction && spinning > 0.16 {
+        c.traction_cut = std.f32.max(c.traction_cut - dt * 7.0, 0.25)
+    } else {
+        c.traction_cut = std.f32.min(c.traction_cut + dt * 4.0, 1.0)
+    }
+    let reverse_limit = if c.gear < 0 && u < -11.0 { 0.0 } else { 1.0 }
+    let total = c.engine(gas * reverse_limit, dt) * (if d.traction { c.traction_cut } else { 1.0 })
+
+    let front_share: f32 = if c.awd { 0.45 } else { 0.0 }
+    let wheel_torque: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let front_lock = simkit.clampf((c.wheels[1].omega - c.wheels[0].omega) * 45.0, -500.0, 500.0)
+    let rear_lock = simkit.clampf((c.wheels[3].omega - c.wheels[2].omega) * 70.0, -900.0, 900.0)
+    wheel_torque[0] = total * front_share * 0.5 + (if c.awd { front_lock } else { 0.0 })
+    wheel_torque[1] = total * front_share * 0.5 - (if c.awd { front_lock } else { 0.0 })
+    wheel_torque[2] = total * (1.0 - front_share) * 0.5 + rear_lock
+    wheel_torque[3] = total * (1.0 - front_share) * 0.5 - rear_lock
+    if d.handbrake {
+        // The centre clutch opens so the fronts keep turning.
+        wheel_torque[2] = 0.0
+        wheel_torque[3] = 0.0
+    }
+
+    // Suspension: how far each spring is pressed, and what it pushes with.
+    let sp = std.f32.sin(c.pitch)
+    let sr = std.f32.sin(c.roll)
+    let press: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    let loads: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for i in 0..4 {
+        let s = surface_of(ground[i].surface)
+        let floor = ground[i].height + ripple(c.wheel_x(i), c.wheel_z(i), s.rough * simkit.clampf(c.speed() * 0.2, 0.0, 1.0))
+        let mount = c.y + axle_of(i) * sp + side_of(i) * sr
+        press[i] = std.f32.max(static_load(i) / spring_of(i) + floor + CG_HEIGHT - mount, 0.0)
+    }
+    for i in 0..4 {
+        let rate = simkit.clampf((press[i] - c.wheels[i].press) / dt, -2.5, 2.5)
+        let f: f32 = 0.0
+        if press[i] > 0.0 {
+            let other = if i == 0 { 1 } else if i == 1 { 0 } else if i == 2 { 3 } else { 2 }
+            let bar = if i < 2 { ROLL_BAR_FRONT } else { ROLL_BAR_REAR }
+            f = spring_of(i) * press[i] + (if rate > 0.0 { BUMP_DAMP } else { REBOUND_DAMP }) * rate + bar * (press[i] - press[other])
+            if press[i] > TRAVEL {
+                f += (press[i] - TRAVEL) * 220000.0
+            }
+        }
+        loads[i] = simkit.clampf(f, 0.0, 22000.0)
+    }
+
+    let force_a: f32 = 0.0
+    let force_b: f32 = 0.0
+    let yaw_torque: f32 = 0.0
+    let lift: f32 = 0.0
+    let pitch_torque: f32 = 0.0
+    let roll_torque: f32 = 0.0
+    let slope_x: f32 = 0.0
+    let slope_z: f32 = 0.0
+    let drag_roll: f32 = 0.0
+    let loose: f32 = 0.0
+    let kerbed = false
+    for i in 0..4 {
+        let w = c.wheels[i]
+        let s = surface_of(ground[i].surface)
+        let load = loads[i]
+        let a = axle_of(i)
+        let b = side_of(i)
+        let angle = if i < 2 { c.steer } else { 0.0 }
+        let cd = std.f32.cos(angle)
+        let sd = std.f32.sin(angle)
+        let ua = u - c.yaw_rate * b
+        let ub = v + c.yaw_rate * a
+        let along = ua * cd + ub * sd
+        let across = ub * cd - ua * sd
+        let base = std.f32.max(std.f32.abs(along), 3.0)
+        let slide = std.f32.atan(across / base)
+
+        // Wheel spin, solved implicitly because a gripping tyre is very stiff.
+        let ratio = (w.omega * WHEEL_RADIUS - along) / base
+        let now = tyre(s, load, ratio, slide)
+        let stiff = if now.z < 1.0 { s.grip * load * 2.2 / (s.ratio * base) } else { 0.0 }
+        let give = 1.0 + dt * WHEEL_RADIUS * WHEEL_RADIUS * stiff / WHEEL_INERTIA
+        let omega = w.omega + dt * (wheel_torque[i] - now.x * WHEEL_RADIUS) / (WHEEL_INERTIA * give)
+        let brake = pedal * (if i < 2 { BRAKE_FRONT } else { BRAKE_REAR })
+        let cut = w.abs_cut
+        if d.abs && brake > 0.0 && std.f32.abs(along) > 3.0 && ratio * simkit.clampf(along, -1.0, 1.0) < -s.ratio * 1.1 {
+            cut = std.f32.max(cut - dt * 14.0, 0.2)
+        } else {
+            cut = std.f32.min(cut + dt * 5.0, 1.0)
+        }
+        brake *= if d.abs { cut } else { 1.0 }
+        if d.handbrake && i > 1 {
+            brake += HANDBRAKE
+        }
+        let stop = dt * brake / (WHEEL_INERTIA * give)
+        omega = if std.f32.abs(omega) <= stop { 0.0 } else if omega > 0.0 { omega - stop } else { omega + stop }
+
+        let after = (omega * WHEEL_RADIUS - along) / base
+        let force = tyre(s, load, after, slide)
+        let fa = force.x * cd - force.y * sd
+        let fb = force.x * sd + force.y * cd
+        force_a += fa
+        force_b += fb
+        yaw_torque += a * fb - b * fa
+        lift += load
+        // The springs' push turns the body one way, the tyres' push at road level the other.
+        pitch_torque += load * a + fa * CG_HEIGHT * 0.8
+        roll_torque += load * b + fb * CG_HEIGHT * 0.8
+        slope_x -= load * ground[i].gx
+        slope_z -= load * ground[i].gz
+        drag_roll += s.drag * load
+        if ground[i].surface == SURF_GRAVEL || ground[i].surface == SURF_GRASS {
+            loose += 0.25
+        }
+        if ground[i].surface == SURF_KERB && w.surface != SURF_KERB && c.speed() > 5.0 {
+            kerbed = true
+        }
+
+        let moving = load > 50.0 && c.speed() > 2.0
+        c.wheels[i].omega = simkit.clampf(omega, -260.0, 260.0)
+        c.wheels[i].turn = std.f32.rem_euclid(w.turn + omega * dt, 6.2831855)
+        c.wheels[i].load = load
+        c.wheels[i].press = press[i]
+        c.wheels[i].ground = ground[i].height
+        c.wheels[i].surface = ground[i].surface
+        c.wheels[i].slip_ratio = after
+        c.wheels[i].slip_angle = slide
+        c.wheels[i].abs_cut = cut
+        c.wheels[i].slip = if moving { force.z } else if load > 50.0 { std.f32.abs(omega * WHEEL_RADIUS - along) * 0.4 } else { 0.0 }
+    }
+    c.loose = loose
+    if kerbed {
+        c.kerb_hit = true
+    }
+
+    // Help the driver: rein in yaw that the front wheels did not ask for.
+    c.slide_hold = if d.handbrake { 0.9 } else { std.f32.max(c.slide_hold - dt, 0.0) }
+    if d.stability && c.slide_hold == 0.0 && u > 8.0 && lift > 1000.0 {
+        let most = 1.15 * GRAVITY / u
+        let asked = simkit.clampf(u * std.f32.tan(c.steer) / ((FRONT_AXLE + REAR_AXLE) * (1.0 + u * u * 0.0022)), -most, most)
+        let extra = c.yaw_rate - asked
+        let slack: f32 = 0.22
+        if std.f32.abs(extra) > slack {
+            let over = extra - (if extra > 0.0 { slack } else { -slack })
+            yaw_torque -= simkit.clampf(over * 5200.0, -4200.0, 4200.0)
+        }
+        let beta = c.sideslip()
+        if std.f32.abs(beta) > 0.3 {
+            yaw_torque += simkit.clampf((beta - (if beta > 0.0 { 0.3 } else { -0.3 })) * 7000.0, -4000.0, 4000.0)
+        }
+    }
+
+    // Air: drag against the motion, and a little push into the road.
+    let speed = c.speed()
+    lift -= DOWNFORCE * u * u
+    let rolling = drag_roll * simkit.clampf(speed * 2.0, 0.0, 1.0)
+    let back = if speed > 0.01 { (DRAG * speed * speed + rolling) / speed } else { 0.0 }
+
+    let f = c.ahead()
+    let l = c.leftward()
+    let ax = (f.x * force_a + l.x * force_b + slope_x - c.vx * back) / MASS
+    let az = (f.z * force_a + l.z * force_b + slope_z - c.vz * back) / MASS
+    c.accel_long = simkit.smooth_to(c.accel_long, ax * f.x + az * f.z, 12.0, dt)
+    c.accel_side = simkit.smooth_to(c.accel_side, ax * l.x + az * l.z, 12.0, dt)
+    c.vx += ax * dt
+    c.vz += az * dt
+    c.vy += (lift / MASS - GRAVITY) * dt
+    c.yaw_rate += yaw_torque / YAW_INERTIA * dt
+    let grounded = loads[0] + loads[1] + loads[2] + loads[3] > 100.0
+    c.pitch_rate += (pitch_torque / PITCH_INERTIA) * dt
+    c.roll_rate += (roll_torque / ROLL_INERTIA) * dt
+    if !grounded {
+        c.pitch_rate *= 1.0 - dt * 0.8
+        c.roll_rate *= 1.0 - dt * 1.5
+    }
+
+    // Standing still with no pedal or with the brake on, the car stays put.
+    let gentle = std.f32.abs(slope_x) + std.f32.abs(slope_z) < MASS * GRAVITY * 0.05
+    let holding = d.handbrake || pedal > 0.05 || (gas < 0.05 && gentle)
+    if grounded && holding && std.f32.abs(c.vx) + std.f32.abs(c.vz) < (if pedal > 0.05 || d.handbrake { 0.5 } else { 0.25 }) {
+        c.vx = 0.0
+        c.vz = 0.0
+        c.yaw_rate = 0.0
+        for i in 0..4 {
+            c.wheels[i].omega = 0.0
+        }
+    }
+
+    c.x += c.vx * dt
+    c.y += c.vy * dt
+    c.z += c.vz * dt
+    c.yaw = simkit.wrap_angle(c.yaw + c.yaw_rate * dt)
+    c.pitch = simkit.clampf(c.pitch + c.pitch_rate * dt, -0.6, 0.6)
+    c.roll = simkit.clampf(c.roll + c.roll_rate * dt, -0.6, 0.6)
+    c.odometer += std.f32.abs(u) * dt
+
+    // The floor pan cannot pass through the road.
+    let under = (ground[0].height + ground[1].height + ground[2].height + ground[3].height) * 0.25 + CG_HEIGHT - 0.24
+    if c.y < under {
+        c.y = under
+        c.vy = std.f32.max(c.vy, 0.0)
+    }
+
+    if !grounded {
+        c.air += dt
+    } else {
+        if c.air > 0.15 {
+            let hit = simkit.clampf((0.0 - c.vy) / 6.0 + c.air * 0.4, 0.1, 1.0)
+            c.landing = std.f32.max(c.landing, hit)
+        }
+        c.air = 0.0
+    }
+}
+
+/// A knock from something solid: push the car out along (nx, nz) by `depth` and
+/// take away the speed into it. `px`/`pz` is the contact point on the map.
+pub fn Car.hit(mut c: Car, nx: f32, nz: f32, depth: f32, px: f32, pz: f32) {
+    c.x += nx * depth
+    c.z += nz * depth
+    let rx = px - c.x
+    let rz = pz - c.z
+    let into = (c.vx + c.yaw_rate * rz) * nx + (c.vz - c.yaw_rate * rx) * nz
+    if into >= 0.0 {
+        return
+    }
+    // A share of one impulse goes to turning the car: the lever about the vertical.
+    let lever = rz * nx - rx * nz
+    let push = -into * 1.2 / (1.0 / MASS + lever * lever / YAW_INERTIA)
+    let tx = 0.0 - nz
+    let tz = nx
+    let along = c.vx * tx + c.vz * tz
+    let rub = simkit.clampf(along, -0.18 * push / MASS, 0.18 * push / MASS)
+    c.vx += nx * push / MASS - tx * rub
+    c.vz += nz * push / MASS - tz * rub
+    c.yaw_rate = simkit.clampf(c.yaw_rate + lever * push / YAW_INERTIA * 0.6, -3.0, 3.0)
+    c.crash = std.f32.max(c.crash, simkit.clampf(-into / 12.0, 0.0, 1.0))
+}

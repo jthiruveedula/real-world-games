@@ -12,6 +12,7 @@ pub struct Mixer {
     levels: Vec<f32>
     starts: Vec<bool>
     held: Vec<bool>
+    notes: [f32; 20]
 }
 
 /// `loops` is the list the game also gives `sound_info`: true for a voice that loops.
@@ -25,7 +26,15 @@ pub fn mixer_new(move loops: Vec<bool>) -> Mixer {
         starts.push(false)
         held.push(false)
     }
-    Mixer { muted: false, was_key: false, loops: move loops, levels: move levels, starts: move starts, held: move held }
+    Mixer { muted: false, was_key: false, loops: move loops, levels: move levels, starts: move starts, held: move held, notes: [0.0; 20] }
+}
+
+/// A few numbers a game's sound code can carry from frame to frame (a turbo spooling
+/// up, which engine loop is playing), so it needs no state of its own. All start at zero.
+pub fn Mixer.recall(m: Mixer, slot: u64) -> f32 { m.notes[slot] }
+
+pub fn Mixer.keep(mut m: Mixer, slot: u64, value: f32) {
+    m.notes[slot] = value
 }
 
 /// Toggle mute on the press of the mute key.

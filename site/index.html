@@ -20,10 +20,10 @@ h1 { margin: 0; font-size: clamp(1.75rem, 4.2vw, 2.75rem); line-height: 1.05; fo
 header p { margin: 0.15rem 0 0; color: var(--soft); }
 .back { display: inline-flex; align-items: center; min-height: 3.75rem; padding: 0 1.25rem; border: 2px solid #fff7ea47; border-radius: 2rem; color: var(--paper); text-decoration: none; font-weight: 700; white-space: nowrap; }
 ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.75rem; grid-template-columns: minmax(0, 1fr); }
-@media (min-width: 560px) { ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } li:first-child { grid-column: span 2; } }
+@media (min-width: 560px) { ul { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 900px) { ul { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 /* A phone on its side: three across, so a whole card fits the short screen. */
-@media (min-width: 560px) and (max-height: 500px) { ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } li:first-child { grid-column: auto; } }
+@media (min-width: 560px) and (max-height: 500px) { ul { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 li a { position: relative; display: flex; flex-direction: column; height: 100%; overflow: hidden; border-radius: 1.1rem; background: var(--card); color: inherit; text-decoration: none; box-shadow: 0 4px 0 #0c0614; }
 .shot { display: block; position: relative; flex: 1 0 auto; aspect-ratio: 11 / 6; overflow: hidden; }
 /* Short tablet screens: a little less picture, so the second row shows its names. */
@@ -46,11 +46,12 @@ a:focus-visible { outline: 4px solid var(--sun); outline-offset: 3px; }
   <header>
     <div>
       <h1>Real World Games</h1>
-      <p>Pick something to drive or fly. Nobody loses and nothing is timed.</p>
+      <p>Pick something to drive or fly. Nobody loses.</p>
     </div>
     <a class="back" href="../kids-memory-games/">Back to all the games</a>
   </header>
   <ul>
+    <li><a href="rally/"><span class="shot"><img src="rally.jpg" width="704" height="384" alt=""></span><span class="words"><strong>Coast Rally</strong><span>Race a rally car down the coast road and chase your best time.</span></span></a></li>
     <li><a href="train/"><span class="shot"><img src="train.jpg" width="704" height="384" alt=""></span><span class="words"><strong>Mountain Train</strong><span>Collect wagons, set the points and stop at the right platform.</span></span></a></li>
     <li><a href="boat/"><span class="shot"><img src="boat.jpg" width="704" height="384" alt=""></span><span class="words"><strong>Harbour Pilot</strong><span>Carry passengers over the waves and tow a ship to the dock.</span></span></a></li>
     <li><a href="tractor/"><span class="shot"><img src="tractor.jpg" width="704" height="384" alt=""></span><span class="words"><strong>Farm Day</strong><span>Plough, sow, watch it grow and bring in the harvest.</span></span></a></li>
