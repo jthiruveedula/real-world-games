@@ -129,6 +129,10 @@ pub struct World {
     sound: CarSound
     drawn: u64
     rng: simkit.Rng
+    /// Road dust on the paint, 0 to 1, and the frame time smoothed to spot a weak device.
+    dirt: f32
+    pace_dt: f32
+    plain: bool
 }
 
 const MESH_BODY_AT: u32 = 0
@@ -139,8 +143,10 @@ const MESH_MARK_AT: u32 = 4
 const MESH_SCREEN_AT: u32 = 5
 const MESH_DISC_AT: u32 = 6
 const MESH_ARROW_AT: u32 = 7
+const MESH_SHAPE_AT: u32 = 8
+const MESH_CONTACT_AT: u32 = 9
 /// The stage's own meshes follow these.
-const MESH_STAGE_AT: u32 = 8
+const MESH_STAGE_AT: u32 = 10
 
 fn quiet_sound() -> CarSound {
     CarSound { rpm: 1100.0, throttle: 0.0, speed: 0.0, slip: 0.0, gravel: 0.0, wet: 0.0, shift: false, landing: 0.0, crash: 0.0, tunnel: 0.0, countdown: false, go: false, checkpoint: false, finish: false }
@@ -166,6 +172,8 @@ pub fn world_new(seed: u32) -> World {
     meshes.push(simkit.screen_mesh())
     meshes.push(simkit.disc_mesh())
     meshes.push(pace_arrow())
+    meshes.push(wheel_shape_mesh())
+    meshes.push(contact_mesh())
     let centre: Vec<simkit.V3> = []
     let radius: Vec<f32> = []
     for i in 0..scene.meshes.len() {
@@ -190,7 +198,7 @@ pub fn world_new(seed: u32) -> World {
     }
     let first = track.nodes[start.to_u64()]
     let car = car_at(first.x, first.y, first.z, first.heading)
-    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7) }
+    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7), dirt: 0.0, pace_dt: 0.0166, plain: false }
     w.restart()
     w
 }
@@ -227,6 +235,7 @@ fn World.place(mut w: World, along: f32) {
 }
 
 fn World.restart(mut w: World) {
+    w.dirt = 0.0
     w.place(START_AT)
     w.state = RACE_READY
     w.race = 0.0
@@ -586,6 +595,12 @@ fn World.fresh_finger(mut w: World, inp: simkit.Input) -> bool {
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = simkit.clampf(inp.dt, 0.0, 0.1)
     w.time += dt
+    // Once a device has proved slow, the costly parts of the shaders stay off.
+    w.pace_dt = simkit.lerpf(w.pace_dt, dt, 0.02)
+    if w.time > 4.0 && w.pace_dt > 0.025 {
+        w.plain = true
+    }
+    w.dirt = std.f32.min(w.dirt + dt * w.sound.gravel * std.f32.abs(w.car.speed()) * 0.002, 1.0)
     w.sound = quiet_sound()
     w.buzz.tick(dt)
     let all = pads()
@@ -813,7 +828,7 @@ fn World.stage(mut w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, 
     w.drawn += w.tri(id)
 }
 
-fn World.draw_wheels(mut w: World, mut d: simkit.Draw, mut out: [f32], at: Pose) {
+fn World.draw_wheels(mut w: World, mut d: simkit.Draw, mut out: [f32], at: Pose, id: u32) {
     let c = w.car
     let a = axes_of(at.yaw, at.pitch, at.roll)
     let pos = simkit.v3(at.x, at.y, at.z)
@@ -828,8 +843,8 @@ fn World.draw_wheels(mut w: World, mut d: simkit.Draw, mut out: [f32], at: Pose)
         let up = s.up.scale(ct).add(s.ahead.scale(st))
         let ahead = s.ahead.scale(ct).sub(s.up.scale(st))
         d.matrix(mut out, simkit.U_MODEL, simkit.m4_basis(s.left, up, ahead, simkit.v3(mount.x, y, mount.z)))
-        d.mesh(mut out, MESH_WHEEL_AT)
-        w.drawn += w.tri(MESH_WHEEL_AT)
+        d.mesh(mut out, id)
+        w.drawn += w.tri(id)
     }
 }
 
@@ -922,28 +937,40 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     }
     d.matrix(mut out, simkit.U_MODEL, body)
     d.mesh(mut out, MESH_BODY_AT)
-    w.draw_wheels(mut d, mut out, at)
+    w.draw_wheels(mut d, mut out, at, MESH_SHAPE_AT)
 
     simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, 0.0)
     simkit.scene_pass(mut d, mut out, inp, 0.0)
     d.matrix(mut out, simkit.U_VP, vp)
     d.vec3(mut out, simkit.U_CAM, cam.eye)
+    // The car first: it hides much of the road behind it.
+    let fine: f32 = if w.plain || inp.pixels_wide < inp.width * 0.99 { 0.0 } else { 1.0 }
+    let braking: f32 = if w.asked.brake > 0.1 || w.asked.handbrake { 1.0 } else { 0.0 }
+    simkit.own_begin(mut d, mut out, PROG_PAINT, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.sampler(mut out, simkit.U_ENV, 1)
+    d.vec4(mut out, simkit.U_TINT, braking, w.dirt, fine, 1.0)
     d.matrix(mut out, simkit.U_MODEL, body)
     d.mesh(mut out, MESH_BODY_AT)
     w.drawn += w.tri(MESH_BODY_AT)
-    w.draw_wheels(mut d, mut out, at)
+    d.mesh(mut out, MESH_LAMPS_AT)
+    w.drawn += w.tri(MESH_LAMPS_AT)
+    w.draw_wheels(mut d, mut out, at, MESH_WHEEL_AT)
+    d.program(mut out, simkit.PROG_LIT)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
     for i in 0..w.centre.len() {
         let reach: f32 = if i < w.chunks { SEE_ROAD } else if i < w.chunks * 2 { SEE_THINGS } else { 1300.0 }
         w.stage(mut d, mut out, vp, cam.eye, i, reach)
     }
-    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
-    let lit: f32 = if w.asked.brake > 0.1 || w.asked.handbrake { 3.0 } else { 1.0 }
-    d.vec4(mut out, simkit.U_TINT, lit, lit, lit, 1.0)
-    d.matrix(mut out, simkit.U_MODEL, body)
-    d.mesh(mut out, MESH_LAMPS_AT)
-    w.drawn += w.tri(MESH_LAMPS_AT)
     simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, 0.0, MESH_SCREEN_AT)
+    // The patch of shade under the car, thinning as it leaves the ground.
+    let under = (w.car.wheels[0].ground + w.car.wheels[1].ground + w.car.wheels[2].ground + w.car.wheels[3].ground) * 0.25
+    let near = simkit.clampf(1.0 - (at.y - under - CG_HEIGHT) * 0.8, 0.0, 1.0)
+    simkit.own_begin(mut d, mut out, PROG_PAINT, l, light, w.harmonics, vp, cam.eye, w.time)
+    d.state(mut out, true, false, 1, 0)
+    d.vec4(mut out, simkit.U_TINT, 0.0, 0.0, 0.0, near)
+    d.matrix(mut out, simkit.U_MODEL, car_matrix(Pose { x: at.x, y: under + 0.03, z: at.z, yaw: at.yaw, pitch: at.pitch, roll: at.roll }))
+    d.mesh(mut out, MESH_CONTACT_AT)
+    w.drawn += 2
     simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
     w.see_through(mut d, mut out, cam.eye)
 

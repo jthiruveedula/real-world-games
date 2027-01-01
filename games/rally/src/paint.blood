@@ -1,0 +1,65 @@
+namespace rally
+
+// The car's own shader: paint under clear coat, tinted glass, rubber, bright metal and
+// lamps, with road dirt and a soft patch of shade below. uTint carries (brake, dirt,
+// fine detail, opacity). Shut lines and stripes are drawn here from the car's own
+// coordinates, so there are no thin strips of geometry to fight over depth.
+
+/// The program slot the car draws with.
+pub const PROG_PAINT: u32 = 11
+
+pub const PAINT_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec3 aColour;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    out vec3 vWorld;
+    out vec3 vNormal;
+    out vec3 vColour;
+    out vec3 vMat;
+    out vec4 vScreen;
+    out vec3 vLocal;
+    void main() {
+      vec4 w = uModel * vec4(aPos, 1.0);
+      vWorld = w.xyz;
+      vNormal = mat3(uModel) * aNormal;
+      vColour = aColour;
+      vMat = aMat;
+      vLocal = aPos;
+      gl_Position = uVP * w;
+      vScreen = gl_Position;
+    }
+    """
+
+/// Follows the kit's `OWN_LIGHT_GLSL`: matt colour by kind, lamps and the shade below.
+pub const PAINT_BODY: str = """
+    in vec3 vLocal;
+    void main() {
+      float kind = vMat.z;
+      if (kind > 7.5) {
+        vec2 q = vec2(vLocal.x / 1.12, vLocal.z / 2.28);
+        vec2 q4 = q * q;
+        q4 *= q4;
+        outColour = vec4(0.01, 0.012, 0.02, (1.0 - smoothstep(0.25, 1.35, q4.x + q4.y)) * 0.62 * uTint.a);
+        return;
+      }
+      vec3 n = normalize(vNormal);
+      vec3 c = shade(vColour * vColour, n);
+      if (kind > 4.5 && kind < 5.5) c = vColour * vColour * 1.5;
+      if (kind > 5.5 && kind < 6.5) c = vColour * vColour * (0.4 + uTint.x * 2.6);
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), uTint.a);
+    }
+    """
+
+/// The paint program: its own vertex stage, which also hands on the car's coordinates.
+pub fn paint_shader(stage: u32) -> str {
+    if stage != 0 {
+        return simkit.own_shader(stage, PAINT_BODY, look())
+    }
+    let s = ""
+    s.push(simkit.HEAD)
+    s.push(PAINT_VS)
+    s
+}
