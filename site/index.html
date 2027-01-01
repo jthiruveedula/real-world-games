@@ -28,6 +28,10 @@ a { color: inherit; text-decoration: none; }
 a:focus-visible { outline: 4px solid var(--sun); outline-offset: 3px; }
 .hero { position: relative; height: 78vh; height: 78svh; min-height: 20rem; max-height: 56rem; overflow: hidden; background: #2b1d4f; }
 .layer { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* The film of the coast lies over the drawing and is framed the same way. */
+.film { object-fit: cover; object-position: 50% 100%; pointer-events: none; opacity: 0; transition: opacity 1.2s ease-out; }
+.filmed .film { opacity: 1; }
+.covered > svg.layer { visibility: hidden; }
 h1 { position: absolute; left: 0; right: 0; top: 0.75rem; margin: 0; display: flex; justify-content: center; pointer-events: none; }
 .mark { width: min(24rem, 78vw, 44vh); height: auto; }
 .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -116,8 +120,65 @@ footer .more { background: var(--card); }
 <footer><a class="more foot" href="../kids-memory-games/"><svg viewBox="0 0 48 40" aria-hidden="true" focusable="false"><rect x="3" y="7" width="22" height="30" rx="4" fill="#5cc8e8" transform="rotate(-10 14 22)"/><rect x="22" y="4" width="22" height="30" rx="4" fill="#fff7ea" transform="rotate(8 33 19)"/><path fill="#f08a24" d="M34 10l3 6 6 1-5 4 2 7-6-4-6 3 2-6-5-5 7-1z"/></svg><span>More games</span></a></footer>
 </main>
 <script>
-// Rest the picture while it is scrolled away.
-if ('IntersectionObserver' in window) new IntersectionObserver(e => e[0].target.classList.toggle('still', !e[0].isIntersecting)).observe(document.querySelector('.hero'));
+// Rest the picture while it is scrolled away or the tab is hidden.
+const hero = document.querySelector('.hero');
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+let film = null;
+let seen = true;
+
+const wanted = () => {
+  const net = navigator.connection;
+  return !still.matches && !(net && (net.saveData || /(^|-)2g$|^3g$/.test(net.effectiveType)));
+};
+
+// Take the film away: the drawing under it is the whole picture again.
+const drop = () => {
+  if (!film) return;
+  const gone = film;
+  film = null;
+  hero.classList.remove('filmed', 'covered');
+  gone.removeAttribute('src');
+  gone.load();
+  gone.remove();
+};
+
+const run = () => {
+  if (!film) return;
+  if (!seen || document.hidden) return film.pause();
+  const started = film.play();
+  if (started) started.catch(error => { if (error.name !== 'AbortError') drop(); });
+};
+
+// Fetched only once the page has loaded, and only if it is welcome.
+addEventListener('load', () => {
+  if (!wanted()) return;
+  const video = document.createElement('video');
+  video.className = 'layer film';
+  video.muted = video.defaultMuted = video.loop = video.playsInline = true;
+  video.setAttribute('muted', '');
+  video.setAttribute('playsinline', '');
+  video.setAttribute('aria-hidden', 'true');
+  video.tabIndex = -1;
+  video.disablePictureInPicture = true;
+  video.preload = 'auto';
+  const show = () => { if (film === video && video.readyState > 3 && !video.paused) hero.classList.add('filmed'); };
+  video.addEventListener('canplaythrough', show);
+  video.addEventListener('playing', show);
+  video.addEventListener('transitionend', () => { if (film === video) hero.classList.add('covered'); });
+  video.addEventListener('error', drop);
+  video.src = 'coast.mp4';
+  film = video;
+  hero.insertBefore(video, hero.querySelector('h1'));
+  run();
+});
+
+still.addEventListener?.('change', () => { if (still.matches) drop(); });
+document.addEventListener('visibilitychange', run);
+if ('IntersectionObserver' in window) new IntersectionObserver(e => {
+  seen = e[0].isIntersecting;
+  hero.classList.toggle('still', !seen);
+  run();
+}).observe(hero);
 </script>
 </body>
 </html>
