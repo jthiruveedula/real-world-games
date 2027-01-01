@@ -92,6 +92,17 @@
   // Sound: Blood makes the samples and the mix; the host only plays them.
   // Audio may not start until the player has done something, and stops while the tab is hidden.
   const mute = document.getElementById('mute'), mixAt = alloc(256);
+  // Worked out now, while the page is still loading: on a first touch it would stop the game.
+  x.sim_sound_info(scratch, 64);
+  const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
+  const samples = [];
+  for (let id = 0; id < count; id++) {
+    const len = x.sim_sound(id, scratch, 0);
+    const at = alloc(len * 4);
+    x.sim_sound(id, at, len);
+    samples.push(new Float32Array(x.memory.buffer, at, len).slice());
+    x.blood_free(at, len * 4, 16);
+  }
   let audio = null, tapped = false, gestured = false;
   const wake = () => {
     gestured = true;
@@ -99,8 +110,6 @@
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
     const ctx = new Context();
-    x.sim_sound_info(scratch, 64);
-    const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
     const master = ctx.createGain();
     master.gain.value = 0;
     // A soft limiter: untouched up to 0.8, rounded off below 1 above that, so voices that pile up
@@ -116,12 +125,8 @@
     limit.connect(ctx.destination);
     const voices = [];
     for (let id = 0; id < count; id++) {
-      const len = x.sim_sound(id, scratch, 0);
-      const at = alloc(len * 4);
-      x.sim_sound(id, at, len);
-      const buffer = ctx.createBuffer(1, len, rate);
-      buffer.copyToChannel(new Float32Array(x.memory.buffer, at, len), 0);
-      x.blood_free(at, len * 4, 16);
+      const buffer = ctx.createBuffer(1, samples[id].length, rate);
+      buffer.copyToChannel(samples[id], 0);
       const gain = ctx.createGain();
       gain.gain.value = 0;
       gain.connect(master);
@@ -135,6 +140,7 @@
       }
       voices.push(voice);
     }
+    samples.length = 0;
     audio = window.sim.audio = { ctx, master, voices };
   };
   // The browser throws on a number that is not one, which would stop the game. Quiet is better.
