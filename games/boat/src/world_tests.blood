@@ -627,9 +627,9 @@ test "the lever is at stop after a level pick and at the berth" {
     let on = lever_at(375.0, 667.0)
     let held: Vec<simkit.V3> = []
     held.push(simkit.v3(on.x, on.y - 60.0, 0.0))
-    w.picker = true
+    w.open_menu()
     w.update(test_input(375.0, 667.0, held))
-    w.picker = false
+    w.close_menu()
     w.update(test_input(375.0, 667.0, held))
     assert(w.lever == 0.0)
     w.game.set_phase(CHEER)
@@ -794,4 +794,184 @@ test "a touch at age 2 to 4 leaves a ripple" {
     fingers.push(simkit.v3(200.0, 500.0, 0.0))
     w.update(full_input(fingers, [], false))
     assert(w.aim_left > 0.0)
+}
+
+/// A frame with a finger on the button `id`, or with no finger if the screen has none.
+fn tap(w: World, id: u32) -> simkit.Input {
+    let pads = w.pads(375.0, 667.0)
+    let spots = simkit.pad_layout(w.pads(375.0, 667.0), 375.0, 667.0)
+    let fingers: Vec<simkit.V3> = []
+    for i in 0..pads.len() {
+        if pads[i].id == id {
+            fingers.push(simkit.v3(spots[i].x, spots[i].y, 0.0))
+        }
+    }
+    full_input(fingers, [], false)
+}
+
+fn key(code: u32) -> simkit.Input {
+    let keys: Vec<u32> = []
+    keys.push(code)
+    full_input([], keys, false)
+}
+
+fn frames(mut w: World, n: u32) {
+    for i in 0..n {
+        w.update(full_input([], [], false))
+    }
+}
+
+test "the Menu button and P pause the world, and Close or P carries on" {
+    let w = world_new()
+    w.shot.spend()
+    w.choose(2)
+    w.game.set_phase(FERRY)
+    w.update(tap(w, PAD_MENU))
+    assert(w.picker)
+    let t = w.game.t
+    let x = w.game.boat.x
+    let z = w.game.boat.z
+    // Held down, the button does not flick the menu shut again.
+    w.update(tap(w, PAD_MENU))
+    frames(mut w, 60)
+    assert(w.picker && w.game.t == t && w.game.boat.x == x && w.game.boat.z == z)
+    let out: [f32; 64] = [0.0; 64]
+    let n = w.mix.write(mut out[..])
+    assert(n > 2 && out[1] == 0.0)
+    w.update(tap(w, PAD_MENU))
+    assert(!w.picker)
+    frames(mut w, 5)
+    assert(w.game.t > t)
+    let _ = w.mix.write(mut out[..])
+    assert(out[1] > 0.0)
+    w.update(key(KEY_MENU))
+    assert(w.picker)
+    frames(mut w, 1)
+    w.update(key(KEY_MENU))
+    assert(!w.picker)
+}
+
+test "nothing held works the tug after the menu shuts" {
+    let w = world_new()
+    w.shot.spend()
+    w.choose(3)
+    w.game.set_phase(FERRY)
+    w.update(key(38))
+    assert(w.lever_shown == 1.0)
+    let up: Vec<u32> = []
+    up.push(38)
+    up.push(KEY_MENU)
+    w.update(full_input([], up, false))
+    assert(w.picker && w.lever == 0.0 && w.wheel == 0.0 && w.lever_shown == 0.0)
+    w.update(key(38))
+    w.update(full_input([], up, false))
+    assert(!w.picker)
+    // Still held from before: nothing until it is let go.
+    w.update(key(38))
+    assert(w.lever_shown == 0.0)
+    frames(mut w, 1)
+    w.update(key(38))
+    assert(w.lever_shown == 1.0)
+}
+
+test "picking the level being played starts it again" {
+    let w = world_new()
+    w.shot.spend()
+    w.game.pick_level(4)
+    w.game.set_phase(TOW)
+    w.game.ship.hooked = true
+    w.open_menu()
+    w.update(tap(w, PAD_LEVEL + 3))
+    assert(!w.picker && w.game.level == 4 && w.game.phase == BOARD && !w.game.ship.hooked)
+}
+
+test "the keys move along the menu and Space picks, without a toot" {
+    let w = world_new()
+    w.shot.spend()
+    w.choose(2)
+    // Let the level's own ship horn die away first.
+    frames(mut w, 60)
+    w.open_menu()
+    w.update(key(39))
+    frames(mut w, 1)
+    w.update(key(39))
+    frames(mut w, 1)
+    w.update(key(37))
+    assert(w.picked == 1)
+    frames(mut w, 1)
+    w.update(key(32))
+    assert(!w.picker && w.game.level == 2)
+    let out: [f32; 64] = [0.0; 64]
+    w.update(key(32))
+    let _ = w.mix.write(mut out[..])
+    assert(w.honk == 0.0)
+}
+
+test "a tap in a frame with no tick still starts her" {
+    let w = world_new()
+    w.shot.spend()
+    let raw: Vec<f32> = []
+    for i in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.004
+    raw[1] = 375.0
+    raw[2] = 667.0
+    raw[14] = 1.0
+    raw[15] = 1.0
+    raw[16] = 187.0
+    raw[17] = 400.0
+    w.update(simkit.read_input(raw))
+    assert(!w.game.asked)
+    frames(mut w, 1)
+    assert(w.game.asked)
+}
+
+test "the menu buttons are big, and the words fit, on narrow and wide screens" {
+    let widths: [f32; 4] = [320.0, 375.0, 390.0, 1024.0]
+    let heights: [f32; 4] = [568.0, 667.0, 844.0, 600.0]
+    for s in 0..4 {
+        let width = widths[s]
+        let height = heights[s]
+        fits(width, height)
+        let spots = simkit.pad_layout(pads_for(1, false, true, width, height), width, height)
+        // Close first, then the ten levels, at least 60px across.
+        assert(spots[0].r >= 25.0)
+        for i in 1..11 {
+            assert(spots[i].r >= 30.0)
+        }
+        // "Menu" in 16px bold is about 48px wide.
+        for stage in 1..4 {
+            assert(simkit.pad_layout(pads_for(stage.to_u32(), true, false, width, height), width, height)[0].r >= 25.0)
+        }
+    }
+}
+
+test "holding Age still opens the menu, and a short press still changes the age" {
+    let w = world_new()
+    w.shot.spend()
+    w.choose(2)
+    for i in 0..40 {
+        w.update(tap(w, PAD_AGE))
+    }
+    assert(w.picker)
+    frames(mut w, 1)
+    assert(w.picker && w.game.stage == 2)
+    w.update(tap(w, PAD_MENU))
+    frames(mut w, 1)
+    w.update(tap(w, PAD_AGE))
+    frames(mut w, 1)
+    assert(!w.picker && w.game.stage == 3)
+}
+
+test "Menu during the opening shot ends it, and it does not run again on Close" {
+    let w = world_new()
+    frames(mut w, 2)
+    assert(w.shot.playing())
+    w.update(tap(w, PAD_MENU))
+    assert(w.picker && !w.shot.playing())
+    frames(mut w, 1)
+    w.update(tap(w, PAD_MENU))
+    frames(mut w, 2)
+    assert(!w.picker && !w.shot.playing() && w.shot.had_opening())
 }

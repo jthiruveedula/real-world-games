@@ -10,9 +10,14 @@ All rules, physics, cameras, shaders and sound choices are Blood
 
 ## Ages and controls
 
-The Age button cycles the three stages; keys 1, 2 and 3 pick one. Hold the Age
-button for the level picker (the boat waits while it is open); levels read from
-the top left.
+The Age button cycles the three stages; keys 1, 2 and 3 pick one.
+
+The Menu button, the P key or a controller's Back button pauses the game and
+shows the ten levels, reading from the top left; holding the Age button does the
+same. Tap a level, or move the ring with the arrows and press Space or Enter.
+Picking the level being played starts it again. Close, P or Back carries on. The
+engine is quiet while paused, and a key or finger still down when the menu shuts
+does nothing until it is lifted. R does nothing while the menu is open.
 
 | Stage | Keyboard | Touch or mouse |
 |---|---|---|
@@ -49,11 +54,11 @@ Then open http://127.0.0.1:4202/boat/.
 
 ## Measured
 
-- Module 208.5 KB, page 297.9 KB (limit 300 KB for the module).
+- Module 220.2 KB, page 336.5 KB (limit 300 KB for the module).
 - The meshes hold 44,729 triangles (`window.sim.stats.tris`).
 - Per frame, over all ten levels in Node at 375x667 and 1280x720: at most 68,660
   triangles submitted (shadow pass included) and 3,608 draw-list floats of 32,768.
-- 37 headless Blood tests cover the handling numbers, the direction of wind,
+- 55 headless Blood tests cover the menu, the handling numbers, the direction of wind,
   heel and reef push, hull contact, the tow rope, the ducks and a full loop on every
   level (mostly steered by the automatic pilot). Module tests run the built wasm.
 - Stage 1 with no input, levels 1 to 10 in seconds of game time: 84, 136, 136,

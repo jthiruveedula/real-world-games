@@ -6,10 +6,13 @@ pub const PAD_AGE: u32 = 0
 pub const PAD_VIEW: u32 = 1
 pub const PAD_HORN: u32 = 2
 pub const PAD_UNHOOK: u32 = 3
-/// The level picker's ten buttons are ids 10 to 19.
+/// Opens the menu and, as Close, shuts it. The host's Back button looks for those words.
+pub const PAD_MENU: u32 = 4
+/// The menu's ten buttons are ids 10 to 19.
 pub const PAD_LEVEL: u32 = 10
 
 pub const KEY_ONE: u32 = 49
+pub const KEY_MENU: u32 = 80
 pub const KEY_S: u32 = 83
 pub const WHEEL_R: f32 = 62.0
 pub const LEVER_W: f32 = 72.0
@@ -22,6 +25,7 @@ pub fn pads_for(stage: u32, towing: bool, picker: bool, width: f32, height: f32)
     if picker {
         return picker_pads(width, height)
     }
+    all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_MENU))
     all.push(simkit.pad(PAD_AGE, age, simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0))
     all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
     // At age 8+ the wheel and lever own the bottom of the screen.
@@ -42,17 +46,17 @@ fn level_pad(n: u32) -> simkit.Pad {
     simkit.pad(PAD_LEVEL + n, names[n.to_u64()], simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 0)
 }
 
-/// Back and the ten level buttons, numbered as a page is read: along each row, then down. The
+/// The menu: Close and the ten level buttons, numbered as a page is read: along each row, then down. The
 /// kit stacks its rows upward, so lay the buttons out once and number them by where they land.
 fn picker_pads(width: f32, height: f32) -> Vec<simkit.Pad> {
     let draft: Vec<simkit.Pad> = []
-    draft.push(back_pad())
+    draft.push(close_pad())
     for i in 0..10 {
         draft.push(level_pad(i.to_u32()))
     }
     let spots = simkit.pad_layout(draft, width, height)
     let all: Vec<simkit.Pad> = []
-    all.push(back_pad())
+    all.push(close_pad())
     for i in 0..10 {
         let me = spots[i + 1]
         let before: u32 = 0
@@ -67,7 +71,7 @@ fn picker_pads(width: f32, height: f32) -> Vec<simkit.Pad> {
     all
 }
 
-fn back_pad() -> simkit.Pad { simkit.pad(PAD_AGE, "Back", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 0) }
+fn close_pad() -> simkit.Pad { simkit.pad(PAD_MENU, "Close", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_MENU) }
 
 /// Where the stage 3 wheel sits: bottom left.
 pub fn wheel_at(width: f32, height: f32) -> simkit.V3 {
