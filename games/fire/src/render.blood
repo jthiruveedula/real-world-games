@@ -30,6 +30,7 @@ pub const M_ARROW: u32 = 28
 pub const M_KIT: u32 = 29
 pub const M_DOG: u32 = 30
 pub const M_TAIL: u32 = 31
+pub const M_SHOT: u32 = 32
 
 const U_KIND: u32 = simkit.UNIFORM_COUNT
 const U_PAINT: u32 = simkit.UNIFORM_COUNT + 1
@@ -68,6 +69,7 @@ pub fn all_meshes() -> Vec<simkit.Mesh> {
     m.push(kit_mesh())
     m.push(dog_mesh())
     m.push(tail_mesh())
+    m.push(simkit.shot_mesh())
     m
 }
 
@@ -181,7 +183,7 @@ fn World.life_items(w: World, mut all: Vec<Item>, calm: bool) {
     }
     w.crew_items(mut all, calm)
     // Rainbows and thank-yous where smoke has cleared.
-    let cam = w.view.eye
+    let cam = w.shot.camera(w.view.camera()).eye
     for i in 0..g.smoke.len() {
         let s = g.smoke[i]
         if s.s <= 0.0 {
@@ -209,6 +211,7 @@ fn World.life_items(w: World, mut all: Vec<Item>, calm: bool) {
 fn World.crew_items(w: World, mut all: Vec<Item>, calm: bool) {
     let g = w.game
     let t = g.time
+    let seen = w.shot.camera(w.view.camera()).eye
     let still: f32 = if calm { 0.0 } else { 1.0 }
     let cheer: f32 = if g.screen == CHEER { still } else { 0.0 }
     let by = by_bay(g.call)
@@ -225,7 +228,7 @@ fn World.crew_items(w: World, mut all: Vec<Item>, calm: bool) {
         let p = simkit.v3(n.x + rx * side, 0.0, n.z + rz * side)
         let hop = std.f32.abs(std.f32.sin(t * 5.0 + 1.0)) * 0.35 * cheer
         // Watching the smoke, then turning to wave.
-        let face = if g.screen == CHEER || g.smoke.len() == 0 { std.f32.atan2(w.view.eye.x - p.x, w.view.eye.z - p.z) } else { std.f32.atan2(g.smoke[0].p.x - p.x, g.smoke[0].p.z - p.z) }
+        let face = if g.screen == CHEER || g.smoke.len() == 0 { std.f32.atan2(seen.x - p.x, seen.z - p.z) } else { std.f32.atan2(g.smoke[0].p.x - p.x, g.smoke[0].p.z - p.z) }
         let at = simkit.m4_yaw(simkit.v3(p.x, hop, p.z), face)
         item(mut all, M_PERSON, at)
         item(mut all, M_KIT, at)
@@ -248,7 +251,7 @@ fn World.one(mut w: World, mut d: simkit.Draw, mut out: [f32], mesh: u32, at: si
 fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     let t = w.game.time
     let wind = w.game.wind()
-    let eye = w.view.eye
+    let eye = w.shot.camera(w.view.camera()).eye
     // Confetti is flat and solid.
     d.state(mut out, true, true, 0, 0)
     d.float(mut out, U_KIND, 2.0)
@@ -344,6 +347,7 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
 
 /// Screen-space extras over the buttons.
 fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    w.shot.draw(mut d, mut out, inp, M_SHOT)
     let pads = w.pads(inp.width, inp.height)
     let layout = simkit.pad_layout(pads, inp.width, inp.height)
     let beat: f32 = if inp.calm { 0.5 } else { 0.5 + 0.5 * std.f32.sin(w.game.time * 4.0) }
@@ -374,7 +378,7 @@ fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.I
 
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
-    let cam = w.view.camera()
+    let cam = w.shot.camera(w.view.camera())
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)

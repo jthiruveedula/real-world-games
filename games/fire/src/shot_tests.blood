@@ -1,0 +1,127 @@
+namespace fire
+
+// The opening and finish shots. Fingers are (id, x, y).
+
+fn frame(code: u32, calm: bool) -> simkit.Input {
+    let raw: [f32; 40] = [0.0; 40]
+    raw[0] = 0.016666667
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    if code != 0 {
+        raw[4] = 1.0
+        raw[5] = code.to_f32()
+    }
+    raw[13] = if calm { 1.0 } else { 0.0 }
+    simkit.read_input(raw)
+}
+
+fn pass(mut w: World, code: u32, n: u32) {
+    for _ in 0..n {
+        let inp = frame(code, false)
+        w.update(mut inp)
+    }
+}
+
+/// All the smoke out, so the next frame is the thank-you.
+fn put_out(mut w: World) {
+    w.game.stage = 1
+    w.game.load(0)
+    w.game.picked = true
+    w.game.go_to(SPRAY)
+    for i in 0..w.game.smoke.len() {
+        w.game.smoke[i].s = 0.0
+    }
+    pass(mut w, 0, 1)
+}
+
+test "the opening plays once and hands back to the station view" {
+    let w = world_new(3)
+    pass(mut w, 0, 2)
+    assert(w.shot.holding() && w.shot.offset().eye.len() > 1.0)
+    pass(mut w, 0, 210)
+    assert(!w.shot.playing() && w.game.screen == MENU)
+    assert(w.shot.camera(w.view.camera()).eye.sub(home(1024.0 / 600.0).eye).len() < 0.01)
+    w.game.go_to(MENU)
+    pass(mut w, 0, 2)
+    assert(!w.shot.playing())
+}
+
+test "the opening does not put off the youngest's own start" {
+    let w = world_new(3)
+    pass(mut w, 0, 250)
+    assert(w.game.screen == DRIVE)
+}
+
+test "the key that skips the opening also sets off" {
+    let w = world_new(3)
+    pass(mut w, 0, 2)
+    pass(mut w, 13, 1)
+    assert(!w.shot.playing())
+    assert(w.game.screen == DRIVE)
+}
+
+test "the tap that skips the opening also picks the age under it" {
+    let w = world_new(3)
+    pass(mut w, 0, 2)
+    let pads = menu_pads(1024.0, 600.0)
+    let layout = simkit.pad_layout(pads, 1024.0, 600.0)
+    for b in layout {
+        if b.id == PAD_STAGE + 2 {
+            let raw: [f32; 40] = [0.0; 40]
+            raw[0] = 0.016666667
+            raw[1] = 1024.0
+            raw[2] = 600.0
+            raw[14] = 1.0
+            raw[15] = 1.0
+            raw[16] = b.x
+            raw[17] = b.y
+            let inp = simkit.read_input(raw)
+            w.update(mut inp)
+        }
+    }
+    assert(!w.shot.playing() && w.game.stage == 2)
+}
+
+test "a finished call has its shot, which ends on the game's own view" {
+    let w = world_new(3)
+    w.shot.spend()
+    put_out(mut w)
+    assert(w.game.screen == CHEER && w.shot.playing() && !w.shot.holding())
+    assert(w.shot.offset().eye.len() < 0.01)
+    pass(mut w, 0, 60)
+    assert(w.shot.offset().eye.len() > 2.0)
+    pass(mut w, 0, 110)
+    assert(!w.shot.playing())
+}
+
+test "the press that skips the finish also goes on" {
+    let w = world_new(3)
+    w.shot.spend()
+    put_out(mut w)
+    pass(mut w, 0, 2)
+    pass(mut w, 13, 1)
+    assert(!w.shot.playing())
+    assert(w.game.screen == DRIVE && w.game.call == 1)
+}
+
+test "a water key held through the last smoke does not skip the finish" {
+    let w = world_new(3)
+    w.shot.spend()
+    w.game.stage = 1
+    w.game.load(0)
+    w.game.picked = true
+    w.game.go_to(SPRAY)
+    pass(mut w, 32, 3)
+    for i in 0..w.game.smoke.len() {
+        w.game.smoke[i].s = 0.0
+    }
+    pass(mut w, 32, 30)
+    assert(w.game.screen == CHEER && w.shot.playing())
+}
+
+test "with reduced motion there is no shot" {
+    let w = world_new(3)
+    let inp = frame(0, true)
+    w.update(mut inp)
+    assert(!w.shot.playing() && w.shot.had_opening())
+}

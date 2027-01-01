@@ -13,6 +13,43 @@ pub fn view_new() -> View { View { eye: simkit.v3(-12.0, 6.0, -48.0), target: si
 
 pub const FOV: f32 = 0.92
 
+pub const OPENING_SECONDS: f32 = 3.4
+pub const FINISH_SECONDS: f32 = 2.6
+
+/// The view from beside the station, where each visit starts.
+pub fn home(aspect: f32) -> simkit.Camera {
+    // The engine on one side of the picture, the first smoke on the other.
+    let eye = if aspect < 1.0 { simkit.v3(-9.5, 12.0, -49.0) } else { simkit.v3(-22.0, 8.0, -41.0) }
+    let target = if aspect < 1.0 { simkit.v3(1.0, -2.0, -35.0) } else { simkit.v3(8.0, 5.0, -22.0) }
+    simkit.Camera { eye: eye, target: target, fov: FOV }
+}
+
+/// A point of a shot, given as places in the village rather than offsets from `live`.
+fn seen_from(live: simkit.Camera, eye: simkit.V3, at: simkit.V3, zoom: f32) -> simkit.ShotPoint {
+    simkit.ShotPoint { eye: eye.sub(live.eye), aim: at.sub(live.target), zoom: zoom }
+}
+
+/// Down from over the village, past the front of the engine, and back to the station view.
+pub fn opening_path(aspect: f32) -> [simkit.ShotPoint; 4] {
+    let live = home(aspect)
+    let wide = seen_from(live, simkit.v3(-30.0, 30.0, -68.0), simkit.v3(0.0, 2.0, -28.0), 0.08)
+    let front = seen_from(live, simkit.v3(-7.5, 3.6, -31.0), simkit.v3(0.0, 2.0, -42.0), 0.0)
+    [wide, front, simkit.live_point(), simkit.live_point()]
+}
+
+/// Down past the engine, up over the village that says thank you, and back.
+pub fn finish_path(live: simkit.Camera, e: Engine, solid: Vec<Block>) -> [simkit.ShotPoint; 4] {
+    let base = turntable(e)
+    let side = simkit.v3(std.f32.cos(e.yaw), 0.0, -std.f32.sin(e.yaw))
+    // Stay on the side the camera is already on, so that it never crosses the engine.
+    let which: f32 = if live.eye.sub(base).x * side.x + live.eye.sub(base).z * side.z < 0.0 { -1.0 } else { 1.0 }
+    let front = e.point(11.0).add(side.scale(which * 6.0))
+    let low = clear_eye(simkit.v3(front.x, 3.2, front.z), base, solid)
+    let near = seen_from(live, low, base, 0.0)
+    let above = simkit.ShotPoint { eye: simkit.v3(0.0, 11.0, 0.0), aim: simkit.v3(0.0, 0.0, 0.0), zoom: 0.07 }
+    [simkit.live_point(), near, above, simkit.live_point()]
+}
+
 /// Where the camera wants to be for a job between `a`, `b` and `c`.
 fn fitted(a: simkit.V3, b: simkit.V3, c: simkit.V3, from_x: f32, from_z: f32, aspect: f32) -> simkit.Camera {
     let mid = a.add(b).scale(0.5)
@@ -64,9 +101,9 @@ pub fn clear_eye(eye: simkit.V3, at: simkit.V3, solid: Vec<Block>) -> simkit.V3 
 }
 
 pub fn View.follow(mut view: View, g: Game, at: simkit.V3, yaw: f32, aspect: f32, dt: f32, calm: bool) {
-    // The engine on one side of the picture, the first smoke on the other.
-    let eye = if aspect < 1.0 { simkit.v3(-9.5, 12.0, -49.0) } else { simkit.v3(-22.0, 8.0, -41.0) }
-    let target = if aspect < 1.0 { simkit.v3(1.0, -2.0, -35.0) } else { simkit.v3(8.0, 5.0, -22.0) }
+    let start = home(aspect)
+    let eye = start.eye
+    let target = start.target
     let rate: f32 = 2.5
     if g.screen == MENU {
         view.yaw = 0.0

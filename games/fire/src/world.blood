@@ -28,6 +28,8 @@ pub struct World {
     buzz: simkit.Haptics
     /// How hard the engine is being asked to work, 0 to 1, eased.
     load: f32
+    /// The opening and finish shots.
+    shot: simkit.Cinema
 }
 
 pub fn look() -> simkit.Look {
@@ -41,7 +43,7 @@ pub fn look() -> simkit.Look {
 }
 
 pub fn world_new(seed: u32) -> World {
-    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, drive: simkit.drive_controls(), parked: [], stale: [], sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
+    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, drive: simkit.drive_controls(), parked: [], stale: [], sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0, shot: simkit.cinema_new() }
 }
 
 fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 && !w.game.armed && w.game.off_bay() < 2.0 && w.game.engine.v < 0.1 }
@@ -246,6 +248,13 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     }
     w.lift_stale(mut inp)
     let di = w.read_drive(mut inp)
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    // The day is not held: the youngest still sets off by itself, after the opening is over.
+    if !w.shot.had_opening() {
+        w.shot.open(opening_path(simkit.aspect_of(inp)), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
     let t = simkit.read_pads_beside(w.pads(inp.width, inp.height), inp, w.down, w.drive)
     w.down = t.down
     let held = t.held
@@ -305,6 +314,11 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     }
     let pos = w.spot()
     w.view.follow(w.game, pos, w.game.engine.yaw, simkit.aspect_of(inp), inp.dt, inp.calm)
+    // A shot belongs to the screen it began on.
+    if was != w.game.screen {
+        w.shot.stop()
+        if w.game.screen == CHEER { w.shot.finish(finish_path(w.view.camera(), w.game.engine, w.game.around), 4, FINISH_SECONDS, inp) }
+    }
     w.sounds(inp, driving && h.go)
     w.feel(inp.dt, wet)
 }
