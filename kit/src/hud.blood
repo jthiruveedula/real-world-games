@@ -20,11 +20,49 @@ pub struct Button { id: u32, x: f32, y: f32, r: f32 }
 
 pub fn touch_layout(inp: Input) -> bool { inp.touch || inp.width < 700.0 || inp.height < 480.0 }
 
+/// Pictures the overlay can draw on a button; see `icon`.
+pub const ICON_LEFT: u32 = 0
+pub const ICON_RIGHT: u32 = 1
+pub const ICON_UP: u32 = 2
+pub const ICON_DOWN: u32 = 3
+pub const ICON_STOP: u32 = 4
+pub const ICON_HORN: u32 = 5
+pub const ICON_CAMERA: u32 = 6
+pub const ICON_HOME: u32 = 7
+pub const ICON_AGAIN: u32 = 8
+pub const ICON_NEXT: u32 = 9
+pub const ICON_MORE: u32 = 10
+pub const ICON_LESS: u32 = 11
+pub const ICON_CLOSE: u32 = 12
+pub const ICON_DROP: u32 = 13
+pub const ICON_CALM: u32 = 14
+pub const ICON_NONE: u32 = 99
+
+/// A button's three looks, as the tint for the next disc: ink with a pale rim when idle,
+/// orange with a yellow rim when pressed, faint and rimless when it cannot be used.
+/// The words on idle and pressed faces stay above 4.5:1 over any scene.
+pub fn face_tint(down: bool, off: bool) -> [f32; 4] {
+    if off { [0.10, 0.05, 0.14, 0.40] } else if down { [0.72, 0.30, 0.02, 4.99] } else { [0.10, 0.05, 0.14, 2.76] }
+}
+
+pub fn face(mut d: Draw, mut out: [f32], down: bool, off: bool) {
+    let t = face_tint(down, off)
+    d.vec4(mut out, U_TINT, t[0], t[1], t[2], t[3])
+}
+
+/// One picture (`ICON_*`) in the pale paint, on the `disc` mesh.
+pub fn icon(mut d: Draw, mut out: [f32], inp: Input, disc: u32, kind: u32, x: f32, y: f32, r: f32, off: bool) {
+    let alpha: f32 = if off { 0.55 } else { 0.98 }
+    d.vec4(mut out, U_TINT, 1.0, 0.97, 0.92, (4 + kind).to_f32() * 2.0 + alpha)
+    mark(mut d, mut out, inp, disc, x, y, r, 0.0)
+}
+
 pub fn buttons(width: f32, height: f32) -> Vec<Button> {
     // On narrow screens the left pair and the brake button must still clear each other.
     let r = std.f32.min(clampf(std.f32.min(width, height) * 0.11, 28.0, 52.0), (width - 52.0) / 7.9)
     let base = height - 46.0 - r
-    let small = r * 0.55
+    // The top-right ones are 60px across wherever the screen is tall enough.
+    let small = std.f32.max(r * 0.55, std.f32.min(30.0, height * 0.076))
     let out: Vec<Button> = []
     out.push(Button { id: BTN_LEFT, x: 12.0 + r, y: base, r: r })
     out.push(Button { id: BTN_RIGHT, x: 24.0 + r * 3.0, y: base, r: r })
@@ -95,57 +133,68 @@ pub fn hud_begin(mut d: Draw, mut out: [f32]) {
 /// An arrow at the top of the screen. `bearing` is the angle to the goal, clockwise from straight up.
 pub fn draw_pointer(mut d: Draw, mut out: [f32], inp: Input, bearing: f32, disc: u32, arrow: u32) {
     let top: f32 = if inp.height < 480.0 { 74.0 } else { 108.0 }
-    d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.55)
-    mark(mut d, mut out, inp, disc, inp.width * 0.5, top, 25.0, 0.0)
+    face(mut d, mut out, false, false)
+    mark(mut d, mut out, inp, disc, inp.width * 0.5, top, 27.0, 0.0)
     d.vec4(mut out, U_TINT, 0.25, 1.0, 0.82, 1.0)
     mark(mut d, mut out, inp, arrow, inp.width * 0.5, top, 18.0, -bearing)
 }
 
+/// The bits of the driving buttons whose keys are down, so the picture answers a keyboard or a
+/// controller as it answers a finger.
+pub fn keyed_buttons(inp: Input) -> u32 {
+    let lit: u32 = 0
+    if inp.keys.left { lit = lit | (1 << BTN_LEFT) }
+    if inp.keys.right { lit = lit | (1 << BTN_RIGHT) }
+    if inp.keys.throttle { lit = lit | (1 << BTN_GAS) }
+    if inp.keys.back { lit = lit | (1 << BTN_BRAKE) }
+    if inp.keys.handbrake { lit = lit | (1 << BTN_DRIFT) }
+    for code in inp.codes {
+        if code == 67 { lit = lit | (1 << BTN_CAMERA) }
+        if code == 82 { lit = lit | (1 << BTN_RESET) }
+        if code == 84 { lit = lit | (1 << BTN_RAIN) }
+    }
+    lit
+}
+
 /// The touch buttons, when the screen or the device calls for them.
 pub fn draw_buttons(mut d: Draw, mut out: [f32], inp: Input, held: u32, shown: u32, disc: u32, arrow: u32) {
+    draw_buttons_with(mut d, mut out, inp, held, shown, 0, disc, arrow)
+}
+
+/// `draw_buttons` with a bit set of buttons that cannot be used just now, drawn faint.
+pub fn draw_buttons_with(mut d: Draw, mut out: [f32], inp: Input, held: u32, shown: u32, off: u32, disc: u32, arrow: u32) {
     if !touch_layout(inp) {
         return
     }
+    let lit = held | keyed_buttons(inp)
     for b in buttons(inp.width, inp.height) {
         if (shown & (1 << b.id)) == 0 {
             continue
         }
-        let on = (held & (1 << b.id)) != 0
-        if on {
-            d.vec4(mut out, U_TINT, 1.0, 0.55, 0.12, 0.75)
-        } else {
-            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.45)
-        }
-        mark(mut d, mut out, inp, disc, b.x, b.y, b.r, 0.0)
-        d.vec4(mut out, U_TINT, 1.0, 0.96, 0.90, 0.92)
-        let k = b.r * 0.5
+        let dead = (off & (1 << b.id)) != 0
+        let on = !dead && (lit & (1 << b.id)) != 0
+        face(mut d, mut out, on, dead)
+        mark(mut d, mut out, inp, disc, b.x, b.y, if on { b.r * 1.08 } else { b.r }, 0.0)
+        let k = b.r * 0.52
         if b.id == BTN_LEFT {
-            mark(mut d, mut out, inp, arrow, b.x, b.y, k, PI * 0.5)
+            icon(mut d, mut out, inp, disc, ICON_LEFT, b.x, b.y, k, dead)
         } else if b.id == BTN_RIGHT {
-            mark(mut d, mut out, inp, arrow, b.x, b.y, k, -PI * 0.5)
+            icon(mut d, mut out, inp, disc, ICON_RIGHT, b.x, b.y, k, dead)
         } else if b.id == BTN_GAS {
-            mark(mut d, mut out, inp, arrow, b.x, b.y, k, 0.0)
+            icon(mut d, mut out, inp, disc, ICON_UP, b.x, b.y, k, dead)
         } else if b.id == BTN_BRAKE {
-            mark(mut d, mut out, inp, arrow, b.x, b.y, k, PI)
-        } else if b.id == BTN_DRIFT {
+            icon(mut d, mut out, inp, disc, ICON_DOWN, b.x, b.y, k, dead)
+        } else if b.id == BTN_CAMERA {
+            icon(mut d, mut out, inp, disc, ICON_CAMERA, b.x, b.y, k, dead)
+        } else if b.id == BTN_RESET {
+            icon(mut d, mut out, inp, disc, ICON_AGAIN, b.x, b.y, k, dead)
+        } else if b.id == BTN_RAIN {
+            icon(mut d, mut out, inp, disc, ICON_DROP, b.x, b.y, k, dead)
+        } else {
+            // Drift: two arrows leaning apart.
+            d.vec4(mut out, U_TINT, 1.0, 0.97, 0.92, if dead { 0.55 } else { 0.98 })
             mark(mut d, mut out, inp, arrow, b.x - k * 0.55, b.y, k * 0.8, 0.8)
             mark(mut d, mut out, inp, arrow, b.x + k * 0.55, b.y, k * 0.8, -0.8)
-        } else if b.id == BTN_CAMERA {
-            // A lens: ring and pupil.
-            mark(mut d, mut out, inp, disc, b.x, b.y, k, 0.0)
-            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 1.0)
-            mark(mut d, mut out, inp, disc, b.x, b.y, k * 0.5, 0.0)
-        } else if b.id == BTN_RAIN {
-            // A drop: round below, pointed above.
-            d.vec4(mut out, U_TINT, 0.55, 0.80, 1.0, 1.0)
-            mark(mut d, mut out, inp, disc, b.x, b.y + k * 0.25, k * 0.62, 0.0)
-            mark(mut d, mut out, inp, arrow, b.x, b.y - k * 0.4, k * 0.75, 0.0)
-        } else {
-            mark(mut d, mut out, inp, disc, b.x, b.y, k, 0.0)
-            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 1.0)
-            mark(mut d, mut out, inp, disc, b.x, b.y, k * 0.62, 0.0)
-            d.vec4(mut out, U_TINT, 1.0, 0.96, 0.90, 1.0)
-            mark(mut d, mut out, inp, arrow, b.x, b.y - k * 0.8, k * 0.55, -PI * 0.5)
         }
     }
 }

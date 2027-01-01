@@ -260,7 +260,9 @@ const HUD_VS: str = """
     layout(location=0) in vec3 aPos;
     uniform vec4 uHud;
     uniform float uRot;
+    out vec2 vAt;
     void main() {
+      vAt = aPos.xy;
       float s = sin(uRot);
       float c = cos(uRot);
       vec2 p = vec2(c * aPos.x - s * aPos.y, s * aPos.x + c * aPos.y);
@@ -268,10 +270,53 @@ const HUD_VS: str = """
     }
     """
 
+// A tint alpha under 2 is plain paint. From 2 up, alpha / 2 picks a style and the rest is the
+// alpha: 1 a button face with a pale rim, 2 a pressed one with a thick yellow rim, and from 4
+// an icon cut out of the disc (see ICON_* in hud.blood).
 const HUD_FS: str = """
     uniform vec4 uTint;
+    in vec2 vAt;
     out vec4 outColour;
-    void main() { outColour = uTint; }
+    bool box(vec2 p, vec2 at, vec2 half_size) { vec2 q = abs(p - at) - half_size; return max(q.x, q.y) <= 0.0; }
+    // A triangle standing on y = base, `tall` high and `wide` to each side of the middle.
+    bool tri(vec2 p, float base, float tall, float wide) { return p.y >= base && p.y <= base + tall && abs(p.x) <= wide * (base + tall - p.y) / tall; }
+    bool ring(vec2 p, float r, float w) { return abs(length(p) - r) <= w; }
+    bool arrow(vec2 p) { return tri(p, -0.05, 0.95, 0.85) || box(p, vec2(0.0, -0.45), vec2(0.28, 0.45)); }
+    bool drop(vec2 p) { return length(p - vec2(0.0, -0.25)) <= 0.55 || tri(p, -0.02, 0.92, 0.5); }
+    bool icon(int k, vec2 p) {
+      if (k == 0) return arrow(vec2(p.y, -p.x));
+      if (k == 1) return arrow(vec2(-p.y, p.x));
+      if (k == 2) return arrow(p);
+      if (k == 3) return arrow(-p);
+      if (k == 4) return box(p, vec2(0.0), vec2(0.6));
+      if (k == 5) return box(p, vec2(-0.62, 0.0), vec2(0.22, 0.27)) || (p.x > -0.4 && p.x < 0.18 && abs(p.y) < 0.27 + (p.x + 0.4)) || (p.x > 0.42 && (ring(p, 0.68, 0.09) || ring(p, 0.96, 0.09)) && abs(p.y) < p.x);
+      if (k == 6) return (box(p, vec2(0.0, -0.1), vec2(0.9, 0.55)) || box(p, vec2(0.0, 0.5), vec2(0.35, 0.16))) && !ring(p + vec2(0.0, 0.1), 0.29, 0.08);
+      if (k == 7) return tri(p, 0.02, 0.88, 0.95) || (box(p, vec2(0.0, -0.36), vec2(0.62, 0.44)) && !box(p, vec2(0.0, -0.56), vec2(0.18, 0.26)));
+      if (k == 8) return (ring(p, 0.62, 0.15) && !(p.x > 0.0 && p.y > 0.0)) || tri(vec2(p.y - 0.05, -(p.x - 0.1)), -0.1, 0.55, 0.42);
+      if (k == 9) return tri(vec2(p.y, p.x), -0.55, 1.4, 0.8);
+      if (k == 10) return box(p, vec2(0.0), vec2(0.8, 0.22)) || box(p, vec2(0.0), vec2(0.22, 0.8));
+      if (k == 11) return box(p, vec2(0.0), vec2(0.8, 0.22));
+      if (k == 12) { vec2 q = vec2(p.x + p.y, p.y - p.x) * 0.7071; return box(q, vec2(0.0), vec2(0.9, 0.2)) || box(q, vec2(0.0), vec2(0.2, 0.9)); }
+      if (k == 13) return drop(p);
+      float wave = 0.2 * sin(p.x * 5.0);
+      return abs(p.x) < 0.85 && (abs(p.y - 0.3 - wave) < 0.13 || abs(p.y + 0.3 - wave) < 0.13);
+    }
+    void main() {
+      float style = floor(uTint.a * 0.5 + 0.001);
+      vec4 c = vec4(uTint.rgb, uTint.a - 2.0 * style);
+      float d = length(vAt);
+      if (style > 3.5) {
+        if (!icon(int(style) - 4, vAt)) discard;
+      } else if (style > 0.5) {
+        float fw = fwidth(d);
+        bool pressed = style > 1.5;
+        float band = pressed ? max(0.12, fw * 4.0) : max(0.06, fw * 2.0);
+        float rim = smoothstep(1.0 - band - fw, 1.0 - band, d);
+        vec4 edge = pressed ? vec4(1.0, 0.85, 0.3, 1.0) : vec4(1.0, 0.97, 0.92, 0.9);
+        c = mix(c, edge, rim);
+      }
+      outColour = c;
+    }
     """
 
 /// The kit's programs. `room` is GLSL for `vec4 room(pos, box, n, v, seed)`, used behind windows.
