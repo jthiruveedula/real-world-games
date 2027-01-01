@@ -137,7 +137,9 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.buzz.tick(inp.dt)
     let delivered = w.drops.done
     let touches = simkit.read_touches(inp, TOP_BUTTONS)
-    w.held = touches.held
+    // A held key lights the same button a finger would.
+    let keyed: u32 = (if inp.camera_key { 1 << simkit.BTN_CAMERA } else { 0 }) | (if inp.rain_key { 1 << simkit.BTN_RAIN } else { 0 }) | (if inp.reset_key { 1 << simkit.BTN_RESET } else { 0 })
+    w.held = touches.held | keyed
     let down = w.held
     if w.halt && let_go(inp) {
         w.halt = false
@@ -166,6 +168,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.now = start
         w.before = start
         w.rig.ready = false
+        // Easy drive waits for a touch again.
+        w.drive.reset()
     }
     w.was_reset = reset
     // Fixed ticks, with the leftover time blending the two newest states.
