@@ -17,7 +17,7 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **166.0 KB** (budget 300 KB). The page measures and
+Module size: **167.2 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Other games on the same kit
@@ -25,7 +25,7 @@ shows the size of the module it actually loaded.
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
 | Coast Rally | `games/rally/` | 221.4 KB | [docs/rally.md](docs/rally.md) |
-| Mountain Train | `games/train/` | 213.5 KB | [docs/train.md](docs/train.md) |
+| Mountain Train | `games/train/` | 214.8 KB | [docs/train.md](docs/train.md) |
 | Harbour Pilot | `games/boat/` | 214.1 KB | [docs/boat.md](docs/boat.md) |
 | Farm Day | `games/tractor/` | 246.3 KB | [docs/tractor.md](docs/tractor.md) |
 | Little Airfield | `games/plane/` | 203.5 KB | [docs/plane.md](docs/plane.md) |

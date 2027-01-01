@@ -1,0 +1,217 @@
+namespace train
+
+fn bot_step(mut w: World, press: bool) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 375.0
+    raw[2] = 667.0
+    raw[3] = 1.0
+    let keep = w.idle
+    w.idle = 100.0
+    let id = w.nudge()
+    w.idle = keep
+    let hold = id == PAD_GO || id == PAD_STOP
+    if id != NUDGE_NONE && (hold || press) {
+        for b in simkit.pad_layout(w.pads(), 375.0, 667.0) {
+            if b.id == id {
+                raw[14] = 1.0
+                raw[15] = 1.0
+                raw[16] = b.x
+                raw[17] = b.y
+            }
+        }
+    }
+    let inp = simkit.read_input(raw)
+    w.update(inp)
+}
+
+test "a child who only presses the glowing button finishes every Snail and Goat trip" {
+    for stage in 0..2 {
+        for lv in 1..11 {
+            let w = world_new(5)
+            w.load(stage.to_u32(), lv.to_u32())
+            let n: u32 = 0
+            let log = ""
+            while !w.play.won && n < 12000 {
+                bot_step(mut w, n % 12 < 3)
+                n += 1
+                if n % 300 == 0 && lv == 10 && stage == 1 && n > 8000 {
+                    w.idle = 100.0
+                    log.push("[id=${w.nudge()} at=${w.play.at} kind=${w.play.now().kind} d=${w.play.distance()} total=${w.play.total} ready=${w.play.ready(w.play.now().station)} st=${w.play.now().station} del=${w.play.delivered} n=${w.play.sim.n} still=${w.play.still} blk=${w.play.sim.blocked} sl=${w.play.sim.slope()} lev=${w.play.lever} br=${w.play.brake} tail=${w.play.sim.cars[4].s} s=${w.play.sim.cars[0].s.to_i32_sat()} v=${w.play.sim.cars[0].v} dir=${w.play.sim.dir}]")
+                    w.idle = 0.0
+                }
+            }
+            if !w.play.won {
+                std.test.assert_eq("stage ${stage} trip ${lv}", "", "stuck")
+            }
+        }
+    }
+}
+
+// Running past used to leave Go doing nothing: it held the brake for ever.
+test "Go brings back a goat that ran past the mark" {
+    let w = world_new(5)
+    w.load(GOAT, 1)
+    let mark = w.play.now().s
+    let past = std.f32.rem_euclid(mark + 6.0 - w.play.sim.cars[0].s, LINE)
+    for i in 0..w.play.sim.cars.len() {
+        w.play.sim.cars[i].s = std.f32.rem_euclid(w.play.sim.cars[i].s + past, LINE)
+    }
+    let start = w.play.at
+    let go = no_cmd()
+    go.go = true
+    let n: u32 = 0
+    while w.play.at == start && n < 3600 {
+        w.play.tick(go)
+        n += 1
+    }
+    assert(w.play.at > start)
+}
+
+fn key_frames(mut w: World, key: u32, frames: u32) {
+    for _ in 0..frames {
+        let raw: Vec<f32> = []
+        for _ in 0..40 {
+            raw.push(0.0)
+        }
+        raw[0] = 0.05
+        raw[1] = 1280.0
+        raw[2] = 800.0
+        if key != 0 {
+            raw[4] = 1.0
+            raw[5] = key.to_f32()
+        }
+        w.update(simkit.read_input(raw))
+    }
+}
+
+fn tap_key(mut w: World, key: u32) {
+    key_frames(mut w, key, 2)
+    key_frames(mut w, 0, 2)
+}
+
+// Picking who drives and then closing the picker used to leave the old journey
+// running under the new driver's buttons, and saved progress named the wrong one.
+test "closing the picker starts the chosen driver's trip" {
+    let w = world_new(5)
+    w.load(GOAT, 3)
+    tap_key(mut w, 27)
+    tap_key(mut w, 90)
+    tap_key(mut w, 27)
+    assert(!w.menu && w.stage == SNAIL && w.play.stage == SNAIL && w.level == 3)
+}
+
+test "closing the picker without choosing keeps the trip going" {
+    let w = world_new(5)
+    w.load(GOAT, 3)
+    w.play.delivered = 1
+    tap_key(mut w, 27)
+    tap_key(mut w, 27)
+    assert(w.play.delivered == 1)
+}
+
+// A controller has no Enter: Go moves on after a win.
+test "Go goes on to the next trip once the win has settled" {
+    let w = world_new(5)
+    w.play.won = true
+    w.won_at = w.time
+    tap_key(mut w, 87)
+    assert(w.level == 1)
+    key_frames(mut w, 0, 30)
+    tap_key(mut w, 87)
+    assert(w.level == 2)
+}
+
+// B on a controller (H on a keyboard) presses whatever the glow would point at.
+test "the helper button does the glowing job" {
+    let w = world_new(5)
+    w.load(EAGLE, 1)
+    w.play.guide.what = WAY_POINTS
+    w.play.guide.point = 1
+    let before = w.play.sim.pts.p1
+    assert(w.next_button() == PAD_P1)
+    key_frames(mut w, 72, 1)
+    assert(w.play.sim.pts.p1 != before)
+}
+
+fn puffs_alive(w: World) -> u64 {
+    let n: u64 = 0
+    for p in w.puffs {
+        if p.age < p.life {
+            n += 1
+        }
+    }
+    n
+}
+
+test "a toot is seen as a ring of steam" {
+    let w = world_new(3)
+    let before = puffs_alive(w)
+    tap_key(mut w, 72)
+    assert(puffs_alive(w) == before)
+    tap_key(mut w, 32)
+    assert(puffs_alive(w) >= before + 6)
+}
+
+test "Go is green and Stop is red" {
+    assert(pad_colour(PAD_GO).y > pad_colour(PAD_GO).x)
+    assert(pad_colour(PAD_STOP).x > pad_colour(PAD_STOP).y)
+    assert(pad_colour(PAD_HORN).len() == 0.0)
+}
+
+fn rings(mut w: World) -> u64 {
+    let out: Vec<f32> = []
+    for i in 0..32768 {
+        out.push(0.0)
+    }
+    let n = w.render(test_input(), mut out)
+    let found: u64 = 0
+    for i in 0..n.to_u64() - 2 {
+        if out[i] == 1.0 && out[i + 1] == 0.97 && out[i + 2] == 0.88 {
+            found += 1
+        }
+    }
+    found
+}
+
+test "the menu rings the chosen driver and trip" {
+    let w = world_new(3)
+    assert(rings(mut w) == 0)
+    w.menu = true
+    assert(rings(mut w) == 2)
+}
+
+fn green_go_drawn(mut w: World, key: u32) -> bool {
+    let out: Vec<f32> = []
+    for _ in 0..32768 {
+        out.push(0.0)
+    }
+    let raw: Vec<f32> = []
+    for _ in 0..40 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.016
+    raw[1] = 1280.0
+    raw[2] = 800.0
+    if key != 0 {
+        raw[4] = 1.0
+        raw[5] = key.to_f32()
+    }
+    let n = w.render(simkit.read_input(raw), mut out)
+    let c = pad_colour(PAD_GO)
+    for i in 0..n.to_u64() - 3 {
+        if out[i] == c.x && out[i + 1] == c.y && out[i + 2] == c.z && out[i + 3] == 0.8 {
+            return true
+        }
+    }
+    false
+}
+
+test "the up arrow lights Go, as W does" {
+    let w = world_new(3)
+    assert(green_go_drawn(mut w, 0))
+    assert(!green_go_drawn(mut w, 38))
+}

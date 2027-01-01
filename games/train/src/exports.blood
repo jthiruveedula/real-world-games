@@ -9,7 +9,7 @@ pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new(seed)) }
 pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Mountain Train", mut out) }
 
 @export("sim_help")
-pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Mountain Train: Up or W goes, Down or S stops, X goes back, Space toots, U drops wagons, 1 2 3 set the points, C changes the view, Esc opens the menu", mut out) }
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Mountain Train: Up or W goes, Down or S stops, X goes back, Space toots, U drops wagons, 1 2 3 set the points, C changes the view, H does the glowing job, Esc opens the menu", mut out) }
 
 @export("sim_program_count")
 pub fn export_program_count() -> u32 { simkit.PROG_COUNT }

@@ -68,3 +68,12 @@ test "a frame with everything in it still fits the host's buffer" {
     let used = w.render(simkit.read_input(raw), mut out)
     assert(used > 0 && used < 24000)
 }
+
+test "a thrown parcel leaves the truck, arcs and lands on the drop" {
+    let from = simkit.v3(0.0, 1.8, 0.0)
+    let to = simkit.v3(8.0, 0.0, 2.0)
+    assert(std.f32.abs(toss_at(from, to, 0.0).x) < 0.01)
+    assert(toss_at(from, to, 0.4).y > 3.0)
+    let end = toss_at(from, to, 2.0)
+    assert(std.f32.abs(end.x - 8.0) < 0.01 && std.f32.abs(end.y - 0.5) < 0.01)
+}
