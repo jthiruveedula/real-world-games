@@ -17,8 +17,7 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **224.0 KB** (budget 300 KB). The page measures and
-shows the size of the module it actually loaded.
+Module size: **224.0 KB** (budget 300 KB).
 
 ## Other games on the same kit
 

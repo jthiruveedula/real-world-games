@@ -17,8 +17,6 @@ const words = (name) => new TextDecoder()
 const title = words('sim_title'), help = words('sim_help');
 
 const page = read('host-shim/page.html').toString()
-  // The engine line is for grown-ups looking at the harbour; the other games hide it.
-  .replace('<p id="engine">', () => (game === 'harbour' ? '<p id="engine">' : '<p id="engine" hidden>'))
   .replace('@@TITLE@@', () => title)
   .replace('@@HELP@@', () => help)
   .replace('@@SHIM@@', () => read('host-shim/shim.js').toString())
