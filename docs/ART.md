@@ -4,6 +4,10 @@ One world: a coast on a golden evening, with the road, harbour, railway, airfiel
 farm and launch pad along it. It looks like cut paper. The home page
 (`site/index.html`) is the reference picture.
 
+The home page also plays a short film of the same coast over that drawing
+(`site/coast.mp4`, made from `film/coast.blood`). The drawing stays when the film
+cannot play.
+
 ## Colour
 
 | Use | Colour |
