@@ -51,10 +51,12 @@ pub fn World.words(w: World, touch: bool) -> str {
     }
     let n = g.level + 1
     let name = level_name(g.level)
+    // The title card.
+    if w.shot.holding() { line(mut s, "Digger Site") }
     line(mut s, "$n. $name")
     let hint = w.hint()
     line(mut s, hint)
-    if !touch {
+    if !touch && !w.shot.holding() {
         if w.expert {
             line(mut s, "A D swing · W S stick · Up Down boom")
             line(mut s, "Space curl · H open · C drive")
@@ -150,6 +152,12 @@ pub fn World.flat(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Inpu
         return
     }
     let won = w.g.won >= 0.0
+    w.shot.draw(mut d, mut out, inp, M_BAR)
+    // A shot shows the picture and the buttons only.
+    if w.shot.playing() {
+        simkit.draw_pads(mut d, mut out, inp, pads(w.drive, w.expert, won), w.down, M_DISC)
+        return
+    }
     // How much of the job is done: a column under the Menu button.
     if w.g.level != L_FREE {
         let tall = simkit.clampf(inp.height * 0.3, 90.0, 180.0)

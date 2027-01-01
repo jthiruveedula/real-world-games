@@ -267,7 +267,7 @@ fn World.soft(w: World, mut d: simkit.Draw, mut out: [f32], right: simkit.V3, up
 
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let aspect = simkit.aspect_of(inp)
-    let cam = w.camera(aspect)
+    let cam = w.shot.camera(w.camera(aspect))
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
     let back = cam.eye.sub(cam.target).norm()
