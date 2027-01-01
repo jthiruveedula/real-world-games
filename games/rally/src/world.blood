@@ -633,12 +633,13 @@ fn World.opening_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
     [nose, flank, simkit.live_point(), simkit.live_point()]
 }
 
-/// Out alongside the car, on to its nose, and back.
+/// Out alongside the car, on toward its nose, and home. The front point stays just ahead of the
+/// doors, so the run home goes past the body and not over the roof.
 fn World.finish_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
     let side = w.open_side()
-    let flank = w.viewpoint(inp, -0.8, 4.6 * side, 1.1)
-    let nose = w.viewpoint(inp, 5.2, 3.0 * side, 0.9)
-    [simkit.live_point(), flank, nose, simkit.live_point()]
+    let flank = w.viewpoint(inp, -1.0, 4.6 * side, 1.1)
+    let front = w.viewpoint(inp, 1.8, 4.8 * side, 0.9)
+    [simkit.live_point(), flank, front, simkit.live_point()]
 }
 
 /// True when a finger is down that was not there last frame.
@@ -758,7 +759,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     if w.state != RACE_READY && w.shot.holding() {
         w.shot.stop()
     }
-    if was == RACE_RUN && w.state == RACE_DONE {
+    // From the driver's seat the way out runs through the bodywork, so that view goes without.
+    if was == RACE_RUN && w.state == RACE_DONE && w.view != 1 {
         w.shot.finish(w.finish_path(inp), 4, FINISH_SECONDS, inp)
     }
 }

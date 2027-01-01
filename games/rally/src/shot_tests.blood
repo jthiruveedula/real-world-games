@@ -81,3 +81,36 @@ test "the finish shot ends by itself and restarting ends it too, with no second 
     again.update(idle_frame(0.016, false, false))
     assert(!again.shot.playing())
 }
+
+/// Plays the shot out, and holds every frame of it to clear air around the body.
+fn stays_clear(mut w: World) {
+    for _ in 0..240 {
+        let inp = idle_frame(0.016, false, false)
+        w.update(inp)
+        if w.shot.playing() {
+            let at = w.shown()
+            let away = w.shot.camera(w.camera(inp, at)).eye.sub(simkit.v3(at.x, at.y, at.z))
+            let along = away.x * std.f32.sin(at.yaw) + away.z * std.f32.cos(at.yaw)
+            let across = away.x * std.f32.cos(at.yaw) - away.z * std.f32.sin(at.yaw)
+            assert(std.f32.abs(along) > 2.6 || std.f32.abs(across) > 1.7 || away.y > 2.0)
+        }
+    }
+}
+
+test "neither shot passes close by the body on its way home" {
+    let grid = world_new(3)
+    stays_clear(mut grid)
+    let line = at_the_line()
+    stays_clear(mut line)
+}
+
+test "from the driver's seat the finish has no shot" {
+    let w = world_new(3)
+    w.shot.spend()
+    w.view = 1
+    w.place(w.gate_s[GATES - 1] + 1.0)
+    w.state = RACE_RUN
+    w.gate = GATES - 1
+    w.update(idle_frame(0.016, true, false))
+    assert(w.state == RACE_DONE && !w.shot.playing())
+}
