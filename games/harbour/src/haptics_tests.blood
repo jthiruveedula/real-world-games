@@ -40,3 +40,17 @@ test "a knock buzzes once, not for as long as the truck leans on the wall" {
         assert(w.buzz.drain(mut out) == 0)
     }
 }
+
+test "a knock makes the truck hop, but not with reduced motion" {
+    let w = world_new(7)
+    still(mut w)
+    let ground = w.car.pos.y
+    w.now.impact = 1.0
+    w.feel(0)
+    still(mut w)
+    assert(w.car.pos.y > ground + 0.02)
+    for _ in 0..60 {
+        still(mut w)
+    }
+    assert(std.f32.abs(w.car.pos.y - ground) < 0.01)
+}
