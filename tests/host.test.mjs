@@ -309,3 +309,23 @@ test('a drifting stick does not cancel the arrow held the other way', async () =
   g.run(0.05);
   assert.deepEqual(codesOf(g), [37]);
 });
+
+test('a pad can press Enter, and still drives after the page was hidden', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const g = await boot({ pads: [{ axes: [0, 0], buttons }] });
+  g.fire('gamepadconnected');
+  for (const b of [2, 9]) {
+    buttons[b].pressed = true;
+    g.run(0.05);
+    assert.deepEqual(codesOf(g), [13]);
+    buttons[b].pressed = false;
+  }
+  g.document.hidden = true;
+  g.fire('document:visibilitychange');
+  assert.equal(g.running(), false);
+  g.document.hidden = false;
+  g.fire('document:visibilitychange');
+  buttons[14] = { pressed: true, value: 1 };
+  g.run(0.05);
+  assert.deepEqual(codesOf(g), [65]);
+});

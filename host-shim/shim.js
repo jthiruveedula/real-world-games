@@ -246,12 +246,12 @@
   // Safari zooms on a pinch whatever the page says about touch.
   addEventListener('gesturestart', (e) => e.preventDefault());
   addEventListener('contextmenu', (e) => e.preventDefault());
-  // Cross to move; A brake, B horn (H), Y camera (C). The stick and the triggers go to the game
+  // Cross to move; A brake, B horn (H), Y camera (C), X and Start for Next and Again (Enter). The stick and the triggers go to the game
   // as they are, and also as keys after the others, for games that only read keys.
   // The browser is only asked once a controller has said it is there.
   let padded = false;
   addEventListener('gamepadconnected', () => { padded = true; });
-  const buttons = [[0, 32], [1, 72], [3, 67], [12, 87], [13, 83], [14, 65], [15, 68]];
+  const buttons = [[0, 32], [1, 72], [2, 13], [3, 67], [9, 13], [12, 87], [13, 83], [14, 65], [15, 68]];
   // Stick across, stick down, right trigger, left trigger.
   const analog = [0, 0, 0, 0];
   const AGAINST = { 65: [68, 39], 68: [65, 37], 87: [83, 40], 83: [87, 38] };
