@@ -45,14 +45,13 @@ test "a tall heap slides down to its natural angle and keeps its volume" {
     assert(s.at(1.0, 0.0) > 0)
 }
 
-test "the inverse kinematics puts the bucket hinge where it was asked" {
+test "the inverse kinematics keeps the teeth where they were asked as the bucket curls" {
     let g = rig_new(0.0, 0.0, 0.0)
-    let (r, h) = g.hinge()
-    assert(std.f32.abs(r - 3.6) < 0.05)
-    assert(std.f32.abs(h - 2.2) < 0.05)
+    for _i in 0..300 { g.reach(0.0, 2.2, POINT_CARRY, 1.0, TICK) }
     for _i in 0..300 { g.reach(0.0, 0.4, POINT_DIG, 1.0, TICK) }
-    let (_r2, h2) = g.hinge()
-    assert(std.f32.abs(h2 - 0.4) < 0.05)
+    let (_r, h) = g.hinge()
+    assert(std.f32.abs(h - 0.4) < 0.05)
+    assert(std.f32.abs(g.teeth().z - 2.9) < 0.08)
 }
 
 test "no joint moves faster than its hydraulics" {

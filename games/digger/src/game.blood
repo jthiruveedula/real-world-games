@@ -307,7 +307,7 @@ fn Game.bucket(mut g: Game, o: Orders, dt: f32) {
         g.events = g.events | EV_CLUNK
     }
     if t.y >= g.soil.height(t.x, t.z) - 0.01 { return }
-    let got = g.soil.cut(t.x, t.z, 0.65, std.num.max(tip_mm, low), BITE, BUCKET_FULL - g.load)
+    let got = g.soil.cut(t.x, t.z, 0.8, std.num.max(tip_mm, low), BITE, BUCKET_FULL - g.load)
     if got == 0 { return }
     g.load = g.load + got
     g.events = g.events | EV_SCRAPE
@@ -399,7 +399,7 @@ fn Game.judge(mut g: Game, dt: f32) {
     } else if g.level != L_FREE {
         // Looking over the ground costs a little, so not every tick.
         if (g.time * 60.0).to_u32_sat() % 6 == 0 { g.share = share_done(g.level, g.soil) }
-        done = g.share >= 0.84 && g.load == 0 && g.soil.quiet()
+        done = g.share >= (if g.level == L_PAD { 0.8 } else { 0.9 }) && g.load == 0 && g.soil.quiet()
     }
     if !done { return }
     g.won = 0.0

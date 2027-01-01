@@ -12,8 +12,9 @@ pub const BOOM: f32 = 2.8
 pub const STICK: f32 = 2.2
 pub const BUCKET: f32 = 0.85
 
-pub const REACH_NEAR: f32 = 2.2
-pub const REACH_FAR: f32 = 4.9
+/// How near and how far out the teeth can be asked to go.
+pub const REACH_NEAR: f32 = 2.1
+pub const REACH_FAR: f32 = 5.0
 
 /// Where the bucket points, as an angle above level: shut for carrying, open for
 /// digging, and tipped out to empty.
@@ -84,9 +85,9 @@ pub struct Rig {
 }
 
 pub fn rig_new(x: f32, z: f32, yaw: f32) -> Rig {
-    let r = 3.6
+    let r = 2.9
     let h = 2.2
-    let (boom, stick) = solve(r - PIVOT_FWD, h - PIVOT_UP)
+    let (boom, stick) = solve(r - BUCKET * std.f32.cos(POINT_CARRY) - PIVOT_FWD, h - PIVOT_UP)
     Rig { x: x, z: z, y: 0.0, yaw: yaw, swing: 0.0, boom: boom, stick: stick, bucket: POINT_CARRY - boom - stick, left: 0.0, right: 0.0, swing_speed: 0.0, left_run: 0.0, right_run: 0.0, nose: 0.0, lean: 0.0, nose_speed: 0.0, lean_speed: 0.0, want_r: r, want_h: h, working: 0.0 }
 }
 
@@ -125,7 +126,10 @@ pub fn Rig.slew(mut g: Rig, turn: f32, dt: f32) {
 pub fn Rig.reach(mut g: Rig, out: f32, height: f32, point: f32, slow: f32, dt: f32) {
     g.want_r = simkit.clampf(g.want_r + out * 1.5 * dt, REACH_NEAR, REACH_FAR)
     g.want_h = toward(g.want_h, height, 1.5 * dt)
-    let (boom, stick) = solve(g.want_r - PIVOT_FWD, g.want_h - PIVOT_UP)
+    // The target is where the teeth are, so curling the bucket does not move
+    // the place it digs.
+    let hinge = simkit.clampf(g.want_r - BUCKET * std.f32.cos(g.point()), 1.8, 5.1)
+    let (boom, stick) = solve(hinge - PIVOT_FWD, g.want_h - PIVOT_UP)
     let b = toward(g.boom, boom, BOOM_RATE * slow * dt)
     let s = toward(g.stick, stick, STICK_RATE * slow * dt)
     g.work(b - g.boom, s - g.stick, dt)
@@ -145,7 +149,7 @@ pub fn Rig.joints(mut g: Rig, boom: f32, stick: f32, curl: f32, slow: f32, dt: f
     g.bucket = p - b - s
     // The easy target follows, so changing mode does not make the arm jump.
     let (r, h) = g.hinge()
-    g.want_r = simkit.clampf(r, REACH_NEAR, REACH_FAR)
+    g.want_r = simkit.clampf(r + BUCKET * std.f32.cos(p), REACH_NEAR, REACH_FAR)
     g.want_h = h
 }
 

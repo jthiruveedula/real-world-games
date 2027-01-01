@@ -1,0 +1,170 @@
+namespace digger
+
+// Words for the top of the screen, and the flat things drawn over the picture.
+
+fn line(mut s: str, text: str) {
+    s.push(text)
+    s.push("\n")
+}
+
+pub fn level_name(level: u32) -> str {
+    match level {
+        0 => "First scoop",
+        1 => "Fill the truck",
+        2 => "Trench",
+        3 => "Find the pipe",
+        4 => "Rocks",
+        5 => "Flat pad",
+        6 => "Pond",
+        _ => "Free dig",
+    }
+}
+
+/// What to do right now, in a few words.
+fn World.hint(w: World) -> str {
+    let g = w.g
+    if g.won >= 0.0 { return if g.level == L_FREE { "" } else { "Hooray! Press Next" } }
+    if w.drive { return "Drive, then press Arm" }
+    let full = g.load >= BUCKET_FULL
+    if g.held != NO_ROCK { return if g.truck_here() { "Swing to the truck. TIP" } else { "Wait for the truck" } }
+    match g.level {
+        0 => if g.load > 900 { "Now press TIP" } else { "Hold DIG" },
+        1 => if !g.truck_here() { "Off it goes!" } else if full { "Swing to the truck. TIP" } else { "Hold DIG to scoop" },
+        2 => if full { "Swing aside. TIP" } else { "Dig the orange strip" },
+        3 => if full { "Swing aside. TIP" } else if g.on_pipe { "Clunk! Gently there" } else { "Dig softly to the pipe" },
+        4 => "DIG on a rock to lift it",
+        5 => if full { "TIP into a low spot" } else { "Dig orange, fill blue" },
+        6 => if full { "Swing aside. TIP" } else { "Dig out the pond" },
+        _ => "Dig anything you like",
+    }
+}
+
+pub fn World.words(w: World, touch: bool) -> str {
+    let g = w.g
+    let s = ""
+    if w.menu {
+        line(mut s, "Digger Site")
+        line(mut s, "Pick a job")
+        if !touch { line(mut s, "Arrows choose · Space starts") }
+        return s
+    }
+    let n = g.level + 1
+    let name = level_name(g.level)
+    line(mut s, "$n. $name")
+    let hint = w.hint()
+    line(mut s, hint)
+    if !touch {
+        if w.expert {
+            line(mut s, "A D swing · W S stick · Up Down boom")
+            line(mut s, "Space curl · H open · C drive")
+        } else {
+            line(mut s, "Arrows move · Space DIG · H TIP · C drive")
+        }
+    }
+    s
+}
+
+/// Button names; in the menu, the job discs' names.
+pub fn World.labels(w: World, width: f32, height: f32) -> str {
+    if !w.menu { return simkit.label_lines(pads(w.drive, w.expert, w.g.won >= 0.0), width, height) }
+    let spots = menu_spots(width, height)
+    let s = ""
+    for i in 0..spots.len() {
+        let name = if i.to_u32() == LEVELS {
+            if w.expert { "Joints ON" } else { "Joints OFF" }
+        } else {
+            level_name(i.to_u32())
+        }
+        let x = spots[i].x
+        let y = spots[i].y
+        let r = spots[i].r
+        s.push("$x\t$y\t$r\t$name\n")
+    }
+    s
+}
+
+/// A flat bar, in CSS pixels from the top left.
+fn bar(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, w: f32, h: f32) {
+    d.vec4(mut out, simkit.U_HUD, (x + w * 0.5) / inp.width * 2.0 - 1.0, 1.0 - (y + h * 0.5) / inp.height * 2.0, w / inp.width, h / inp.height)
+    d.float(mut out, simkit.U_ROT, 0.0)
+    d.mesh(mut out, M_BAR)
+}
+
+fn tint(mut d: simkit.Draw, mut out: [f32], r: f32, g: f32, b: f32, a: f32) { d.vec4(mut out, simkit.U_TINT, r, g, b, a) }
+
+fn disc(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, r: f32) { simkit.mark(mut d, mut out, inp, M_DISC, x, y, r, 0.0) }
+
+/// A stick: its ring, and the knob where it is pushed.
+fn stick(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, s: Stick, second: bool, kx: f32, ky: f32) {
+    let (hx, hy) = stick_home(inp.width, inp.height, second)
+    let x = if s.on { s.ox } else { hx }
+    let y = if s.on { s.oy } else { hy }
+    tint(mut d, mut out, 0.10, 0.05, 0.14, 0.30)
+    disc(mut d, mut out, inp, x, y, STICK_REACH)
+    let px = if s.on { s.x } else { kx }
+    let py = if s.on { s.y } else { ky }
+    let moved = std.f32.abs(px) > 0.05 || std.f32.abs(py) > 0.05
+    if moved { tint(mut d, mut out, 1.0, 0.62, 0.10, 0.92) } else { tint(mut d, mut out, 1.0, 1.0, 1.0, 0.70) }
+    disc(mut d, mut out, inp, x + px * 30.0, y - py * 30.0, 22.0)
+    // Four little points of the compass.
+    tint(mut d, mut out, 1.0, 1.0, 1.0, 0.75)
+    disc(mut d, mut out, inp, x, y - 43.0, 4.0)
+    disc(mut d, mut out, inp, x, y + 43.0, 4.0)
+    disc(mut d, mut out, inp, x - 43.0, y, 4.0)
+    disc(mut d, mut out, inp, x + 43.0, y, 4.0)
+}
+
+pub fn World.flat(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    simkit.hud_begin(mut d, mut out)
+    if w.menu {
+        tint(mut d, mut out, 0.06, 0.08, 0.14, 0.72)
+        bar(mut d, mut out, inp, 0.0, 0.0, inp.width, inp.height)
+        let spots = menu_spots(inp.width, inp.height)
+        for i in 0..spots.len() {
+            let s = spots[i]
+            let level = i.to_u32()
+            if level == w.picked {
+                tint(mut d, mut out, 1.0, 0.85, 0.15, 1.0)
+                disc(mut d, mut out, inp, s.x, s.y, s.r + 5.0)
+            }
+            if level == LEVELS && w.expert { tint(mut d, mut out, 0.80, 0.36, 0.04, 1.0) } else { tint(mut d, mut out, 0.16, 0.24, 0.40, 1.0) }
+            disc(mut d, mut out, inp, s.x, s.y, s.r)
+            if level < L_FREE {
+                let stars = (w.g.best >> (level * 2)) & 3
+                for k in 0..3 {
+                    if k < stars { tint(mut d, mut out, 1.0, 0.85, 0.15, 1.0) } else { tint(mut d, mut out, 0.5, 0.55, 0.65, 0.6) }
+                    disc(mut d, mut out, inp, s.x + (k.to_f32() - 1.0) * s.r * 0.46, s.y + s.r * 0.62, s.r * 0.17)
+                }
+            }
+        }
+        return
+    }
+    let won = w.g.won >= 0.0
+    // How much of the job is done: a column under the Menu button.
+    if w.g.level != L_FREE {
+        let tall = simkit.clampf(inp.height * 0.3, 90.0, 180.0)
+        let x = inp.width - 30.0
+        tint(mut d, mut out, 0.10, 0.05, 0.14, 0.55)
+        bar(mut d, mut out, inp, x, 84.0, 16.0, tall)
+        let full = (tall - 4.0) * simkit.clampf(w.g.share, 0.0, 1.0)
+        tint(mut d, mut out, 0.28, 0.86, 0.36, 1.0)
+        bar(mut d, mut out, inp, x + 2.0, 84.0 + 2.0 + tall - 4.0 - full, 12.0, full)
+    }
+    if won {
+        for k in 0..3 {
+            let r = simkit.clampf(inp.height * 0.05, 16.0, 34.0)
+            if k < w.g.stars { tint(mut d, mut out, 1.0, 0.85, 0.15, 1.0) } else { tint(mut d, mut out, 0.3, 0.3, 0.38, 0.7) }
+            disc(mut d, mut out, inp, inp.width * 0.5 + (k.to_f32() - 1.0) * r * 2.4, inp.height * 0.24, r)
+        }
+    } else {
+        let x = flag(inp.keys.right) - flag(inp.keys.left)
+        let y = flag(inp.keys.throttle) - flag(inp.keys.back)
+        if w.expert && !w.drive {
+            stick(mut d, mut out, inp, w.left, false, key_axis(inp, 68, 65), key_axis(inp, 87, 83))
+            stick(mut d, mut out, inp, w.right, true, key_axis(inp, 39, 37), key_axis(inp, 38, 40))
+        } else {
+            stick(mut d, mut out, inp, w.left, false, x, y)
+        }
+    }
+    simkit.draw_pads(mut d, mut out, inp, pads(w.drive, w.expert, won), w.down, M_DISC)
+}

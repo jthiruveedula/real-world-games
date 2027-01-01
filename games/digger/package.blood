@@ -3,5 +3,5 @@ Package {
     version: "0.1.0"
     caps: []
     deps: [Dep { name: "simkit", source: .Path { path: "../../kit" } }]
-    ffi: Ffi { symbols: ["sim_init", "sim_title", "sim_help", "sim_program_count", "sim_shader", "sim_uniforms", "sim_mesh_count", "sim_mesh", "sim_frame", "sim_stats", "sim_hud", "sim_labels", "sim_env", "sim_sound_label", "sim_mix", "sim_sound_info", "sim_sound", "sim_haptic", "sim_progress", "sim_restore"] }
+    ffi: Ffi { symbols: ["sim_init", "sim_title", "sim_help", "sim_program_count", "sim_shader", "sim_uniforms", "sim_mesh_count", "sim_mesh", "sim_frame", "sim_stats", "sim_hud", "sim_labels", "sim_env", "sim_sound_label", "sim_mix", "sim_sound_info", "sim_sound", "sim_haptic", "sim_progress", "sim_restore", "digger_look"] }
 }
