@@ -163,22 +163,19 @@ pub fn pad_layout(pads: Vec<Pad>, width: f32, height: f32) -> Vec<Button> { layo
 /// False when there are too many buttons for the screen; test a game's set with this.
 pub fn pads_fit(pads: Vec<Pad>, width: f32, height: f32) -> bool { fits(pads, pad_layout(pads, width, height), width, height) }
 
-/// Bit sets by pad id, and the first pointer on no button (or `NO_POINTER`).
-pub struct Pads {
-    /// Pressed now, by finger, mouse or key. Keep it and pass it back next frame.
-    down: u32
-    /// Down, for the `hold` pads only.
-    held: u32
-    /// Went down this frame.
-    pressed: u32
-    free: u64
-}
-
-pub fn read_pads(pads: Vec<Pad>, inp: Input, was_down: u32) -> Pads {
+fn read_but(pads: Vec<Pad>, inp: Input, was_down: u32, taken: u32) -> Pads {
     let all = pad_layout(pads, inp.width, inp.height)
     let down: u32 = 0
     let free = NO_POINTER
+    let bit: u32 = 1
     for i in 0..inp.px.len() {
+        let mine = i < 5 && (taken & bit) != 0
+        if i < 5 {
+            bit = bit << 1
+        }
+        if mine {
+            continue
+        }
         let near: f32 = 1.6
         let found: u32 = 0
         for b in all {
@@ -207,6 +204,33 @@ pub fn read_pads(pads: Vec<Pad>, inp: Input, was_down: u32) -> Pads {
         }
     }
     Pads { down: down, held: down & holding, pressed: down ^ (down & was_down), free: free }
+}
+
+/// Bit sets by pad id, and the first pointer on no button (or `NO_POINTER`).
+pub struct Pads {
+    /// Pressed now, by finger, mouse or key. Keep it and pass it back next frame.
+    down: u32
+    /// Down, for the `hold` pads only.
+    held: u32
+    /// Went down this frame.
+    pressed: u32
+    free: u64
+}
+
+pub fn read_pads(pads: Vec<Pad>, inp: Input, was_down: u32) -> Pads { read_but(pads, inp, was_down, 0) }
+
+/// `read_pads` beside the driving controls: a finger working one of those presses no button and
+/// is never `free`. Call `drive.read` first.
+pub fn read_pads_beside(pads: Vec<Pad>, inp: Input, was_down: u32, drive: DriveControls) -> Pads {
+    let taken: u32 = 0
+    let bit: u32 = 1
+    for i in 0..5 {
+        if drive.uses(i) {
+            taken = taken | bit
+        }
+        bit = bit << 1
+    }
+    read_but(pads, inp, was_down, taken)
 }
 
 /// The discs. Call after `hud_begin`; draw any picture of your own on top with `mark`.
