@@ -1,0 +1,31 @@
+namespace rally
+
+// Placeholder only: the real car sounds replace this file.
+
+pub struct CarSound {
+    rpm: f32
+    throttle: f32
+    speed: f32
+    slip: f32
+    gravel: f32
+    wet: f32
+    shift: bool
+    landing: f32
+    crash: f32
+    tunnel: f32
+    countdown: bool
+    go: bool
+    checkpoint: bool
+    finish: bool
+}
+
+pub fn sound_loop_list() -> Vec<bool> {
+    let loops: Vec<bool> = [true]
+    loops
+}
+
+pub fn sound_samples(id: u32) -> Vec<f32> { simkit.engine_voice() }
+
+pub fn sound_frame(mut mix: simkit.Mixer, s: CarSound, dt: f32) {
+    mix.voice(0, 0.15, 0.4 + s.rpm / 4000.0)
+}
