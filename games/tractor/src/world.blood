@@ -37,13 +37,15 @@ pub struct World {
     /// Go or reverse is held, and the smoothed strain on the engine that follows.
     pedal: bool
     load: f32
+    /// Gentle vibrations for knocks and jobs done.
+    buzz: simkit.Haptics
 }
 
 pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World { pedal: false, load: 0.0, meshes: meshes()
+    World { buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
@@ -184,6 +186,7 @@ fn World.choose(mut w: World, tile: u32) {
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = std.f32.min(inp.dt, 0.05)
     w.time += dt
+    w.buzz.tick(dt)
     let done = w.game.phase == PH_DONE
     let pads = pads_for(w.screen, w.game.stage, done)
     let touch = simkit.read_pads(pads, inp, w.down)
@@ -238,6 +241,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     for c in fresh {
         if c == 72 {
             w.game.events = w.game.events | EV_HORN
+            w.buzz.tap()
         } else if c == 82 {
             w.start(w.game.level)
             return
@@ -274,6 +278,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, touch: sim
         if ground is .Some(p) {
             if p.sub(w.game.truck.rear().add(fwd(w.game.truck.yaw))).len() < 2.2 {
                 w.game.events = w.game.events | EV_HORN
+                w.buzz.tap()
             }
             for b in w.game.life.birds {
                 if b.p.y < 1.5 && p.sub(p2(b.p.x, b.p.z)).len() < 1.5 {
@@ -409,6 +414,17 @@ fn World.voices(mut w: World, dt: f32) {
     }
     let e = w.game.events
     w.game.events = 0
+    // A knock for the hitch, three little pulses for a job done, and a rumble in the furrow
+    // while someone is playing.
+    if (e & EV_CLUNK) != 0 {
+        w.buzz.bump()
+    }
+    if (e & EV_CHIME) != 0 {
+        w.buzz.success()
+    }
+    if digging && w.game.phase == PH_PLOUGH && pace > 0.15 && w.idle < 1.0 {
+        w.buzz.rumble()
+    }
     let ids: [u32; 6] = [S_HORN, S_CLUNK, S_CHIME, S_CHIRP, S_BAA, S_QUACK]
     let bits: [u32; 6] = [EV_HORN, EV_CLUNK, EV_CHIME, EV_CHIRP, EV_BAA, EV_QUACK]
     let gains: [f32; 6] = [0.45, 0.35, 0.4, 0.3, 0.14, 0.18]

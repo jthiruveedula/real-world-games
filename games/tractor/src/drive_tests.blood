@@ -271,3 +271,24 @@ test "the engine strains under the pedal and settles when it is let go" {
     assert(w.mix.levels[S_ENGINE.to_u64() * 2] < held)
     assert(w.mix.levels[S_ENGINE.to_u64() * 2 + 1] < revs)
 }
+
+test "the horn buzzes once and a parked tractor never does" {
+    let w = world_new(7)
+    w.screen = SCREEN_PLAY
+    let out: [f32; 16] = [0.0; 16]
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.016666667
+    raw[1] = 375.0
+    raw[2] = 667.0
+    for _ in 0..120 {
+        w.update(simkit.read_input(raw))
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    // H, the horn's key.
+    raw[4] = 1.0
+    raw[5] = 72.0
+    w.update(simkit.read_input(raw))
+    assert(w.buzz.drain(mut out) == 1 && out[0] == 12.0)
+    w.update(simkit.read_input(raw))
+    assert(w.buzz.drain(mut out) == 0)
+}
