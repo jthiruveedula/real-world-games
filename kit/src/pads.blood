@@ -233,26 +233,74 @@ pub fn read_pads_beside(pads: Vec<Pad>, inp: Input, was_down: u32, drive: DriveC
     read_but(pads, inp, was_down, taken)
 }
 
-/// The discs. Call after `hud_begin`; draw any picture of your own on top with `mark`.
+/// The picture for a pad's word, for players who cannot read it yet.
+fn icon_of(label: str) -> u32 {
+    if label == "Left" { return ICON_LEFT }
+    if label == "Right" { return ICON_RIGHT }
+    if label == "Up" || label == "Go" || label == "GO" || label == "Launch" { return ICON_UP }
+    if label == "Down" || label == "Back" { return ICON_DOWN }
+    if label == "Brake" || label == "Stop" { return ICON_STOP }
+    if label == "Horn" || label == "Toot" { return ICON_HORN }
+    if label == "View" { return ICON_CAMERA }
+    if label == "Menu" { return ICON_HOME }
+    if label == "Again" { return ICON_AGAIN }
+    if label == "Next" { return ICON_NEXT }
+    if label == "Fast" { return ICON_MORE }
+    if label == "Slow" { return ICON_LESS }
+    if label == "Close" { return ICON_CLOSE }
+    if label == "Water" { return ICON_DROP }
+    if label == "Calm" { return ICON_CALM }
+    ICON_NONE
+}
+
+/// Smaller discs than this have room for the word alone.
+const ICON_ROOM: f32 = 28.0
+
+/// True when a key that the game reads itself is down for this pad: Space for a pad on Space,
+/// and for a pad with no key of its own the arrow or WASD key its word names.
+pub fn pad_keyed(p: Pad, inp: Input) -> bool {
+    if p.key == 32 {
+        return inp.keys.handbrake
+    }
+    if p.key != 0 {
+        return false
+    }
+    let kind = icon_of(p.label)
+    (kind == ICON_LEFT && inp.keys.left) || (kind == ICON_RIGHT && inp.keys.right) || (kind == ICON_UP && inp.keys.throttle) || (kind == ICON_DOWN && inp.keys.back) || (p.label == "Brake" && inp.keys.handbrake)
+}
+
+/// The discs and their pictures. Call after `hud_begin`; draw any picture of your own on top
+/// with `mark` on a pad whose word has none (a blank word never has one).
 pub fn draw_pads(mut d: Draw, mut out: [f32], inp: Input, pads: Vec<Pad>, down: u32, disc: u32) {
-    for b in pad_layout(pads, inp.width, inp.height) {
-        if (down & (1 << b.id)) != 0 {
-            d.vec4(mut out, U_TINT, 0.80, 0.36, 0.04, 0.90)
-        } else {
-            d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.62)
+    draw_pads_with(mut d, mut out, inp, pads, down, 0, disc)
+}
+
+/// `draw_pads` with a bit set, by pad id, of pads that cannot be used just now, drawn faint.
+pub fn draw_pads_with(mut d: Draw, mut out: [f32], inp: Input, pads: Vec<Pad>, down: u32, off: u32, disc: u32) {
+    let all = pad_layout(pads, inp.width, inp.height)
+    for i in 0..all.len() {
+        let b = all[i]
+        let dead = (off & (1 << b.id)) != 0
+        let on = !dead && ((down & (1 << b.id)) != 0 || pad_keyed(pads[i], inp))
+        face(mut d, mut out, on, dead)
+        mark(mut d, mut out, inp, disc, b.x, b.y, if on { b.r * 1.08 } else { b.r }, 0.0)
+        let kind = icon_of(pads[i].label)
+        if kind != ICON_NONE && b.r >= ICON_ROOM {
+            icon(mut d, mut out, inp, disc, kind, b.x, b.y - b.r * 0.26, b.r * 0.40, dead)
         }
-        mark(mut d, mut out, inp, disc, b.x, b.y, b.r, 0.0)
     }
 }
 
-/// What `sim_labels` answers: one line a pad, "x, y, radius, label" parted by tabs.
+/// What `sim_labels` answers: one line a pad, "x, y, radius, label" parted by tabs. Under a
+/// picture the word sits low in its disc.
 pub fn label_lines(pads: Vec<Pad>, width: f32, height: f32) -> str {
     let all = pad_layout(pads, width, height)
     let s = ""
     for i in 0..all.len() {
+        let low: f32 = if all[i].r >= ICON_ROOM && icon_of(pads[i].label) != ICON_NONE { all[i].r * 0.42 } else { 0.0 }
         s.push(glsl_num(all[i].x))
         s.push("\t")
-        s.push(glsl_num(all[i].y))
+        s.push(glsl_num(all[i].y + low))
         s.push("\t")
         s.push(glsl_num(all[i].r))
         s.push("\t")

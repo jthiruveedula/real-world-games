@@ -9,15 +9,17 @@ const shim = readFileSync(new URL('../host-shim/shim.js', import.meta.url), 'utf
 
 async function boot(options = {}) {
   const { haptic = true, vibrate = true, store = {} } = options;
-  const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0 };
+  const heard = {}, calls = { vibrate: [], samples: [], audio: [], texture: [], programs: 0, focus: 0, made: 0 };
+  const page = { focused: true };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
-  const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
+  const element = (id) => ({ id, style: {}, children: [], attrs: {}, appendChild(c) { this.children.push(c); }, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
-    addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() {},
+    addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() { if (options.gone) throw new Error('NotFoundError'); }, focus() { calls.focus++; },
     getContext: () => gl });
   const gl = new Proxy({}, { get: (_, k) => {
     if (k === 'createProgram') return () => (calls.programs++, {});
     if (k === 'renderbufferStorageMultisample') return (target, samples) => calls.samples.push(samples);
+    if (k === 'texParameteri') return (target, name, value) => calls.texture.push([name, value]);
     if (k === 'getParameter') return () => 4;
     if (k === 'checkFramebufferStatus') return () => options.status || 'FRAMEBUFFER_COMPLETE';
     if (k === 'isContextLost') return () => false;
@@ -42,7 +44,7 @@ async function boot(options = {}) {
     sim_mesh_count: () => 0, sim_env: () => 0, sim_hud: () => 0, sim_sound_label: () => 0, sim_stats: () => 0,
     // One loop and one one-shot.
     sim_sound_info: (at) => { new Float32Array(memory.buffer, at, 4).set([2, 22050, 1, 0]); return 4; },
-    sim_sound: () => 4,
+    sim_sound: (id, at, n) => (n && calls.made++, 4),
     sim_mix: (h, at) => { new Float32Array(memory.buffer, at, mix.length).set(mix); return mix.length; },
     // One scene picture with four samples, as `scene_pass` asks for.
     sim_frame: (h, inAt, n, outAt) => {
@@ -54,14 +56,19 @@ async function boot(options = {}) {
     ...(haptic && { sim_haptic: (h, at) => { if (!cue) return 0; new Float32Array(memory.buffer, at, 1)[0] = cue; cue = 0; return 1; } }),
   };
   if (options.drive) x.sim_drive = () => 1;
+  if (options.labels) x.sim_labels = (h, w, ht, at, cap) => {
+    const text = new TextEncoder().encode(options.labels);
+    new Uint8Array(memory.buffer, at, cap).set(text);
+    return text.length;
+  };
   const elements = {};
   let tick = null, now = 1000;
   const context = {
-    document: { hidden: false, getElementById: (id) => (elements[id] ||= element(id)), createElement: element, addEventListener: on('document:') },
+    document: { hidden: false, documentElement: { dataset: {} }, hasFocus: () => page.focused, getElementById: (id) => (elements[id] ||= element(id)), createElement: element, addEventListener: on('document:') },
     navigator: { getGamepads: () => options.pads || [], ...(vibrate && { vibrate: (p) => calls.vibrate.push(p) }) },
     AudioContext,
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
-    matchMedia: () => ({ matches: true }), addEventListener: on(''), devicePixelRatio: 3,
+    onerror: () => {}, matchMedia: (q) => ({ matches: !(options.noMouse && q.includes('hover')) }), addEventListener: on(''), devicePixelRatio: 3,
     requestAnimationFrame: (f) => { tick = f; return 1; }, cancelAnimationFrame: () => { tick = null; },
     performance: { now: () => now }, WebAssembly: { instantiate: async () => ({ instance: { exports: x } }) },
     atob, TextDecoder, Uint8Array, Float32Array, Math, Number, Array, Set, Map,
@@ -70,14 +77,14 @@ async function boot(options = {}) {
   vm.runInNewContext(shim, context);
   await new Promise((done) => setImmediate(done));
   return {
-    calls, store, elements, document: context.document,
+    calls, store, page, elements, document: context.document,
     canvas: () => elements.view,
     fire: (key, event = {}) => (heard[key] || []).forEach((f) => f({ preventDefault() {}, ...event })),
     // Draw frames `ms` apart for `seconds`.
     run: (seconds, ms = 16) => { for (let i = 0; i < seconds * 1000 / ms && tick; i++) tick(now += ms); },
     buzz: (ms) => { cue = ms; },
     mix: (values) => { mix = values; },
-    running: () => !!tick,
+    running: () => !!tick, onerror: () => context.onerror,
   };
 }
 
@@ -205,6 +212,24 @@ test('fingers get small numbers of their own, whatever the browser calls them', 
   assert.deepEqual(ids(g), [2, 3, 1]);
 });
 
+test('a finger gone before it can be captured is one quick tap, not an error', async () => {
+  const g = await boot({ gone: true });
+  g.fire('view:pointerdown', finger(5, 50));
+  g.run(0.016);
+  assert.deepEqual(ids(g), [1]);
+  g.run(0.05);
+  assert.deepEqual(ids(g), []);
+});
+
+test('once the game has started, a stray error no longer says it could not start', async () => {
+  assert.equal((await boot()).onerror(), null);
+});
+
+test('a game without a sky map still asks for a texture level that exists', async () => {
+  const levels = (await boot()).calls.texture.filter(([name]) => name === 'TEXTURE_MAX_LEVEL');
+  assert.deepEqual(levels, [['TEXTURE_MAX_LEVEL', 0]]);
+});
+
 test('the game is told once that the player has been away', async () => {
   const g = await boot();
   g.run(0.05);
@@ -265,4 +290,100 @@ test('a slow device starts next time at the detail it ended on', async () => {
   again.run(60);
   assert.equal(again.canvas().width, 800);
   assert.equal(again.store['real-world-games:detail'], '0');
+});
+
+// Issue 4: arrows that did nothing.
+test('the canvas takes the focus, and a mouse player is told when keys will not arrive', async () => {
+  const g = await boot();
+  assert.equal(g.canvas().tabIndex, 0);
+  assert.equal(g.calls.focus, 1);
+  g.fire('view:pointerdown', { pointerId: 1, pointerType: 'mouse', clientX: 50, clientY: 50 });
+  assert.equal(g.calls.focus, 2);
+  g.page.focused = false;
+  g.fire('blur');
+  assert.equal(g.document.documentElement.dataset.keys, 'away');
+  assert.equal(g.elements['click-to-play'].hidden, false);
+  g.page.focused = true;
+  g.fire('focus');
+  assert.equal(g.elements['click-to-play'].hidden, true);
+  const tablet = await boot({ noMouse: true });
+  tablet.page.focused = false;
+  tablet.fire('blur');
+  assert.equal(tablet.document.documentElement.dataset.keys, 'here');
+});
+
+const codesOf = (g) => g.calls.input.slice(5, 5 + g.calls.input[4]);
+const key = (g, code, keyCode = 0) => g.fire('keydown', { code, key: code, keyCode, target: {} });
+
+test('driving keys are never crowded out, and WASD go by position', async () => {
+  const g = await boot();
+  for (let i = 0; i < 9; i++) key(g, 'F' + i, 112 + i);
+  key(g, 'ArrowLeft', 37);
+  // On a French keyboard the key in the A place types q.
+  key(g, 'KeyA', 81);
+  g.run(0.05);
+  assert.deepEqual(codesOf(g).slice(0, 2), [37, 65]);
+});
+
+test('a drifting stick does not cancel the arrow held the other way', async () => {
+  const pad = { axes: [0.9, 0], buttons: [] };
+  const g = await boot({ pads: [pad] });
+  g.fire('gamepadconnected');
+  key(g, 'ArrowLeft', 37);
+  g.run(0.05);
+  assert.deepEqual(codesOf(g), [37]);
+});
+
+test('a pad can press Enter, and still drives after the page was hidden', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const g = await boot({ pads: [{ axes: [0, 0], buttons }] });
+  g.fire('gamepadconnected');
+  for (const b of [2, 9]) {
+    buttons[b].pressed = true;
+    g.run(0.05);
+    assert.deepEqual(codesOf(g), [13]);
+    buttons[b].pressed = false;
+  }
+  g.document.hidden = true;
+  g.fire('document:visibilitychange');
+  assert.equal(g.running(), false);
+  g.document.hidden = false;
+  g.fire('document:visibilitychange');
+  buttons[14] = { pressed: true, value: 1 };
+  g.run(0.05);
+  assert.deepEqual(codesOf(g), [65]);
+});
+
+test('a pad picks an on-screen button with a bumper and presses it with X', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const g = await boot({ pads: [{ axes: [0, 0], buttons }], labels: '40\t30\t24\tMenu\n200\t50\t0\tPress Launch\n300\t700\t40\tGO\n' });
+  const tap = (b, down) => { buttons[b].pressed = down; g.run(0.05); };
+  const touch = () => g.calls.input.slice(14, 18);
+  g.fire('gamepadconnected');
+  g.run(0.3);
+  tap(5, true); tap(5, false);
+  tap(5, true); tap(5, false);
+  // The words with no button are stepped over.
+  assert.equal(g.document.getElementById('labels').children[2].style.outline, '3px solid #fff');
+  tap(2, true);
+  assert.deepEqual(touch(), [1, 99, 300, 700]);
+  assert.deepEqual(codesOf(g), []);
+  tap(2, false);
+  assert.equal(touch()[0], 0);
+  // Driving lets go of the pick, so X is Enter again.
+  tap(14, true); tap(14, false);
+  tap(2, true);
+  assert.deepEqual(codesOf(g), [13]);
+});
+
+test('sounds are made while loading, and a steady mix is sent to the card once', async () => {
+  const g = await boot();
+  assert.equal(g.calls.made, 2);
+  g.fire('pointerdown');
+  assert.equal(g.calls.made, 2);
+  g.mix([0.5, 0.3, 1, 0.4, 1, 0]);
+  g.run(0.05);
+  const after = g.calls.audio.length;
+  g.run(1);
+  assert.equal(g.calls.audio.length, after);
 });

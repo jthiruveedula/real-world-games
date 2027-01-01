@@ -20,6 +20,11 @@ the top left.
 | 2: point where to go | arrows, Space for the horn | press or hold on the water, near or far (a press on the sky steers that way too); a press on the berth docks |
 | 3: wheel and throttle | arrows, Space horn, H to unhook | wheel and lever on screen, Horn, Unhook |
 
+Left or Right alone at age 5-7 gives the tug enough way on to turn. The drawn lever follows the
+keys. At age 2-4 a tap made while she is loading counts. On a phone held sideways the Horn sits in
+the top row, clear of the tug. A toot blows a cloud from the funnel and the passengers hop. At age
+2-4 rings spread from the tug until the first press, and each touch leaves a ripple.
+
 On short screens the text panel drops to two lines so it does not cover the
 destination. With reduced motion there are no dolphins, the cheer balloons hang
 still and the water jets do not move.

@@ -32,7 +32,8 @@ fn World.kids(w: World, tug: simkit.M4, mut d: simkit.Draw, mut out: [f32], calm
         let id = M_KID + i.to_u32()
         let deck = simkit.m4_yaw(spots[i], 0.0)
         if g.phase == FERRY {
-            put(mut d, mut out, tug.mul(deck), id)
+            let jump: f32 = if calm { 0.0 } else { 0.9 * std.f32.abs(std.f32.sin(w.honk * 10.0 + k)) * std.f32.min(w.honk * 3.0, 1.0) }
+            put(mut d, mut out, tug.mul(simkit.m4_yaw(spots[i].add(at(0.0, jump, 0.0)), 0.0)), id)
         } else if g.phase == BOARD || g.phase == CHEER && !g.towed {
             let pier_id = if g.phase == BOARD { g.from } else { g.to }
             let p = pier(pier_id)
@@ -138,6 +139,12 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
             put(mut d, mut out, simkit.m4_yaw(at(goal.x, 9.0 + hover, goal.z), t * 1.5), M_PIN)
         }
     }
+    // Age 2-4 cannot read "Tap to go": rings spread from the tug until somebody does.
+    if g.stage == 1 && g.phase == BOARD {
+        let beat: f32 = if calm { 0.5 } else { std.f32.rem_euclid(w.time, 1.2) / 1.2 }
+        let r = 4.0 + beat * 7.0
+        put(mut d, mut out, stretched(at(b.x, sea_height(b.x, b.z, g.env) + 0.6, b.z), 0.0, r, 1.0, r), M_RING)
+    }
     if w.aim_left > 0.0 {
         put(mut d, mut out, stretched(at(w.aim.x, sea_height(w.aim.x, w.aim.z, g.env) + 0.4, w.aim.z), -t, 2.0, 1.0, 2.0), M_RING)
     }
@@ -205,6 +212,16 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
             let p = b.point(-1.25 - life * 3.5, 0.0)
             let size = 0.75 * std.f32.sin(life * simkit.PI)
             put(mut d, mut out, stretched(at(p.x, b.y + 4.5 + life * 2.2, p.z), k, size, size, size), M_PUFF)
+        }
+    }
+    // A toot is seen too: a cloud blown out of the funnel.
+    if w.honk > 0.0 {
+        let age = HONK - w.honk
+        for i in 0..4 {
+            let k = i.to_f32()
+            let size = 0.6 + age * 2.0 + k * 0.15
+            let p = b.point(-1.25 - k * 0.5, 0.0)
+            put(mut d, mut out, stretched(at(p.x + (k - 1.5) * age, b.y + 5.2 + k * 0.6 + age * 3.0, p.z), k, size, size, size), M_PUFF)
         }
     }
     // Spray from the bow at speed.
@@ -322,7 +339,7 @@ fn World.overlay(w: World, inp: simkit.Input, cam: simkit.Camera, mut d: simkit.
             simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y + (i.to_f32() - 2.0) * 37.0, 36.0, 0.0)
         }
         d.vec4(mut out, simkit.U_TINT, 0.95, 0.30, 0.12, 0.95)
-        simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y - w.lever * (LEVER_H * 0.5 - 18.0), 27.0, 0.0)
+        simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y - w.lever_shown * (LEVER_H * 0.5 - 18.0), 27.0, 0.0)
     }
     simkit.draw_pads(mut d, mut out, inp, w.pads(inp.width, inp.height), w.down, M_DISC)
 }
