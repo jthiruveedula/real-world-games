@@ -1,0 +1,215 @@
+namespace fire
+
+// The shared driving controls, as the engine uses them. Fingers are (id, x, y).
+
+fn panel(w: f32, h: f32) -> [f32; 40] {
+    let raw: [f32; 40] = [0.0; 40]
+    raw[0] = 0.016666667
+    raw[1] = w
+    raw[2] = h
+    raw[3] = 1.0
+    raw[38] = 1.0
+    raw
+}
+
+fn finger(mut raw: [f32], id: u32, x: f32, y: f32) {
+    let n = raw[14].to_u32_sat().to_u64()
+    raw[15 + n * 3] = id.to_f32()
+    raw[16 + n * 3] = x
+    raw[17 + n * 3] = y
+    raw[14] += 1.0
+}
+
+fn run(mut w: World, raw: [f32], n: u32) {
+    for _ in 0..n {
+        let inp = simkit.read_input(raw)
+        w.update(mut inp)
+    }
+}
+
+fn driver(stage: u32) -> World {
+    let w = world_new(1)
+    w.game.stage = stage
+    w.game.start()
+    w
+}
+
+// Landscape tablet: the gas pedal is in the lower right corner.
+const WIDE: f32 = 1024.0
+const TALL: f32 = 600.0
+
+fn speed_at(y: f32) -> f32 {
+    let w = driver(2)
+    let raw = panel(WIDE, TALL)
+    finger(mut raw, 1, WIDE - 63.0, y)
+    run(mut w, raw, 90)
+    w.game.engine.v
+}
+
+test "pressing higher on the gas pedal drives the engine faster" {
+    let soft = speed_at(TALL - 48.0)
+    let hard = speed_at(TALL - 150.0)
+    assert(soft > 0.3)
+    assert(hard > soft * 1.25)
+}
+
+fn wheels(slide: f32) -> f32 {
+    let w = driver(2)
+    let raw = panel(WIDE, TALL)
+    finger(mut raw, 1, 150.0, 450.0)
+    run(mut w, raw, 2)
+    raw[16] = 150.0 + slide
+    run(mut w, raw, 40)
+    w.game.engine.steer
+}
+
+test "a small slide turns the wheels a little, a long one further, each its own way" {
+    let little = std.f32.abs(wheels(30.0))
+    let full = std.f32.abs(wheels(90.0))
+    assert(little > 0.01 && full > little * 1.5)
+    assert(wheels(90.0) * wheels(-90.0) < 0.0)
+}
+
+test "a finger held through the menu does not drive until it is lifted" {
+    let w = driver(2)
+    let raw = panel(WIDE, TALL)
+    finger(mut raw, 1, WIDE - 63.0, TALL - 150.0)
+    run(mut w, raw, 30)
+    w.game.go_to(MENU)
+    run(mut w, raw, 5)
+    w.game.start()
+    let at = w.game.engine.z
+    run(mut w, raw, 60)
+    assert(std.f32.abs(w.game.engine.z - at) < 0.01)
+    let up = panel(WIDE, TALL)
+    run(mut w, up, 2)
+    run(mut w, raw, 60)
+    assert(std.f32.abs(w.game.engine.z - at) > 0.5)
+}
+
+test "easy drive goes after one touch, and waits to be touched again after the menu" {
+    let w = driver(2)
+    let raw = panel(WIDE, TALL)
+    raw[37] = 1.0
+    finger(mut raw, 1, 150.0, 450.0)
+    run(mut w, raw, 60)
+    assert(w.game.engine.v > 0.5)
+    w.game.go_to(MENU)
+    run(mut w, raw, 3)
+    w.game.start()
+    let at = w.game.engine.z
+    run(mut w, raw, 60)
+    assert(std.f32.abs(w.game.engine.z - at) < 0.01)
+}
+
+test "the youngest get no driving controls, and older ones see Stop, not Drift" {
+    let w = driver(2)
+    run(mut w, panel(WIDE, TALL), 1)
+    let words = stop_labels(w.drive.label_lines(WIDE, TALL))
+    assert(words.len() > 0)
+    assert(stop_labels("1\t2\t3\tDrift\n") == "1\t2\t3\tStop\n")
+    let young = driver(0)
+    run(mut young, panel(WIDE, TALL), 2)
+    assert(young.drive.label_lines(WIDE, TALL).len() == 0)
+}
+
+test "a finger on a pedal presses no button" {
+    let w = driver(1)
+    let raw = panel(667.0, 375.0)
+    finger(mut raw, 1, 667.0 - 63.0, 290.0)
+    run(mut w, raw, 30)
+    assert(w.game.screen == DRIVE && w.game.engine.v > 0.5 && w.down == 0)
+}
+
+test "an age or call key held for a few frames picks and does not start the call" {
+    let codes: [f32; 2] = [90.0, 51.0]
+    for code in codes {
+        let w = world_new(1)
+        let raw = panel(WIDE, TALL)
+        raw[4] = 1.0
+        raw[5] = code
+        run(mut w, raw, 8)
+        assert(w.game.screen == MENU)
+    }
+}
+
+test "a palm resting on the glass does not stop a tap from splashing" {
+    let w = driver(0)
+    w.game.go_to(SPRAY)
+    let palm = panel(WIDE, TALL)
+    finger(mut palm, 1, 100.0, TALL - 40.0)
+    run(mut w, palm, 20)
+    w.game.burst = 0.0
+    finger(mut palm, 2, WIDE * 0.5, TALL * 0.5)
+    run(mut w, palm, 1)
+    assert(w.game.burst > 0.0)
+}
+
+test "a controller's A button goes on to the next call after the cheer" {
+    let w = driver(0)
+    w.game.go_to(CHEER)
+    let idle = panel(WIDE, TALL)
+    run(mut w, idle, 180)
+    let raw = panel(WIDE, TALL)
+    raw[4] = 1.0
+    raw[5] = 32.0
+    run(mut w, raw, 2)
+    assert(w.game.screen == DRIVE)
+    assert(w.game.call == 1)
+}
+
+test "easy drive goes forwards again after the brake is held and let go" {
+    let w = driver(1)
+    let raw = panel(WIDE, TALL)
+    raw[38] = 1.0
+    finger(mut raw, 1, 150.0, 450.0)
+    run(mut w, raw, 60)
+    finger(mut raw, 2, WIDE - 63.0, TALL - 60.0)
+    run(mut w, raw, 240)
+    raw[14] = 1.0
+    run(mut w, raw, 300)
+    assert(w.game.engine.v > 0.3)
+}
+
+test "smoke shows it is being soaked, and pops confetti when it goes" {
+    let w = driver(1)
+    w.game.go_to(SPRAY)
+    let at = w.game.smoke[0].p
+    w.game.smoke[0].s = 0.001
+    for _ in 0..3 {
+        w.game.water.pour(at, Spray { yaw: 0.0, pitch: 0.0 })
+    }
+    w.game.tick(no_hands())
+    assert(w.game.smoke[0].s == 0.0)
+    assert(w.game.smoke[0].wet > 0.0)
+    let bits: u32 = 0
+    for i in 0..PUFFS {
+        if w.game.puffs[i].kind == 2 && w.game.puffs[i].age < w.game.puffs[i].life { bits += 1 }
+    }
+    assert(bits >= 18)
+    for _ in 0..30 {
+        w.game.tick(no_hands())
+    }
+    assert(w.game.smoke[0].wet == 0.0)
+}
+
+/// A second finger on the middle of the pad `id`, beside a palm that never lifts.
+fn beside_palm(mut w: World, id: u32) {
+    let resting = panel(WIDE, TALL)
+    finger(mut resting, 1, 100.0, TALL - 40.0)
+    run(mut w, resting, 3)
+    for b in simkit.pad_layout(w.pads(WIDE, TALL), WIDE, TALL) {
+        if b.id == id {
+            finger(mut resting, 2, b.x, b.y)
+        }
+    }
+    run(mut w, resting, 3)
+}
+
+test "a palm held through a change of screen does not deaden the next buttons" {
+    let w = driver(2)
+    beside_palm(mut w, PAD_MENU)
+    assert(w.game.screen == MENU)
+    beside_palm(mut w, PAD_LEVEL + 3)
+    assert(w.game.call == 3)
+}

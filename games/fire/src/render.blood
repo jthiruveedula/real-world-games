@@ -272,6 +272,13 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         w.one(mut d, mut out, M_DROP, placed(simkit.v3(at.x, 4.6 + 0.4 * beat, at.z), t, 0.5).mul(rot_x(simkit.PI * 0.5)))
     }
     d.state(mut out, true, false, 1, 0)
+    // Parked: a green ring spreads from the box. Reduced motion keeps it still and lets it fade.
+    let flash = w.game.bay_flash()
+    if flash > 0.0 {
+        let spread: f32 = if calm { 0.0 } else { (1.0 - flash) * 4.0 }
+        paint(mut d, mut out, 0.25, 1.0, 0.45, 0.9 * flash)
+        w.one(mut d, mut out, M_RING, placed(simkit.v3(w.game.lvl.bx, 0.14, w.game.lvl.bz), 0.0, 3.4 + spread))
+    }
     if w.game.screen == SPRAY && w.game.stage == 2 {
         let tip = w.game.ladder.tip(w.game.engine)
         let s = w.game.smoke[w.game.target()].p
@@ -292,14 +299,17 @@ fn World.soft(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     for k in 0..w.game.smoke.len() {
         let s = w.game.smoke[k]
         if s.s > 0.0 {
+            // Smoke that is being soaked ducks and turns pale, so a hit shows at once.
+            let wet = simkit.clampf(s.wet * 5.0, 0.0, 1.0)
+            let duck: f32 = if calm { 0.0 } else { wet * (0.14 + 0.05 * std.f32.sin(t * 20.0)) }
             for i in 0..16 {
                 let u = std.f32.rem_euclid(i.to_f32() / 16.0 + t * 0.11, 1.0)
                 let sway = std.f32.sin(u * 7.0 + i.to_f32() * 2.4)
                 let x = s.p.x + wind.x * u * 1.3 + sway * u * 1.4
                 let y = s.p.y - 0.5 + u * 11.0
                 let z = s.p.z + std.f32.cos(u * 5.0 + i.to_f32()) * u * 1.2
-                let size = (0.55 + 2.0 * u) * (0.45 + 0.55 * s.s)
-                let tone: f32 = 0.10 + 0.16 * u
+                let size = (0.55 + 2.0 * u) * (0.45 + 0.55 * s.s) * (1.0 - duck)
+                let tone: f32 = 0.10 + 0.16 * u + 0.14 * wet
                 // Puffs close to the camera thin out so they never wall off the view.
                 let at = simkit.v3(x, y, z)
                 let near = simkit.clampf((at.sub(eye).len() - size - 5.0) / 12.0, 0.0, 1.0)
@@ -350,6 +360,9 @@ fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.I
         lit = lit | (1 << (PAD_STAGE + w.game.stage)) | (1 << (PAD_LEVEL + w.game.call))
     }
     simkit.draw_pads(mut d, mut out, inp, pads, lit, M_DISC)
+    if w.game.screen == DRIVE && w.game.stage > 0 {
+        w.drive.draw(mut d, mut out, inp, M_DISC)
+    }
     if w.game.screen == DRIVE && w.game.stage == 2 {
         let cam = w.view.camera()
         let ahead = simkit.flat_ahead(cam)
