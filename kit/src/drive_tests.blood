@@ -237,3 +237,33 @@ test "the controls fit phones and tablets, both ways up, with and without a tool
         clear(drive_spots(w, h, true), w, h, true)
     }
 }
+
+test "automatic gas stops after time away and on reset, until a finger drives again" {
+    let c = drive_controls()
+    let touch = block(1024.0, 600.0)
+    touch[37] = 1.0
+    finger(mut touch, 1, 150.0, 450.0)
+    assert(step(mut c, touch).throttle == 1.0)
+    let none = block(1024.0, 600.0)
+    none[37] = 1.0
+    assert(step(mut c, none).throttle == 1.0)
+    // Back from a hidden tab with nobody touching.
+    none[39] = 1.0
+    assert(step(mut c, none).throttle == 0.0)
+    none[39] = 0.0
+    assert(step(mut c, none).throttle == 0.0)
+    assert(step(mut c, touch).throttle == 1.0)
+    c.reset()
+    assert(step(mut c, none).throttle == 0.0)
+}
+
+test "the word on the steering ring waits for the thumb to lift" {
+    let c = drive_controls()
+    let raw = block(1024.0, 600.0)
+    finger(mut raw, 1, 200.0, 450.0)
+    step(mut c, raw)
+    let held = c.label_lines(1024.0, 600.0)
+    assert(held.contains("Brake") && !held.contains("Steer"))
+    step(mut c, block(1024.0, 600.0))
+    assert(c.label_lines(1024.0, 600.0).contains("Steer"))
+}

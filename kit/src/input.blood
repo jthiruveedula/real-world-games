@@ -5,7 +5,7 @@ namespace simkit
 // `calm` is the reduced-motion preference; the pixel size is the canvas's own.
 // Keys are DOM key codes; pointers are in CSS pixels.
 // Then, from a host that knows them (a shorter block still reads):
-// 32: stickX, stickY, rightTrigger, leftTrigger, padKeyCount, easyDrive, fingerLast, spare
+// 32: stickX, stickY, rightTrigger, leftTrigger, padKeyCount, easyDrive, fingerLast, away
 // The stick is as the browser gives it (+x right, +y down). The last `padKeyCount` keys are ones
 // the host made out of the stick and triggers, for games that only read keys.
 
@@ -57,6 +57,8 @@ pub struct Input {
     easy: bool
     /// The last thing the player used was a finger.
     finger_last: bool
+    /// First frame after the page was hidden or lost the window: nobody may be holding it.
+    away: bool
 }
 
 fn with_key(keys: Controls, k: u32) -> Controls {
@@ -117,5 +119,5 @@ pub fn read_input(raw: [f32]) -> Input {
     let analog = if more { Analog { x: raw[32], y: raw[33], gas: raw[34], brake: raw[35] } } else { Analog { x: 0.0, y: 0.0, gas: 0.0, brake: 0.0 } }
     let easy = more && raw[37] > 0.5
     let finger_last = if more { raw[38] > 0.5 } else { raw[3] > 0.5 }
-    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5, codes: move codes, ids: ids, typed: typed, analog: analog, easy: easy, finger_last: finger_last }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5, codes: move codes, ids: ids, typed: typed, analog: analog, easy: easy, finger_last: finger_last, away: more && raw[39] > 0.5 }
 }
