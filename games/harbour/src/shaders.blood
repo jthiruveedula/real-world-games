@@ -46,7 +46,7 @@ const WATER_FS: str = """
       c = fogMix(c, vWorld - uCam, uSun);
       // Banks of mist lying on the water beyond the lighthouse end of the harbour.
       float bank = smoothstep(78.0, 135.0, p.y) * (0.34 + 0.12 * sin(p.x * 0.045 + t * 0.22 + 2.0 * sin(p.y * 0.031 - t * 0.13)));
-      c = mix(c, vec3(0.50, 0.40, 0.50) * (1.0 - 0.35 * uWet), bank);
+      c = mix(c, vec3(0.50, 0.40, 0.50) * (1.0 - 0.82 * uWet), bank);
       outColour = vec4(finish(c), 1.0);
     }
     """

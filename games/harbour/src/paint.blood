@@ -53,14 +53,14 @@ float kind = vMat.x > 1.5 ? floor(vMat.x + 0.001) : 0.0;
 
 const COAT_FROM: str = "c += albedo * vMat.z;"
 const COAT_TO: str = """
-c += albedo * vMat.z;
+c += albedo * vMat.z * (1.0 + 1.5 * uWet);
       // Car paint and glass: a clear coat that mirrors the sky more at a glancing angle.
       if (kind > 1.5 && kind < 3.5) {
         bool pane = kind > 2.5;
         float coat = pane ? 0.07 + 0.6 * pow(1.0 - nv, 5.0) : 0.025 + 0.35 * pow(1.0 - nv, 5.0);
         vec3 mirror = uRich > 0.5 ? textureLod(uEnv, uv, 0.0).rgb : env;
         // Below the horizon a car mirrors the road, not the sky.
-        mirror = mix(vec3(0.05, 0.045, 0.055), mirror, smoothstep(-0.12, 0.10, r.y));
+        mirror = mix(vec3(0.05, 0.045, 0.055), mirror, smoothstep(-0.12, 0.10, r.y)) * (1.0 - 0.6 * uWet);
         c = c * (1.0 - coat) + mirror * coat;
         c += sunCol * lit * pow(max(dot(r, uSun), 0.0), 300.0) * 1.4;
         // Metallic paint glows warmer where it turns toward the sun.
@@ -91,15 +91,29 @@ const ROAD_TO: str = """
       vec3 v = normalize(uCam - vWorld);
 """
 
+// Rain brings the night: a dark blue sky with a soft violet town glow on the horizon.
+const SKY_FROM: str = "return mix(c, vec3(0.55, 0.60, 0.80) * grey * 0.75, uWet * 0.7);"
+const SKY_TO: str = """
+c = mix(c, vec3(0.55, 0.60, 0.80) * grey * 0.75, uWet * 0.7);
+      return c * mix(1.0, 0.24, uWet) + vec3(0.075, 0.032, 0.11) * uWet * (1.0 - smoothstep(0.0, 0.30, up));
+"""
+
 /// The sunset: warmer light, a little more haze and a touch less exposure. Applied to
 /// every fragment shader that holds the kit's sky.
 pub fn sky_patches() -> Vec<(str, str)> {
-    [("dist * (0.0021 +", "dist * (0.0025 +"), ("c *= 0.82;", "c *= 0.80;"), ("vec3(2.6, 1.55, 0.85)", "vec3(2.8, 1.55, 0.76)")]
+    [("dist * (0.0021 +", "dist * (0.0025 +"), ("c *= 0.82;", "c *= 0.80;"), ("vec3(2.6, 1.55, 0.85)", "vec3(2.8, 1.55, 0.76)"), (SKY_FROM, SKY_TO)]
 }
 
 /// Every patch to the lit fragment shader, as (kit text, our text).
 pub fn lit_patches() -> Vec<(str, str)> {
-    [(DECLARE_FROM, DECLARE_TO), (KIND_FROM, KIND_TO), (ROAD_FROM, ROAD_TO), (COAT_FROM, COAT_TO)]
+    [(DECLARE_FROM, DECLARE_TO),
+     // After dark: less sun and sky on everything, longer headlamps, more rooms lit.
+     ("* (1.0 - 0.72 * uWet);", "* (1.0 - 0.94 * uWet);"),
+     ("* (1.0 - 0.22 * uWet);", "* (1.0 - 0.62 * uWet);"),
+     ("reach * max(dot(n, -ray), 0.18) * 2.2);", "reach * max(dot(n, -ray), 0.18) * (2.2 + 1.6 * uWet));"),
+     ("(0.35 + 0.8 * max(dot(n, uSun), 0.0))", "(0.35 + 0.8 * max(dot(n, uSun), 0.0)) * (1.0 - 0.7 * uWet)"),
+     ("inside.rgb * (1.0 - glass) + textureLod(uEnv, at, 0.6).rgb * glass", "inside.rgb * (1.0 - glass) * (1.0 + 0.9 * uWet) + textureLod(uEnv, at, 0.6).rgb * glass * (1.0 - 0.7 * uWet)"),
+     ("bool lit = seed < 0.46;", "bool lit = seed < mix(0.46, 0.80, uWet);"), (KIND_FROM, KIND_TO), (ROAD_FROM, ROAD_TO), (COAT_FROM, COAT_TO)]
 }
 
 pub fn patched(text: str, patches: Vec<(str, str)>) -> str {

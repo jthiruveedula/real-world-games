@@ -56,6 +56,7 @@ pub struct World {
     car_glow_id: u32
     brake_id: u32
     contact_id: u32
+    night_id: u32
     beam_id: u32
     braking: bool
     sound: Sound
@@ -102,6 +103,11 @@ pub fn world_new(seed: u32) -> World {
     extra.push(brake_glow_mesh())
     let contact_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(contact_mesh())
+    // Three in a row: the city's pools, the truck's and a traffic car's.
+    let night_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(night_glow_mesh())
+    extra.push(head_pool_mesh())
+    extra.push(traffic_night_mesh())
     let beam_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(simkit.beam_mesh())
     let gull_id = MESH_EXTRA + extra.len().to_u32()
@@ -116,7 +122,7 @@ pub fn world_new(seed: u32) -> World {
     extra.push(indicator_mesh(1.0))
     extra.push(indicator_mesh(-1.0))
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, brake_id: brake_id, contact_id: contact_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0 }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, brake_id: brake_id, contact_id: contact_id, night_id: night_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0, stuck: 0.0, backing: 0.0, dropped: simkit.v3(0.0, 0.0, 0.0), jolt: 0.0 }
 }
 
 fn water_mesh() -> simkit.Mesh {
@@ -376,6 +382,20 @@ fn World.draw_glow(w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, 
         }
     }
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    if w.wet > 0.02 {
+        simkit.glow_begin(mut d, mut out, vp, eye, w.time, clip, w.wet, w.wet * tail_gain(w.braking), w.wet)
+        d.mesh(mut out, w.night_id)
+        d.matrix(mut out, simkit.U_MODEL, nose)
+        d.mesh(mut out, w.night_id + 1)
+        for c in w.traffic.cars {
+            let pose = lane_pose(simkit.lerpf(c.was, c.dist, blend), c.dir)
+            if car_mesh_offset(c.paint, pose.x, pose.z, eye) == c.paint {
+                d.matrix(mut out, simkit.U_MODEL, simkit.m4_yaw(simkit.v3(pose.x, 0.0, pose.z), pose.yaw))
+                d.mesh(mut out, w.night_id + 2)
+            }
+        }
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    }
 }
 
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
