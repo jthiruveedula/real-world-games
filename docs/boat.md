@@ -24,7 +24,12 @@ On short screens the text panel drops to two lines so it does not cover the
 destination. With reduced motion there are no dolphins, the cheer balloons hang
 still and the water jets do not move.
 
-Everywhere: C changes the view, M mutes, pressing the tug makes it toot.
+Everywhere: C changes the view, M mutes, pressing the tug makes it toot. On a phone
+that can vibrate, a toot, a bump, the hook taking hold and a docking each buzz once.
+
+Every ferry crossing has up to three rubber ducks floating near the way. Sail close
+and a duck follows the tug, six at most. Nothing depends on them; a new level starts
+without any, and they are not kept between visits.
 
 ## Build and test
 
@@ -39,13 +44,13 @@ Then open http://127.0.0.1:4202/boat/.
 
 ## Measured
 
-- Module 199.5 KB, page 285.2 KB (limit 300 KB for the module).
-- The meshes hold 42,909 triangles (`window.sim.stats.tris`). About 64,000 to
-  64,600 are submitted per frame, shadow pass included
-  (`window.sim.stats.drawn`). 60 fps in headless desktop Chrome.
-- 27 headless Blood tests cover the handling numbers, the direction of wind,
-  heel and reef push, hull contact, the tow rope and a full loop on every level
-  (mostly steered by the automatic pilot). 6 module tests run the built wasm.
+- Module 208.5 KB, page 297.9 KB (limit 300 KB for the module).
+- The meshes hold 44,729 triangles (`window.sim.stats.tris`).
+- Per frame, over all ten levels in Node at 375x667 and 1280x720: at most 68,660
+  triangles submitted (shadow pass included) and 3,608 draw-list floats of 32,768.
+- 37 headless Blood tests cover the handling numbers, the direction of wind,
+  heel and reef push, hull contact, the tow rope, the ducks and a full loop on every
+  level (mostly steered by the automatic pilot). Module tests run the built wasm.
 - Stage 1 with no input, levels 1 to 10 in seconds of game time: 84, 136, 136,
   140, 140, 138, 140, 144, 142, 205 (level 10 makes two trips).
 
