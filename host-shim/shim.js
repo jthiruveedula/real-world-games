@@ -267,14 +267,34 @@
   const buttons = [[0, 32], [1, 72], [2, 13], [3, 67], [9, 13], [12, 87], [13, 83], [14, 65], [15, 68]];
   // Stick across, stick down, right trigger, left trigger.
   const analog = [0, 0, 0, 0];
+  // A pad has no finger for the buttons on screen: the bumpers pick one and X presses it.
+  let spots = [], picked = -1, bumped = 0;
+  const mark = () => [...labels.children].forEach((span, i) => { span.style.outline = i === picked ? '3px solid #fff' : ''; });
+  const pick = (bump, press, driving) => {
+    const was = picked;
+    if (bump && !bumped) {
+      const round = spots.flatMap((s, i) => (s[2] > 0 ? [i] : []));
+      if (round.length) {
+        const at = round.indexOf(picked);
+        picked = round[at < 0 ? (bump > 0 ? 0 : round.length - 1) : (at + bump + round.length) % round.length];
+      }
+    } else if (driving || !spots[picked]) picked = -1;
+    bumped = bump;
+    if (picked !== was) mark();
+    if (press && picked >= 0) pointers.set('pad', [spots[picked][0], spots[picked][1], 99]);
+    else pointers.delete('pad');
+  };
   const AGAINST = { 65: [68, 39], 68: [65, 37], 87: [83, 40], 83: [87, 38] };
   const controller = () => {
     const pressed = new Set(), pushed = new Set();
     analog.fill(0);
+    let bump = 0, press = false;
     const larger = (i, v = 0) => { if (Math.abs(v) > Math.abs(analog[i])) analog[i] = v; };
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
       const [across = 0, down = 0] = pad.axes;
+      bump += !!pad.buttons[5]?.pressed - !!pad.buttons[4]?.pressed;
+      press ||= !!pad.buttons[2]?.pressed;
       larger(0, across);
       larger(1, down);
       for (const [i, b, code] of [[2, 7, 87], [3, 6, 83]]) {
@@ -289,6 +309,9 @@
     if (analog[0] > 0.4) pushed.add(68);
     if (analog[1] < -0.4) pushed.add(87);
     if (analog[1] > 0.4) pushed.add(83);
+    const driving = pushed.size > 0 || analog.some((v) => Math.abs(v) > 0.4) || [87, 83, 65, 68].some((c) => pressed.has(c));
+    pick(Math.sign(bump), press, driving);
+    if (press && picked >= 0) pressed.delete(13);
     return [pressed, pushed];
   };
 
@@ -524,15 +547,18 @@
     while (labels.children.length < lines.length) labels.appendChild(document.createElement('span'));
     // The text panel stops short of any button in the top right.
     let edge = w;
+    spots.length = lines.length;
     lines.forEach((line, i) => {
       const [bx, by, r, ...words] = line.split('\t');
       const span = labels.children[i];
       span.style.left = Number(bx) + 'px';
       span.style.top = Number(by) + 'px';
+      spots[i] = [Number(bx), Number(by), Number(r)];
       if (span.textContent !== words.join(' ')) span.textContent = words.join(' ');
       if (Number(bx) > w / 2 && Number(by) < h / 3) edge = Math.min(edge, bx - r);
     });
     panel.style.maxWidth = edge < w ? edge - panel.offsetLeft - 10 + 'px' : '';
+    if (picked >= 0) mark();
   };
   // Writing the same words again still repaints them.
   const words = new WeakMap();

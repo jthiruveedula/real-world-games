@@ -12,7 +12,7 @@ async function boot(options = {}) {
   const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0, focus: 0, made: 0 };
   const page = { focused: true };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
-  const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
+  const element = (id) => ({ id, style: {}, children: [], attrs: {}, appendChild(c) { this.children.push(c); }, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
     addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() {}, focus() { calls.focus++; },
     getContext: () => gl });
@@ -55,6 +55,11 @@ async function boot(options = {}) {
     ...(haptic && { sim_haptic: (h, at) => { if (!cue) return 0; new Float32Array(memory.buffer, at, 1)[0] = cue; cue = 0; return 1; } }),
   };
   if (options.drive) x.sim_drive = () => 1;
+  if (options.labels) x.sim_labels = (h, w, ht, at, cap) => {
+    const text = new TextEncoder().encode(options.labels);
+    new Uint8Array(memory.buffer, at, cap).set(text);
+    return text.length;
+  };
   const elements = {};
   let tick = null, now = 1000;
   const context = {
@@ -328,6 +333,28 @@ test('a pad can press Enter, and still drives after the page was hidden', async 
   buttons[14] = { pressed: true, value: 1 };
   g.run(0.05);
   assert.deepEqual(codesOf(g), [65]);
+});
+
+test('a pad picks an on-screen button with a bumper and presses it with X', async () => {
+  const buttons = Array.from({ length: 16 }, () => ({ pressed: false, value: 0 }));
+  const g = await boot({ pads: [{ axes: [0, 0], buttons }], labels: '40\t30\t24\tMenu\n200\t50\t0\tPress Launch\n300\t700\t40\tGO\n' });
+  const tap = (b, down) => { buttons[b].pressed = down; g.run(0.05); };
+  const touch = () => g.calls.input.slice(14, 18);
+  g.fire('gamepadconnected');
+  g.run(0.3);
+  tap(5, true); tap(5, false);
+  tap(5, true); tap(5, false);
+  // The words with no button are stepped over.
+  assert.equal(g.document.getElementById('labels').children[2].style.outline, '3px solid #fff');
+  tap(2, true);
+  assert.deepEqual(touch(), [1, 99, 300, 700]);
+  assert.deepEqual(codesOf(g), []);
+  tap(2, false);
+  assert.equal(touch()[0], 0);
+  // Driving lets go of the pick, so X is Enter again.
+  tap(14, true); tap(14, false);
+  tap(2, true);
+  assert.deepEqual(codesOf(g), [13]);
 });
 
 test('sounds are made while loading, and a steady mix is sent to the card once', async () => {
