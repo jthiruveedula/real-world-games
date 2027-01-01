@@ -39,34 +39,128 @@ pub fn seamless(long: Vec<f32>, fade: u64) -> Vec<f32> {
     out
 }
 
-/// A four-stroke burble: whole cycles fit the second, so it repeats cleanly.
+/// Take out any steady offset: it only wastes headroom and thumps when a voice starts.
+pub fn centre(mut v: Vec<f32>) {
+    let sum: f32 = 0.0
+    for s in v {
+        sum += s
+    }
+    let mean = sum / v.len().to_u32().to_f32()
+    for i in 0..v.len() {
+        v[i] = v[i] - mean
+    }
+}
+
+/// A four-stroke burble: whole cycles fit the second, so it repeats cleanly. A phone
+/// speaker barely plays the 44 Hz firing note, so the weight sits in its harmonics,
+/// with an exhaust resonance around 330 Hz.
 pub fn engine_voice() -> Vec<f32> {
+    // Each harmonic's loudness, split by its starting angle.
+    let on_sin: [f32; 18] = [0.0; 18]
+    let on_cos: [f32; 18] = [0.0; 18]
+    for h in 0..18 {
+        let n = (h + 1).to_u32().to_f32()
+        let off = (44.0 * n - 330.0) / 200.0
+        let amp = clampf(44.0 * n / 130.0, 0.0, 1.0) * (1.0 + 1.8 * std.f32.exp(-off * off)) / (0.6 + n * 0.55)
+        let start = std.f32.rem_euclid(44.0 * n * 0.0013 * n * n, 1.0) * TAU
+        on_sin[h] = amp * std.f32.cos(start)
+        on_cos[h] = amp * std.f32.sin(start)
+    }
     let v: Vec<f32> = []
     for i in 0..seconds(1.0) {
         let t = time_of(i)
+        // Turn one angle round and round: far cheaper at load than a sine per harmonic.
+        let turn = std.f32.rem_euclid(44.0 * t, 1.0) * TAU
+        let step_s = std.f32.sin(turn)
+        let step_c = std.f32.cos(turn)
+        let sn = step_s
+        let cs = step_c
         let sum: f32 = 0.0
-        for h in 1..13 {
-            let n = h.to_u32().to_f32()
-            sum += wave(44.0 * n, t + 0.0013 * n * n) / (0.6 + n * 0.55)
+        for h in 0..18 {
+            sum += sn * on_sin[h] + cs * on_cos[h]
+            let next = sn * step_c + cs * step_s
+            cs = cs * step_c - sn * step_s
+            sn = next
         }
         let lump = 1.0 + 0.45 * wave(22.0, t) + 0.2 * wave(11.0, t)
         let x = sum * lump
         v.push(x / (1.0 + std.f32.abs(x) * 0.7))
     }
+    centre(mut v)
     v
 }
 
+/// A slow diesel: `beats` knocks a second on a body that rings at harmonics of `hz`,
+/// with a dry clatter on each. Whole numbers of both make it loop.
+pub fn diesel(beats: f32, hz: f32, clatter: f32, seed: u32) -> Vec<f32> {
+    let noise = band(1.0, 350.0, 2200.0, seed)
+    let body: [f32; 8] = [0.2, 0.5, 0.8, 1.0, 0.9, 0.7, 0.5, 0.35]
+    let v: Vec<f32> = []
+    for i in 0..seconds(1.0) {
+        let t = time_of(i)
+        let beat = std.f32.rem_euclid(t * beats, 1.0)
+        // Three milliseconds of rise, so each knock is a thud and not a click.
+        let rise = clampf(beat / beats * 300.0, 0.0, 1.0)
+        // The harmonics of `hz`, each found from the two before it.
+        let turn = std.f32.rem_euclid(hz * t, 1.0) * TAU
+        let twice = 2.0 * std.f32.cos(turn)
+        let before: f32 = 0.0
+        let now = std.f32.sin(turn)
+        let ring: f32 = 0.0
+        for h in 0..8 {
+            ring += body[h] * now
+            let next = twice * now - before
+            before = now
+            now = next
+        }
+        let knock = std.f32.exp(-beat * 4.5) * ring * 0.5 + std.f32.exp(-beat * 18.0) * clatter * noise[i]
+        // Squashing the peaks makes each knock fuller without being any louder at its top.
+        let x = rise * knock + 0.12 * wave(hz * 2.0, t)
+        v.push(x / (1.0 + std.f32.abs(x) * 1.5))
+    }
+    centre(mut v)
+    v
+}
+
+/// The share of each new sample a one-pole filter lets in to turn over at `hz`.
+fn share(hz: f32) -> f32 { 1.0 - std.f32.exp(-TAU * hz / SOUND_RATE.to_f32()) }
+
+/// Noise between `from` and `to` hertz, looping, at the usual peak. Falls away twice as
+/// steeply above `to` as below `from`, so it is never thin or sharp.
+pub fn band(length: f32, from: f32, to: f32, seed: u32) -> Vec<f32> {
+    let low = share(to)
+    let high = share(from)
+    let fade = seconds(0.1)
+    let rng = rng_seed(seed)
+    let a: f32 = 0.0
+    let c: f32 = 0.0
+    let b: f32 = 0.0
+    let v: Vec<f32> = []
+    for _ in 0..seconds(length) + fade {
+        a += (rng.range(-1.0, 1.0) - a) * low
+        c += (a - c) * low
+        b += (c - b) * high
+        v.push(c - b)
+    }
+    let looped = seamless(v, fade)
+    normalise(mut looped)
+    looped
+}
+
 /// White noise through a low-pass and then a high-pass; `low` and `high` are the
-/// share of each new sample the two filters let in.
+/// share of each new sample the two filters let in, from 0 to 1 (not hertz: see `band`).
 pub fn hiss(length: f32, low: f32, high: f32, seed: u32) -> Vec<f32> {
     let fade = seconds(0.1)
     let rng = rng_seed(seed)
     let a: f32 = 0.0
     let b: f32 = 0.0
+    // A share above 1 would run away to infinity and silence the whole mix.
+    let take = clampf(low, 0.0, 1.0)
+    let drop = clampf(high, 0.0, 1.0)
     let v: Vec<f32> = []
     for _ in 0..seconds(length) + fade {
-        a += (rng.range(-1.0, 1.0) - a) * low
-        b += (a - b) * high
+        a += (rng.range(-1.0, 1.0) - a) * take
+        b += (a - b) * drop
         v.push(a - b)
     }
     seamless(v, fade)
@@ -92,12 +186,12 @@ pub fn squeal_voice() -> Vec<f32> {
 
 /// A soft hiss with single drops ticking through it.
 pub fn rain_voice() -> Vec<f32> {
-    let v = hiss(3.0, 0.55, 0.2, 57)
+    let v = hiss(3.0, 0.4, 0.15, 57)
     let rng = rng_seed(58)
     for _ in 0..420 {
         let at = (rng.unit() * (v.len().to_u32() - 600).to_f32()).to_u32_sat().to_u64()
         let loud = rng.range(0.1, 0.55)
-        let pitch = rng.range(1400.0, 4200.0)
+        let pitch = rng.range(1200.0, 3200.0)
         for i in 0..500 {
             let t = time_of(i)
             v[at + i] = v[at + i] + wave(pitch, t) * loud * std.f32.exp(-t * 420.0)
@@ -127,8 +221,8 @@ pub fn chime_voice() -> Vec<f32> {
         if later > 0.0 {
             x += (wave(1320.0, later) + 0.3 * wave(2640.0, later)) * std.f32.exp(-later * 4.0)
         }
-        // A few milliseconds of rise, so it does not click.
-        v.push(x * std.f32.min(t * 200.0, 1.0))
+        // A few milliseconds of rise and fall, so it does not click.
+        v.push(x * std.f32.min(t * 200.0, 1.0) * std.f32.min((1.1 - t) * 20.0, 1.0))
     }
     v
 }
