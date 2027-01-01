@@ -43,6 +43,20 @@ A key or finger already down when the screen changes is ignored until lifted.
 Turning Steady off takes two taps. Steady is on by default and holds the rocket
 upright when nobody tilts it.
 
+## Extra help for the youngest (Steady on, first three flights)
+
+Holding and releasing GO is enough to finish Hop, Hover and Pad:
+
+- Letting go no longer drops the rocket: the engine catches the fall, even with an
+  empty tank, and holds it near the ring.
+- With no tilt pressed, the rocket drifts over the pad.
+- A landing is forgiven up to 9 m/s down and 7 m/s sideways (6.5 and 4.5 otherwise).
+
+A seeded script standing in for a young child (holds and releases GO at random, taps
+now and then, never tilts) won Hop 20 of 20 runs, Hover 20 of 20 and Pad 20 of 20
+inside 60 s. Before this help it won 0, 3 and 0. Flights four to eight, and every
+flight with Steady off, keep the physics as it was.
+
 ## What is real and what is not
 
 Real: thrust, fuel that burns away so the rocket speeds up faster, gravity, drag
@@ -57,7 +71,7 @@ The launch counts 3, 2, 1. It is a countdown to watch, not a time limit;
 
 ## Size and cost
 
-153 KB of the 300 KB budget. In the scripted flights of all eight levels the draw
+155 KB of the 300 KB budget. In the scripted flights of all eight levels the draw
 list peaks at about 4,900 floats and 12,700 triangles are drawn in a frame. One
 screen pass, no shadows or post-processing.
 
@@ -76,7 +90,7 @@ screen pass, no shadows or post-processing.
     blood load . && blood test rocket
     ./build.sh rocket && node --test tests/rocket.test.mjs
 
-The Blood tests cover the physics, each level's win and fail rules and the button
-layout. The Node tests fly all eight levels with only keys and taps, restore the
+The Blood tests cover the physics, each level's win and fail rules, the button
+layout and the child's three flights. The Node tests fly all eight levels with only keys and taps, restore the
 progress, and check that keys and on-screen buttons give the same flight tick for
 tick with Steady on and off.
