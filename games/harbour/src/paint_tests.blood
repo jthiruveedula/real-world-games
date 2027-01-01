@@ -8,6 +8,9 @@ test "every shader patch finds its place in the kit" {
     for p in lit_patches() {
         assert(std.text.replace(stock, p.0, "") != stock)
     }
+    for p in sky_patches() {
+        assert(std.text.replace(stock, p.0, "") != stock)
+    }
     let ours = shader_source(simkit.PROG_LIT, 1)
     assert(std.text.replace(ours, "uniform float uRich;", "") != ours)
     assert(std.text.replace(ours, "kind > 4.5", "") != ours)

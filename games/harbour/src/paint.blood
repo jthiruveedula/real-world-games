@@ -11,6 +11,11 @@ pub fn car_paint(r: f32, g: f32, b: f32, rough: f32, metal: f32) -> simkit.Mat {
 /// Dark, reflective vehicle glass.
 pub fn car_glass(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.surface(r, g, b, 3.06, 0.35) }
 
+/// Road surface: grain and wear are added by the shader.
+pub fn asphalt(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.surface(r, g, b, 4.75, 0.0) }
+/// Paint on the road, which wears thin in patches.
+pub fn road_paint(r: f32, g: f32, b: f32) -> simkit.Mat { simkit.surface(r, g, b, 6.6, 0.0) }
+
 /// The soft patch of shade under a vehicle. Red holds its strength, fading to nothing
 /// around the edge.
 pub fn contact_mesh() -> simkit.Mesh {
@@ -69,9 +74,32 @@ uniform float uRich;
     float patchy(vec2 p) {
 """
 
+const ROAD_FROM: str = "vec3 v = normalize(uCam - vWorld);"
+const ROAD_TO: str = """
+// Asphalt grain and patches, and markings worn through. Skipped on the cheap steps.
+      if (kind > 3.5 && uRich > 0.5) {
+        float close = 1.0 - smoothstep(8.0, 24.0, length(vWorld - uCam));
+        float grain = (patchy(vWorld.xz * 8.0) - 0.5) * close;
+        float worn = patchy(vWorld.xz * 0.33);
+        if (kind < 4.5) {
+          albedo *= 1.0 + grain * 0.55 + (worn - 0.5) * 0.4;
+          rough = clamp(rough + grain * 0.25, 0.1, 1.0);
+        } else {
+          albedo *= 1.0 - 0.45 * close * smoothstep(0.50, 0.80, worn * 0.5 + patchy(vWorld.xz * 5.0) * 0.5);
+        }
+      }
+      vec3 v = normalize(uCam - vWorld);
+"""
+
+/// The sunset: warmer light, a little more haze and a touch less exposure. Applied to
+/// every fragment shader that holds the kit's sky.
+pub fn sky_patches() -> Vec<(str, str)> {
+    [("dist * (0.0021 +", "dist * (0.0025 +"), ("c *= 0.82;", "c *= 0.80;"), ("vec3(2.6, 1.55, 0.85)", "vec3(2.8, 1.55, 0.76)")]
+}
+
 /// Every patch to the lit fragment shader, as (kit text, our text).
 pub fn lit_patches() -> Vec<(str, str)> {
-    [(DECLARE_FROM, DECLARE_TO), (KIND_FROM, KIND_TO), (COAT_FROM, COAT_TO)]
+    [(DECLARE_FROM, DECLARE_TO), (KIND_FROM, KIND_TO), (ROAD_FROM, ROAD_TO), (COAT_FROM, COAT_TO)]
 }
 
 pub fn patched(text: str, patches: Vec<(str, str)>) -> str {

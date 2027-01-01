@@ -39,7 +39,8 @@ const WATER_FS: str = """
       vec3 r = reflect(-v, n);
       r.y = abs(r.y);
       float fres = 0.03 + 0.97 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-      vec3 deep = vec3(0.012, 0.075, 0.11);
+      // Greener where a swell faces the light, deep blue in the troughs.
+      vec3 deep = mix(vec3(0.008, 0.055, 0.105), vec3(0.016, 0.15, 0.15), clamp(0.5 + (g.x + g.y) * 7.0, 0.0, 1.0));
       vec3 c = mix(deep, skyColour(r, uSun), fres);
       c += vec3(4.0, 2.1, 0.8) * pow(max(dot(r, uSun), 0.0), 260.0) * (1.0 - uWet);
       c = fogMix(c, vWorld - uCam, uSun);
@@ -53,14 +54,20 @@ const WATER_FS: str = """
 pub fn shader_source(prog: u32, stage: u32) -> str {
     if prog != PROG_WATER {
         let stock = simkit.shader_source(prog, stage, ROOM_GLSL)
-        return if prog == simkit.PROG_LIT && stage == 1 { patched(stock, lit_patches()) } else { stock }
+        if stage == 0 {
+            return stock
+        }
+        let sunset = patched(stock, sky_patches())
+        return if prog == simkit.PROG_LIT { patched(sunset, lit_patches()) } else { sunset }
     }
     let s = ""
     s.push(simkit.HEAD)
     if stage == 0 {
         s.push(WATER_VS)
     } else {
-        s.push(simkit.SKY_GLSL)
+        let sky = ""
+        sky.push(simkit.SKY_GLSL)
+        s.push(patched(sky, sky_patches()))
         s.push(WATER_FS)
     }
     s
