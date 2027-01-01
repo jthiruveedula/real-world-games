@@ -177,6 +177,9 @@ fn World.visit(mut w: World, level: u32) {
     w.load(w.stage, level)
 }
 
+/// Seconds after a win before Next and Again answer.
+const WIN_PAUSE: f32 = 1.0
+
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = inp.dt
     w.time += dt
@@ -215,6 +218,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
                 w.stage = EAGLE
             }
         }
+    } else if w.won_at >= 0.0 && w.time - w.won_at < WIN_PAUSE {
+        // The win buttons land under the finger that was driving: let it lift first.
     } else if pressed(touch.pressed, PAD_NEXT) {
         w.next_level()
     } else if pressed(touch.pressed, PAD_AGAIN) {
@@ -276,11 +281,13 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     if (events & EV_WIN) != 0 {
         w.won_at = w.time
     }
+    // The picker freezes the yard.
+    let still = if w.menu { 0.0 } else { dt }
     let v = w.play.sim.cars[0].v
-    w.wheel = simkit.wrap_angle(w.wheel + v * dt / WHEEL_R)
-    w.smoke(dt, inp.calm)
+    w.wheel = simkit.wrap_angle(w.wheel + v * still / WHEEL_R)
+    w.smoke(still, inp.calm)
     w.follow(dt, inp)
-    w.sounds(dt, events, toot, inp)
+    w.sounds(still, events, toot, inp)
 }
 
 /// Steam from the chimney: more of it when the engine works harder.
