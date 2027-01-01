@@ -492,9 +492,10 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.sound = quiet_sound()
     w.buzz.tick(dt)
     let all = pads()
-    let touch = simkit.read_pads(all, inp, w.down)
-    w.down = touch.down
+    // First, so that a finger on a driving control is not also one on a button.
     w.asked = w.drive.read(inp, dt, w.car.speed())
+    let touch = simkit.read_pads_beside(all, inp, w.down, w.drive)
+    w.down = touch.down
     if (touch.pressed & (1 << PAD_VIEW)) != 0 {
         w.view = (w.view + 1) % 2
     }
