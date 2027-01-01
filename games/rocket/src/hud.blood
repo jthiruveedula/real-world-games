@@ -15,7 +15,7 @@ fn Game.hint(g: Game) -> str {
     if g.phase == COUNT { return "Here we go..." }
     if g.phase == BOUNCE { return "Boing! Try again" }
     if g.phase == WIN { return if g.level + 1 == LEVELS { "You did it all! Great flying!" } else { "Hooray! Press Next" } }
-    if g.phase == READY { return if g.from_pad() { "Press Launch" } else { "Hold GO to start" } }
+    if g.phase == READY { return if g.from_pad() { "Press Launch or hold GO" } else { "Hold GO or tilt to start" } }
     if g.missed && g.r.ground { return "So close! Hop onto the pad" }
     if g.released > 0.0 { return "The satellite is free!" }
     if g.done_goal {
@@ -27,7 +27,7 @@ fn Game.hint(g: Game) -> str {
     match g.level {
         0 => "Hold GO to climb to the star",
         1 => "Tap GO to stay in the ring",
-        3 => "Steer into the stars",
+        3 => if g.passed_stars() { "Let go of GO to fall back" } else { "Steer into the stars" },
         4 => if g.dropped { "Keep going to space!" } else if g.r.y >= DROP_FROM { "Empty stage: press Drop" } else { "Hold GO to climb" },
         5 => if g.action() == "Let go" { "Fast enough! Press Let go" } else if g.r.y < ORBIT_HEIGHT { "Hold GO to climb" } else { "Hold GO and Right" },
         _ => "Hold GO",
@@ -59,18 +59,18 @@ pub fn World.words(w: World, touch: bool) -> str {
     let s = ""
     if g.phase == MENU {
         line(mut s, "Rocket Day")
-        line(mut s, "Pick a flight")
+        line(mut s, if w.asking > 0.0 { "Tap again to turn Steady off" } else { "Pick a flight" })
         if !touch { line(mut s, "Arrows choose · Space starts") }
         return s
     }
     let n = g.level + 1
     let goal = level_goal(g.level)
     line(mut s, "$n. $goal")
-    let hint = g.hint()
+    let hint = if w.asking > 0.0 { "Tap Menu again to leave" } else { g.hint() }
     line(mut s, hint)
     let gauge = g.gauge_words()
     line(mut s, gauge)
-    if !touch { line(mut s, "Up GO · Left/Right tilt · Space act") }
+    if !touch && !w.narrow { line(mut s, "Up GO · Left/Right tilt · Space act · R retry · Esc menu") }
     s
 }
 
@@ -113,6 +113,50 @@ fn gauge(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, 
     bar(mut d, mut out, inp, x, y + high - full, 10.0, full, r, g, b, 0.95)
 }
 
+/// What the pilot is heading for: the next star, or the spot to land on.
+fn Game.target(g: Game) -> (f32, f32, bool) {
+    for i in 0..star_count(g.level) {
+        if (g.stars & (1 << i)) == 0 {
+            let s = star_at(g.level, i)
+            return (s.x, s.y, true)
+        }
+    }
+    let (floor, _, _) = g.under()
+    (g.mark_x(), floor, g.done_goal && g.level != L_SATELLITE)
+}
+
+/// Yellow dots at the edge of the picture, leading to a target that is out of sight.
+fn World.point_the_way(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    if w.g.phase != FLY && w.g.phase != READY { return }
+    let (x, y, wanted) = w.g.target()
+    if !wanted { return }
+    let aspect = simkit.aspect_of(inp)
+    let cam = w.camera(aspect)
+    let tan = std.f32.tan(simkit.view_fovy(cam.fov, aspect) * 0.5)
+    let back = cam.eye.sub(cam.target).norm()
+    let right = simkit.v3(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let to = simkit.v3(x, y, 0.0).sub(cam.eye)
+    let ahead = 0.0 - (to.x * back.x + to.y * back.y + to.z * back.z)
+    if ahead < 1.0 { return }
+    let sx = (to.x * right.x + to.y * right.y + to.z * right.z) / (ahead * tan * aspect)
+    let sy = (to.x * up.x + to.y * up.y + to.z * up.z) / (ahead * tan)
+    if std.f32.abs(sx) < 0.92 && sy > -0.62 && sy < 0.62 { return }
+    let ex = simkit.clampf(sx, -0.72, 0.72)
+    let ey = simkit.clampf(sy, -0.45, 0.4)
+    let px = (ex + 1.0) * 0.5 * inp.width
+    let py = (1.0 - ey) * 0.5 * inp.height
+    let dx = (sx - ex) * inp.width
+    let dy = (ey - sy) * inp.height
+    let far = std.f32.sqrt(dx * dx + dy * dy) + 0.001
+    let slide: f32 = if inp.calm { 0.0 } else { std.f32.rem_euclid(w.shown * 18.0, 14.0) }
+    for i in 0..3 {
+        let k = i.to_u32().to_f32()
+        let at = k * 16.0 + slide - 20.0
+        disc(mut d, mut out, inp, px + dx / far * at, py + dy / far * at, 5.0 + k * 2.5, 1.0, 0.84, 0.12, 0.95)
+    }
+}
+
 pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
     let g = w.g
     if g.phase == MENU {
@@ -122,15 +166,16 @@ pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
             let k = i.to_u32()
             let s = spots[i]
             let done = k < LEVELS && (g.finished & (1 << k)) != 0
-            if k == w.picked && !inp.touch { disc(mut d, mut out, inp, s.x, s.y, s.r + 5.0, 1.0, 1.0, 1.0, 0.95) }
-            if done {
-                disc(mut d, mut out, inp, s.x, s.y, s.r, 0.12, 0.62, 0.32, 0.95)
-                disc(mut d, mut out, inp, s.x + s.r * 0.72, s.y - s.r * 0.72, s.r * 0.26, 1.0, 0.84, 0.12, 1.0)
-            } else if k == LEVELS {
-                if g.assist { disc(mut d, mut out, inp, s.x, s.y, s.r, 0.12, 0.62, 0.32, 0.95) } else { disc(mut d, mut out, inp, s.x, s.y, s.r, 0.35, 0.36, 0.42, 0.95) }
-            } else {
-                disc(mut d, mut out, inp, s.x, s.y, s.r, 0.84, 0.30, 0.12, 0.95)
+            let picked = k == w.picked && !inp.touch
+            // The keyboard's choice: a white ring, with an ink floor so it does not show through.
+            if picked {
+                disc(mut d, mut out, inp, s.x, s.y, s.r + 5.0, 1.0, 1.0, 1.0, 0.95)
+                disc(mut d, mut out, inp, s.x, s.y, s.r, 0.10, 0.05, 0.14, 1.0)
             }
+            // The Steady switch looks pressed while it is on.
+            simkit.face(mut d, mut out, if k == LEVELS { g.assist } else { picked }, false)
+            simkit.mark(mut d, mut out, inp, M_DISC, s.x, s.y, s.r, 0.0)
+            if done { disc(mut d, mut out, inp, s.x + s.r * 0.72, s.y - s.r * 0.72, s.r * 0.26, 1.0, 0.84, 0.12, 1.0) }
         }
         return
     }
@@ -158,5 +203,15 @@ pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
         bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5, 10.0, 0.06, 0.08, 0.16, 0.55)
         bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5 * simkit.clampf(std.f32.abs(g.r.vx) / ORBIT_ENOUGH, 0.0, 1.0), 10.0, 0.40, 1.0, 0.55, 0.95)
     }
-    simkit.draw_pads(mut d, mut out, inp, pads(g.action()), w.down, M_DISC)
+    // A pulsing halo on the button to press now.
+    let cue = g.cue()
+    let all = pads(g.action())
+    let beat: f32 = if inp.calm { 1.2 } else { 1.2 + 0.08 * std.f32.sin(w.shown * 6.0) }
+    for b in simkit.pad_layout(all, inp.width, inp.height) {
+        if (cue & (1 << b.id)) != 0 && (w.lit & (1 << b.id)) == 0 {
+            disc(mut d, mut out, inp, b.x, b.y, b.r * beat, 1.0, 0.84, 0.15, 0.85)
+        }
+    }
+    w.point_the_way(mut d, mut out, inp)
+    simkit.draw_pads(mut d, mut out, inp, pads(g.action()), w.lit, M_DISC)
 }
