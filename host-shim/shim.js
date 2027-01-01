@@ -40,55 +40,61 @@
     return s;
   };
   const names = text(x.sim_uniforms(scratch, 65536)).split(' ');
-  const programs = [];
-  for (let i = 0; i < x.sim_program_count(); i++) {
-    const p = gl.createProgram();
-    gl.attachShader(p, compile(i, 0));
-    gl.attachShader(p, compile(i, 1));
-    gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link ' + i + ' ' + gl.getProgramInfoLog(p));
-    programs.push({ p, at: names.map((n) => gl.getUniformLocation(p, n)) });
-  }
-
-  const meshes = [];
-  for (let i = 0; i < x.sim_mesh_count(game); i++) {
-    const len = x.sim_mesh(game, i, scratch, 0);
-    const at = alloc(len * 4 || 4);
-    x.sim_mesh(game, i, at, len);
-    const vao = gl.createVertexArray();
-    gl.bindVertexArray(vao);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
-    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(x.memory.buffer, at, len), gl.STATIC_DRAW);
-    for (let a = 0; a < 4; a++) {
-      gl.enableVertexAttribArray(a);
-      gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 48, a * 12);
+  const programs = [], meshes = [];
+  // Everything the graphics card holds. Built at the start, and again if the browser takes the
+  // card away and gives it back.
+  const build = () => {
+    programs.length = meshes.length = 0;
+    for (let i = 0; i < x.sim_program_count(); i++) {
+      const p = gl.createProgram();
+      gl.attachShader(p, compile(i, 0));
+      gl.attachShader(p, compile(i, 1));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error('link ' + i + ' ' + gl.getProgramInfoLog(p));
+      programs.push({ p, at: names.map((n) => gl.getUniformLocation(p, n)) });
     }
-    meshes.push({ vao, count: len / 12 });
-    x.blood_free(at, len * 4 || 4, 16);
-  }
-  gl.bindVertexArray(null);
 
-  // The sky map Blood prefiltered, one mip level per roughness step, on unit 1.
-  gl.activeTexture(gl.TEXTURE1);
-  gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
-  let levels = 0;
-  for (let len; (len = x.sim_env(levels, scratch, 0)); levels++) {
-    const at = alloc(len * 4);
-    x.sim_env(levels, at, len);
-    const w = Math.sqrt(len * 2 / 3);
-    gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
-    x.blood_free(at, len * 4, 16);
-  }
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-  gl.activeTexture(gl.TEXTURE0);
+    for (let i = 0; i < x.sim_mesh_count(game); i++) {
+      const len = x.sim_mesh(game, i, scratch, 0);
+      const at = alloc(len * 4 || 4);
+      x.sim_mesh(game, i, at, len);
+      const vao = gl.createVertexArray();
+      gl.bindVertexArray(vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(x.memory.buffer, at, len), gl.STATIC_DRAW);
+      for (let a = 0; a < 4; a++) {
+        gl.enableVertexAttribArray(a);
+        gl.vertexAttribPointer(a, 3, gl.FLOAT, false, 48, a * 12);
+      }
+      meshes.push({ vao, count: len / 12 });
+      x.blood_free(at, len * 4 || 4, 16);
+    }
+    gl.bindVertexArray(null);
+
+    // The sky map Blood prefiltered, one mip level per roughness step, on unit 1.
+    gl.activeTexture(gl.TEXTURE1);
+    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    let levels = 0;
+    for (let len; (len = x.sim_env(levels, scratch, 0)); levels++) {
+      const at = alloc(len * 4);
+      x.sim_env(levels, at, len);
+      const w = Math.sqrt(len * 2 / 3);
+      gl.texImage2D(gl.TEXTURE_2D, levels, gl.RGB16F, w, w / 2, 0, gl.RGB, gl.FLOAT, new Float32Array(x.memory.buffer, at, len));
+      x.blood_free(at, len * 4, 16);
+    }
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, levels - 1);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.activeTexture(gl.TEXTURE0);
+  };
+  build();
 
   // Sound: Blood makes the samples and the mix; the host only plays them.
   // Audio may not start until the player has done something, and stops while the tab is hidden.
   const mute = document.getElementById('mute'), mixAt = alloc(256);
-  let audio = null, tapped = false;
+  let audio = null, tapped = false, gestured = false;
   const wake = () => {
+    gestured = true;
     if (audio) { if (!document.hidden && audio.ctx.state !== 'running') audio.ctx.resume(); return; }
     const Context = window.AudioContext || window.webkitAudioContext;
     if (!Context) return;
@@ -97,7 +103,17 @@
     const [count, rate, ...loops] = new Float32Array(x.memory.buffer, scratch, 64);
     const master = ctx.createGain();
     master.gain.value = 0;
-    master.connect(ctx.destination);
+    // A soft limiter: untouched up to 0.8, rounded off below 1 above that, so voices that pile up
+    // do not crackle. The curve spans -2..2, hence the halving on the way in.
+    const half = ctx.createGain(), limit = ctx.createWaveShaper();
+    half.gain.value = 0.5;
+    limit.curve = Float32Array.from({ length: 2049 }, (_, i) => {
+      const v = (i - 1024) / 512, over = Math.abs(v) - 0.8;
+      return over > 0 ? Math.sign(v) * (0.8 + 0.2 * Math.tanh(over / 0.2)) : v;
+    });
+    master.connect(half);
+    half.connect(limit);
+    limit.connect(ctx.destination);
     const voices = [];
     for (let id = 0; id < count; id++) {
       const len = x.sim_sound(id, scratch, 0);
@@ -124,7 +140,7 @@
   const hear = () => {
     const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
-    const mix = new Float32Array(x.memory.buffer, mixAt, n), now = audio.ctx.currentTime;
+    const mix = views().mix, now = audio.ctx.currentTime;
     audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
     // After the voices come the start flags, one for each one-shot voice in id order.
     let flag = 1 + audio.voices.length * 2;
@@ -132,10 +148,18 @@
       v.gain.gain.setTargetAtTime(mix[1 + i * 2], now, 0.05);
       if (v.source) v.source.playbackRate.setTargetAtTime(mix[2 + i * 2], now, 0.05);
       else if (mix[flag++]) {
-        const once = audio.ctx.createBufferSource();
-        once.buffer = v.buffer;
-        once.connect(v.gain);
-        once.start();
+        // One copy of a one-shot at a time: starting it again fades the last one out quickly.
+        // While the sound is held up (a phone call, say) this also stops them piling up.
+        if (v.shot) {
+          v.shot.level.gain.setTargetAtTime(0, now, 0.008);
+          v.shot.source.stop(now + 0.05);
+        }
+        const source = audio.ctx.createBufferSource(), level = audio.ctx.createGain();
+        source.buffer = v.buffer;
+        source.connect(level);
+        level.connect(v.gain);
+        source.start();
+        v.shot = { source, level };
       }
     });
   };
@@ -143,6 +167,34 @@
   // The button presses the mute key for one frame; Blood decides what that does.
   mute.addEventListener('pointerdown', (e) => e.preventDefault());
   mute.addEventListener('click', () => { wake(); tapped = true; });
+
+  // Vibration, for a game that asks for it. iPhones have no way for a page to vibrate, so there
+  // is no button there and nothing happens. Nothing to do with the sound button.
+  const shake = document.getElementById('shake'), buzzAt = x.sim_haptic ? alloc(64) : 0;
+  const canBuzz = !!(x.sim_haptic && navigator.vibrate);
+  const buzzKept = 'real-world-games:vibration';
+  let buzzing = true;
+  try { buzzing = localStorage.getItem(buzzKept) !== 'off'; } catch {}
+  const showShake = () => {
+    shake.textContent = buzzing ? 'Vibration on' : 'Vibration off';
+    shake.setAttribute('aria-pressed', buzzing);
+  };
+  showShake();
+  shake.addEventListener('pointerdown', (e) => e.preventDefault());
+  shake.addEventListener('click', () => {
+    gestured = true;
+    buzzing = !buzzing;
+    try { localStorage.setItem(buzzKept, buzzing ? 'on' : 'off'); } catch {}
+    showShake();
+    // A small buzz to say it is on; zero stops whatever is going.
+    if (canBuzz) navigator.vibrate(buzzing ? 20 : 0);
+  });
+  const feel = () => {
+    const n = x.sim_haptic(game, buzzAt, 16);
+    // Browsers refuse to vibrate before the player has touched the page.
+    if (!n || !canBuzz || !buzzing || document.hidden || !(navigator.userActivation?.hasBeenActive ?? gestured)) return;
+    navigator.vibrate(Array.from(new Float32Array(x.memory.buffer, buzzAt, Math.min(n, 16))));
+  };
 
   const keys = new Set();
   const pointers = new Map();
@@ -153,7 +205,7 @@
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
   const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
-  addEventListener('keydown', (e) => { if (e.metaKey) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
+  addEventListener('keydown', (e) => { if (e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
   addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
   addEventListener('blur', () => { keys.clear(); pointers.clear(); });
@@ -166,6 +218,60 @@
   const INPUT = 32, OUT = 32768;
   const inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const cullFace = [null, gl.BACK, gl.FRONT];
+  const FLOATS = ['', 'uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'];
+  // Made again only when the module's memory has grown, so a frame leaves no rubbish behind.
+  const held = {};
+  const views = () => {
+    const b = x.memory.buffer;
+    if (held.buffer !== b) {
+      held.buffer = b;
+      held.input = new Float32Array(b, inAt, INPUT);
+      held.out = new Float32Array(b, outAt, OUT);
+      held.mix = new Float32Array(b, mixAt, 64);
+    }
+    return held;
+  };
+
+  // How hard to work: [most pixels per CSS pixel, most multisamples]. Slow frames move down the
+  // list, a long calm spell moves back up. A rung climbed back to and then found too slow is not
+  // tried again, so the picture cannot swing to and fro.
+  const sharpest = Math.min(devicePixelRatio || 1, 2);
+  const rungs = [[2, 4], [1.5, 4], [1.25, 4], [1, 4], [1, 0], [0.75, 0]]
+    .filter(([r, s], i, all) => i === 0 || Math.min(r, sharpest) !== Math.min(all[i - 1][0], sharpest) || s !== all[i - 1][1]);
+  const pace = { rung: 0, best: 0, worst: rungs.length - 1, time: 0, frames: 0, calm: 0, settle: true, climbed: new Set(), from: null };
+  const measure = (dt) => {
+    // A long gap is a stall or a pause, and says nothing about the drawing.
+    if (dt <= 0 || dt > 0.5) return;
+    pace.time += dt;
+    pace.frames++;
+    if (pace.time < 2) return;
+    const each = pace.time / pace.frames, was = pace.rung;
+    pace.time = pace.frames = 0;
+    // The first stretch after a start or a change is not typical.
+    if (pace.settle) { pace.settle = false; return; }
+    if (each > 1 / 45) {
+      pace.calm = 0;
+      pace.from = pace.from || { rung: pace.rung, each };
+      if (pace.climbed.has(pace.rung)) {
+        pace.best = ++pace.rung;
+      } else if (pace.rung - pace.from.rung >= 2 && each > pace.from.each * 0.9) {
+        // Fewer pixels bought nothing (a battery saver holding 30 a second, or a slow processor):
+        // put them back and leave them.
+        pace.rung = pace.worst = pace.from.rung;
+        pace.from = null;
+      } else if (pace.rung < pace.worst) {
+        pace.rung++;
+      }
+    } else {
+      pace.from = null;
+      pace.calm = each < 1 / 55 && pace.rung > pace.best ? pace.calm + 1 : 0;
+    }
+    if (pace.calm >= 5) {
+      pace.calm = 0;
+      pace.climbed.add(--pace.rung);
+    }
+    pace.settle = pace.rung !== was;
+  };
 
   // Depth-only texture with hardware comparison, left bound on unit 0.
   const depthTarget = (size) => {
@@ -197,10 +303,12 @@
   const picture = (unit, w, h, wanted) => {
     let t = pictures[unit];
     if (!t) t = pictures[unit] = { fb: gl.createFramebuffer(), tex: gl.createTexture(), depth: gl.createRenderbuffer() };
-    if (t.w !== w || t.h !== h) {
+    const most = Math.min(wanted, rungs[pace.rung][1]);
+    if (t.w !== w || t.h !== h || t.most !== most) {
       t.w = w;
       t.h = h;
-      const samples = Math.min(wanted, gl.getParameter(gl.MAX_SAMPLES));
+      t.most = most;
+      const samples = Math.min(most, gl.getParameter(gl.MAX_SAMPLES));
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, t.tex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
@@ -212,7 +320,11 @@
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t.tex, 0);
       gl.bindRenderbuffer(gl.RENDERBUFFER, t.depth);
       gl.renderbufferStorageMultisample(gl.RENDERBUFFER, samples, gl.DEPTH_COMPONENT24, w, h);
-      if (samples) {
+      if (!samples) {
+        t.draw = null;
+      } else {
+        // Left over from drawing straight into it; a multisampled depth would spoil the copy.
+        gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, null);
         t.colour = t.colour || gl.createRenderbuffer();
         t.draw = t.draw || gl.createFramebuffer();
         gl.bindRenderbuffer(gl.RENDERBUFFER, t.colour);
@@ -227,9 +339,9 @@
     return t.draw;
   };
 
-  const replay = (f) => {
+  const replay = (f, used) => {
     let i = 0, prog = null;
-    while (i < f.length) {
+    while (i < used) {
       const op = f[i++];
       if (op === 1) {
         const target = f[i++], w = f[i++], h = f[i++], samples = f[i++];
@@ -252,11 +364,10 @@
         gl.useProgram(prog.p);
       } else if (op === 3) {
         const at = prog.at[f[i++]], kind = f[i++], count = f[i++], n = (kind || 1) * count;
-        const v = f.subarray(i, i + n);
+        if (kind === 0) gl.uniform1i(at, f[i]);
+        else if (kind === 16) gl.uniformMatrix4fv(at, false, f, i, n);
+        else gl[FLOATS[kind]](at, f, i, n);
         i += n;
-        if (kind === 0) gl.uniform1i(at, v[0]);
-        else if (kind === 16) gl.uniformMatrix4fv(at, false, v);
-        else gl['uniform' + kind + 'fv'](at, v);
       } else if (op === 4) {
         const m = meshes[f[i++]];
         gl.bindVertexArray(m.vao);
@@ -291,35 +402,48 @@
       if (span.textContent !== words.join(' ')) span.textContent = words.join(' ');
       if (Number(bx) > w / 2 && Number(by) < h / 3) edge = Math.min(edge, bx - r);
     });
-    panel.style.maxWidth = edge < w ? edge - 20 + 'px' : '';
+    panel.style.maxWidth = edge < w ? edge - panel.offsetLeft - 10 + 'px' : '';
   };
   let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
-  window.sim = { stats, x, game };
-  let last = 0, running = 0;
+  window.sim = { stats, x, game, pace };
+  let last = 0, running = 0, lost = false, broken = false;
 
   const frame = (now) => {
     running = requestAnimationFrame(frame);
     const dt = last ? (now - last) / 1000 : 0;
     last = now;
-    const ratio = Math.min(devicePixelRatio || 1, 2);
+    measure(dt);
+    const ratio = Math.min(devicePixelRatio || 1, rungs[pace.rung][0]);
     const w = canvas.clientWidth, h = canvas.clientHeight;
     if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
       canvas.width = Math.round(w * ratio);
       canvas.height = Math.round(h * ratio);
     }
     const t0 = performance.now();
-    const input = new Float32Array(x.memory.buffer, inAt, INPUT);
+    const { input } = views();
     input.fill(0);
-    const down = tapped ? [77, ...keys] : [...keys];
+    input[0] = dt;
+    input[1] = w;
+    input[2] = h;
+    input[3] = touch ? 1 : 0;
+    let held = 0;
+    if (tapped) input[5 + held++] = 77;
+    for (const code of keys) { if (held === 8) break; input[5 + held++] = code; }
     tapped = false;
-    input.set([dt, w, h, touch ? 1 : 0, Math.min(down.length, 8)]);
-    input.set(down.slice(0, 8), 5);
+    input[4] = held;
     input[13] = calm.matches ? 1 : 0;
-    input.set([canvas.width, canvas.height], 30);
-    input[14] = Math.min(pointers.size, 5);
-    let p = 15;
-    for (const [id, at] of [...pointers].slice(0, 5)) { input.set([id, at[0], at[1]], p); p += 3; }
+    let fingers = 0, p = 15;
+    for (const [id, at] of pointers) {
+      if (fingers === 5) break;
+      input[p++] = id;
+      input[p++] = at[0];
+      input[p++] = at[1];
+      fingers++;
+    }
+    input[14] = fingers;
+    input[30] = canvas.width;
+    input[31] = canvas.height;
     for (const id of lifted) pointers.delete(id);
     for (const code of released) keys.delete(code);
     lifted.clear();
@@ -328,12 +452,14 @@
     try {
       used = x.sim_frame(game, inAt, INPUT, outAt, OUT);
     } catch (err) {
+      broken = true;
       cancelAnimationFrame(running);
       fail('The game stopped: ' + err.message);
       return;
     }
-    replay(new Float32Array(x.memory.buffer, outAt, used));
+    replay(views().out, used);
     hear();
+    if (x.sim_haptic) feel();
     stats.cpu += (performance.now() - t0 - stats.cpu) * 0.05;
     stats.frames++;
     if (now - hudAt >= 100) {
@@ -344,6 +470,7 @@
       mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
       if (x.sim_labels) label(w, h);
       if (x.sim_progress) keep();
+      shake.hidden = !(canBuzz && touch);
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
@@ -356,13 +483,42 @@
     }
   };
 
-  const start = () => { last = 0; stats.frames = 0; stats.since = performance.now(); running = requestAnimationFrame(frame); };
+  const start = () => {
+    cancelAnimationFrame(running);
+    if (document.hidden || lost || broken) return;
+    last = 0;
+    pace.time = pace.frames = pace.calm = 0;
+    pace.settle = true;
+    stats.frames = 0;
+    stats.since = performance.now();
+    running = requestAnimationFrame(frame);
+  };
   document.addEventListener('visibilitychange', () => {
     cancelAnimationFrame(running);
     keys.clear();
     pointers.clear();
-    if (document.hidden) { if (audio) audio.ctx.suspend(); return; }
+    if (document.hidden) {
+      if (audio) audio.ctx.suspend();
+      if (canBuzz) navigator.vibrate(0);
+      return;
+    }
     if (audio) audio.ctx.resume();
+    start();
+  });
+  // A phone short of memory can take the graphics card away. Asking to have it back and building
+  // again keeps the game where it was; doing nothing leaves a black screen for good.
+  canvas.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    lost = true;
+    cancelAnimationFrame(running);
+    fail('The picture has paused. If it does not come back, load the page again.');
+  });
+  canvas.addEventListener('webglcontextrestored', () => {
+    shadow = pending = null;
+    pictures.length = 0;
+    try { build(); } catch (err) { fail('The picture could not come back: ' + err.message); return; }
+    lost = false;
+    if (!broken) document.getElementById('error').hidden = true;
     start();
   });
   start();
