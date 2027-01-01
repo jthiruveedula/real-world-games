@@ -208,3 +208,20 @@ test "nothing turns or puffs while the picker is open" {
     }
     assert(w.wheel == wheel && w.next_puff == puff)
 }
+
+test "a finished trip buzzes once and a waiting train not at all" {
+    let w = world_new(7)
+    w.load(GOAT, 1)
+    let out = [0.0f32; 8]
+    for _ in 0..60 {
+        frame(mut w, 0)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    w.play.events = EV_WIN
+    frame(mut w, 0)
+    assert(w.buzz.drain(mut out) == 5)
+    for _ in 0..60 {
+        frame(mut w, 0)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+}

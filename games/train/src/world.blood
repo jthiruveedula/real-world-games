@@ -43,6 +43,8 @@ pub struct World {
     clack_due: f32
     drawn: u64
     mix: simkit.Mixer
+    buzz: simkit.Haptics
+    was_blocked: bool
 }
 
 pub fn look() -> simkit.Look {
@@ -95,7 +97,7 @@ pub fn world_new(seed: u32) -> World {
         puffs.push(Puff { x: 0.0, y: 0.0, z: 0.0, age: 9.0, life: 1.0 })
     }
     let drops: Vec<f32> = []
-    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()) }
+    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), was_blocked: false }
     w.load(SNAIL, 1)
     w
 }
@@ -183,6 +185,7 @@ const WIN_PAUSE: f32 = 1.0
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = inp.dt
     w.time += dt
+    w.buzz.tick(dt)
     let all = w.pads()
     let touch = simkit.read_pads(all, inp, w.down)
     w.down = touch.down
@@ -287,7 +290,26 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.wheel = simkit.wrap_angle(w.wheel + v * still / WHEEL_R)
     w.smoke(still, inp.calm)
     w.follow(dt, inp)
+    w.feel(events, toot)
     w.sounds(still, events, toot, inp)
+}
+
+/// A buzz for each thing that happens, never for one that is still going on.
+/// Runs before `sounds`, which uses up the clank.
+fn World.feel(mut w: World, events: u32, toot: bool) {
+    if (events & EV_WIN) != 0 {
+        w.buzz.success()
+    } else if (events & (EV_COUPLE | EV_DROP)) != 0 || w.play.sim.clank > 0.0 {
+        w.buzz.thud()
+    } else if (events & EV_ARRIVE) != 0 || toot {
+        w.buzz.tap()
+    }
+    let sim = w.play.sim
+    let blocked = sim.blocked
+    if blocked && !w.was_blocked && std.f32.abs(sim.cars[0].v) > 0.1 {
+        w.buzz.bump()
+    }
+    w.was_blocked = blocked
 }
 
 /// Steam from the chimney: more of it when the engine works harder.
