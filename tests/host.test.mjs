@@ -9,7 +9,7 @@ const shim = readFileSync(new URL('../host-shim/shim.js', import.meta.url), 'utf
 
 async function boot(options = {}) {
   const { haptic = true, vibrate = true, store = {} } = options;
-  const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0, focus: 0 };
+  const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0, focus: 0, made: 0 };
   const page = { focused: true };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
   const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
@@ -43,7 +43,7 @@ async function boot(options = {}) {
     sim_mesh_count: () => 0, sim_env: () => 0, sim_hud: () => 0, sim_sound_label: () => 0, sim_stats: () => 0,
     // One loop and one one-shot.
     sim_sound_info: (at) => { new Float32Array(memory.buffer, at, 4).set([2, 22050, 1, 0]); return 4; },
-    sim_sound: () => 4,
+    sim_sound: (id, at, n) => (n && calls.made++, 4),
     sim_mix: (h, at) => { new Float32Array(memory.buffer, at, mix.length).set(mix); return mix.length; },
     // One scene picture with four samples, as `scene_pass` asks for.
     sim_frame: (h, inAt, n, outAt) => {
@@ -328,4 +328,16 @@ test('a pad can press Enter, and still drives after the page was hidden', async 
   buttons[14] = { pressed: true, value: 1 };
   g.run(0.05);
   assert.deepEqual(codesOf(g), [65]);
+});
+
+test('sounds are made while loading, and a steady mix is sent to the card once', async () => {
+  const g = await boot();
+  assert.equal(g.calls.made, 2);
+  g.fire('pointerdown');
+  assert.equal(g.calls.made, 2);
+  g.mix([0.5, 0.3, 1, 0.4, 1, 0]);
+  g.run(0.05);
+  const after = g.calls.audio.length;
+  g.run(1);
+  assert.equal(g.calls.audio.length, after);
 });
