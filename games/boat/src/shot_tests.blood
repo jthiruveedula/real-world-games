@@ -1,0 +1,50 @@
+namespace boat
+
+fn still(dt: f32, calm: bool) -> simkit.Input {
+    let raw: Vec<f32> = []
+    for i in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    inp.calm = calm
+    inp
+}
+
+test "the opening holds the tug until it ends, and plays once" {
+    let w = world_new()
+    w.update(still(0.05, false))
+    assert(w.shot.holding())
+    let t = w.game.t
+    for i in 0..20 {
+        w.update(still(0.05, false))
+    }
+    assert(w.shot.holding() && w.game.t == t)
+    for i in 0..80 {
+        w.update(still(0.05, false))
+    }
+    assert(!w.shot.playing() && w.game.t > t)
+    w.update(still(0.05, false))
+    assert(!w.shot.playing())
+}
+
+test "a press skips the opening and counts as the first move" {
+    let w = world_new()
+    w.update(still(0.05, false))
+    let up = still(0.05, false)
+    up.keys.throttle = true
+    w.update(up)
+    assert(!w.shot.playing())
+    for i in 0..70 {
+        w.update(still(0.05, false))
+    }
+    assert(w.game.phase != BOARD)
+}
+
+test "reduced motion opens straight into play" {
+    let w = world_new()
+    w.update(still(0.05, true))
+    assert(!w.shot.playing() && w.shot.had_opening())
+}
