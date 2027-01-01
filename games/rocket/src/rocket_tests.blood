@@ -313,3 +313,10 @@ test "the star level says to let go after flying past" {
     w.g.r.y = 900.0
     assert(w.words(true).contains("Let go of GO"))
 }
+
+test "exhaust smoke thins with age and height" {
+    assert(smoke_alpha(0.0, 2.0) > 0.55)
+    assert(smoke_alpha(PUFF_LIFE, 2.0) == 0.0)
+    assert(smoke_alpha(0.5, 150.0) < smoke_alpha(0.5, 5.0) * 0.4)
+    assert(smoke_alpha(0.0, 900.0) < 0.15)
+}

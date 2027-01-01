@@ -1,0 +1,372 @@
+namespace rocket
+
+// The launch island, its buildings and everything afloat. All built once, so plenty of small
+// pieces cost one draw call each. The pad and the ground stay where the physics has them; only
+// low things stand in front of the rocket's path.
+
+fn leaf() -> simkit.Mat { simkit.paint(0.16, 0.50, 0.24) }
+fn leaf_light() -> simkit.Mat { simkit.paint(0.28, 0.62, 0.22) }
+fn trunk() -> simkit.Mat { simkit.paint(0.45, 0.28, 0.15) }
+fn grass() -> simkit.Mat { simkit.paint(0.30, 0.66, 0.28) }
+fn sand() -> simkit.Mat { simkit.paint(0.95, 0.83, 0.55) }
+fn foam() -> simkit.Mat { simkit.glow(0.50, 0.76, 0.90, 0.8) }
+fn concrete() -> simkit.Mat { simkit.paint(0.70, 0.71, 0.74) }
+fn steel() -> simkit.Mat { simkit.paint(0.86, 0.34, 0.20) }
+fn glass() -> simkit.Mat { simkit.glow(0.40, 0.78, 0.98, 0.55) }
+
+/// A round tree of two stacked cones.
+fn pine(mut m: simkit.Mesh, x: f32, z: f32, size: f32) {
+    m.cylinder(v(x, 0.0, z), 0.4 * size, 0.3 * size, 1.6 * size, 6, trunk())
+    m.cylinder(v(x, 1.4 * size, z), 2.4 * size, 0.6 * size, 2.6 * size, 9, leaf())
+    m.cylinder(v(x, 3.2 * size, z), 1.8 * size, 0.05, 2.8 * size, 9, leaf_light())
+}
+
+/// A palm: a leaning trunk in three lengths and a crown of fronds.
+fn palm(mut m: simkit.Mesh, x: f32, z: f32, size: f32, lean: f32) {
+    for i in 0..4 {
+        let k = i.to_f32()
+        m.cylinder(v(x + lean * k * 0.22, k * 1.1 * size, z), 0.32 * size, 0.26 * size, 1.15 * size, 6, trunk())
+    }
+    let top = v(x + lean * 0.8, 4.4 * size, z)
+    for i in 0..7 {
+        let a = i.to_f32() * simkit.TAU / 7.0
+        let dx = std.f32.cos(a) * 2.8 * size
+        let dz = std.f32.sin(a) * 2.0 * size
+        let mid = v(top.x + dx * 0.55, top.y + 0.7 * size, top.z + dz * 0.55)
+        let tip = v(top.x + dx, top.y - 0.6 * size, top.z + dz)
+        let tint = if i % 2 == 0 { leaf() } else { leaf_light() }
+        m.tri(top, v(mid.x - dz * 0.2, mid.y, mid.z + dx * 0.2), tip, tint)
+        m.tri(top, tip, v(mid.x + dz * 0.2, mid.y, mid.z - dx * 0.2), tint)
+    }
+    m.cylinder(v(top.x, top.y - 0.4, top.z), 0.45 * size, 0.1, 0.6 * size, 6, trunk())
+}
+
+fn bush(mut m: simkit.Mesh, x: f32, z: f32, size: f32) {
+    m.cylinder(v(x, 0.0, z), size, size * 0.8, size * 0.5, 8, leaf())
+    m.cylinder(v(x, size * 0.5, z), size * 0.8, size * 0.15, size * 0.45, 8, leaf_light())
+}
+
+/// A ball made of four rings, for fuel tanks.
+fn ball(mut m: simkit.Mesh, x: f32, y: f32, z: f32, r: f32, tint: simkit.Mat) {
+    m.cylinder(v(x, y - r, z), r * 0.45, r * 0.87, r * 0.5, 12, tint)
+    m.cylinder(v(x, y - r * 0.5, z), r * 0.87, r, r * 0.5, 12, tint)
+    m.cylinder(v(x, y, z), r, r * 0.87, r * 0.5, 12, tint)
+    m.cylinder(v(x, y + r * 0.5, z), r * 0.87, r * 0.35, r * 0.4, 12, tint)
+}
+
+/// The ground: grass, beaches and a ragged ring of surf so the island does not end in a ruler line.
+fn island_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(SHORE_LEFT + 3.0, -3.0, -30.0, SHORE_RIGHT - 3.0, 0.0, 12.0, grass())
+    m.block(SHORE_LEFT, -3.0, -32.0, SHORE_LEFT + 3.0, -0.2, 14.0, sand())
+    m.block(SHORE_RIGHT - 3.0, -3.0, -32.0, SHORE_RIGHT, -0.2, 14.0, sand())
+    // Rounded bays along the front, the back and both ends.
+    for i in 0..13 {
+        let x = SHORE_LEFT + 3.0 + i.to_f32() * 5.75
+        let r = 3.6 + (i.to_u32() * 7 % 5).to_f32() * 0.5
+        for side in 0..2 {
+            let z: f32 = if side == 0 { 11.0 } else { -30.0 }
+            let y = (i.to_u32() % 2).to_f32() * 0.03
+            m.cylinder(v(x, -2.0, z), r + 0.9, r + 0.9, 1.2 + y, 12, foam())
+            m.cylinder(v(x, -1.5, z), r, r - 0.3, 1.2 + y, 12, sand())
+        }
+    }
+    for i in 0..7 {
+        let z = -27.0 + i.to_f32() * 6.2
+        let y = (i.to_u32() % 2).to_f32() * 0.03
+        for side in 0..2 {
+            let x: f32 = if side == 0 { SHORE_LEFT + 1.0 } else { SHORE_RIGHT - 1.0 }
+            m.cylinder(v(x, -2.0, z), 4.8, 4.8, 1.15 + y, 12, foam())
+            m.cylinder(v(x, -1.5, z), 4.0, 3.7, 1.15 + y, 12, sand())
+        }
+    }
+    // Grass tufts, pebbles and flowers near the front.
+    for i in 0..60 {
+        let k = i.to_u32()
+        let x = SHORE_LEFT + 5.0 + (k * 37 % 131).to_f32() * 0.5
+        let z = 4.0 + (k * 11 % 13).to_f32() * 0.55
+        if std.f32.abs(x) < PAD_HALF + 3.0 { continue }
+        if k % 3 == 0 {
+            let petal = if k % 2 == 0 { simkit.paint(1.0, 0.85, 0.2) } else { simkit.paint(0.98, 0.45, 0.6) }
+            m.cylinder(v(x, 0.0, z), 0.08, 0.28, 0.35, 6, petal)
+        } else if k % 7 == 1 {
+            m.cylinder(v(x, 0.0, z), 0.6, 0.25, 0.4, 7, concrete())
+        } else {
+            m.tri(v(x - 0.3, 0.0, z), v(x, 0.55, z), v(x + 0.3, 0.0, z), leaf_light())
+        }
+    }
+    // A wooden jetty with its posts.
+    for i in 0..10 {
+        let x = SHORE_RIGHT + i.to_f32() * 1.3
+        m.block(x, -0.1, 2.0, x + 1.15, 0.12, 4.4, trunk())
+        if i % 3 == 0 {
+            m.cylinder(v(x + 0.5, -1.0, 4.5), 0.22, 0.22, 1.8, 6, trunk())
+            m.cylinder(v(x + 0.5, -1.0, 1.9), 0.22, 0.22, 1.8, 6, trunk())
+        }
+    }
+    m
+}
+
+/// Everything standing inland and on the islets further out.
+fn inland_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    let road = simkit.paint(0.36, 0.37, 0.42)
+    // The crawler road from the hangar to the pad, with its dashes.
+    m.block(-2.2, 0.0, -24.0, 2.2, 0.04, -7.0, road)
+    m.block(-30.0, 0.0, -24.0, 2.2, 0.05, -20.0, road)
+    for i in 0..5 {
+        let z = -18.5 + i.to_f32() * 2.4
+        m.block(-0.15, 0.04, z, 0.15, 0.07, z + 1.2, white())
+    }
+    // The hangar: tall doors, a curved roof and a flag.
+    m.block(-36.0, 0.0, -30.0, -24.0, 9.0, -24.5, white())
+    m.block(-33.0, 0.0, -24.5, -27.0, 7.4, -24.3, road)
+    for i in 0..5 {
+        let y = 1.2 + i.to_f32() * 1.3
+        m.block(-33.0, y, -24.3, -27.0, y + 0.12, -24.2, concrete())
+    }
+    m.block(-36.4, 9.0, -30.4, -23.6, 9.7, -24.1, red())
+    m.block(-34.5, 9.7, -29.0, -25.5, 10.4, -25.5, red())
+    m.block(-24.6, 10.4, -27.1, -24.4, 14.0, -26.9, white())
+    m.tri(v(-24.4, 14.0, -27.0), v(-21.6, 13.1, -27.0), v(-24.4, 12.2, -27.0), gold())
+    // Mission control, with rows of lit windows and a dish.
+    m.block(9.0, 0.0, -23.0, 21.0, 5.0, -16.0, white())
+    m.block(8.6, 5.0, -23.4, 21.4, 5.6, -15.6, red())
+    for row in 0..2 {
+        for i in 0..6 {
+            let x = 9.8 + i.to_f32() * 1.8
+            let y = 1.0 + row.to_f32() * 2.0
+            m.block(x, y, -16.0, x + 1.2, y + 1.2, -15.9, glass())
+        }
+    }
+    m.cylinder(v(18.5, 5.6, -19.5), 0.2, 0.2, 1.6, 6, concrete())
+    m.cylinder(v(18.5, 7.0, -19.5), 0.4, 2.0, 1.0, 12, white())
+    m.cylinder(v(18.5, 7.5, -19.5), 0.1, 0.1, 1.5, 5, red())
+    // Fuel balls on legs, and the pipe that runs to the pad.
+    for i in 0..2 {
+        let x = -23.0 + i.to_f32() * 6.4
+        ball(mut m, x, 4.0, -15.0, 2.6, white())
+        m.cylinder(v(x, 3.8, -15.0), 2.66, 2.66, 0.4, 12, steel())
+        for k in 0..2 {
+            let s: f32 = if k == 0 { -1.7 } else { 1.7 }
+            m.block(x + s - 0.15, 0.0, -15.2, x + s + 0.15, 3.0, -14.8, concrete())
+        }
+    }
+    m.block(-23.0, 0.5, -12.6, -9.0, 0.9, -12.2, concrete())
+    m.block(-9.4, 0.5, -12.6, -9.0, 0.9, -6.0, concrete())
+    // The water tower.
+    for i in 0..4 {
+        let sx: f32 = if i % 2 == 0 { -1.6 } else { 1.6 }
+        let sz: f32 = if i < 2 { -1.6 } else { 1.6 }
+        m.block(25.0 + sx - 0.15, 0.0, -24.0 + sz - 0.15, 25.0 + sx + 0.15, 9.0, -24.0 + sz + 0.15, concrete())
+    }
+    m.cylinder(v(25.0, 8.6, -24.0), 2.8, 2.8, 3.4, 14, white())
+    m.cylinder(v(25.0, 12.0, -24.0), 3.0, 0.2, 1.8, 14, red())
+    m.cylinder(v(25.0, 9.8, -24.0), 2.86, 2.86, 0.9, 14, glass())
+    // A fence keeps the onlookers a safe way back from the pad.
+    m.block(8.4, 0.7, -9.0, 19.0, 0.95, -8.8, white())
+    for i in 0..6 {
+        let x = 8.5 + i.to_f32() * 2.05
+        m.block(x, 0.0, -9.05, x + 0.25, 1.2, -8.75, white())
+    }
+    // A service truck and a little crew bus.
+    m.block(-20.0, 0.6, -8.4, -16.6, 2.4, -6.8, gold())
+    m.block(-16.6, 0.6, -8.4, -15.2, 2.0, -6.8, white())
+    m.block(-16.4, 1.3, -6.8, -15.4, 1.9, -6.75, glass())
+    for i in 0..3 {
+        let x = -19.4 + i.to_f32() * 1.8
+        m.block(x, 0.0, -7.0, x + 0.9, 0.9, -6.6, dark())
+    }
+    // Floodlight masts.
+    for i in 0..2 {
+        let x: f32 = if i == 0 { -30.0 } else { 27.0 }
+        m.block(x - 0.18, 0.0, -10.2, x + 0.18, 13.0, -9.8, concrete())
+        m.block(x - 1.3, 13.0, -10.3, x + 1.3, 14.2, -9.9, dark())
+        for k in 0..4 {
+            let bx = x - 1.15 + k.to_f32() * 0.62
+            m.block(bx, 13.2, -9.9, bx + 0.45, 14.0, -9.82, simkit.glow(1.0, 0.96, 0.75, 1.0))
+        }
+    }
+    // Woods and palms.
+    for i in 0..26 {
+        let k = i.to_u32()
+        let x = SHORE_LEFT + 5.0 + (k * 29 % 67).to_f32()
+        let z = -28.0 + (k * 13 % 7).to_f32() * 0.6
+        if x > -37.0 && x < -23.0 || x > 8.0 && x < 28.0 { continue }
+        pine(mut m, x, z, 0.75 + (k % 4).to_f32() * 0.16)
+    }
+    palm(mut m, -41.0, -6.0, 1.1, -1.4)
+    palm(mut m, -38.0, -14.0, 0.9, 0.9)
+    palm(mut m, 26.0, -8.0, 1.0, 1.3)
+    palm(mut m, 23.5, -13.0, 0.8, -0.8)
+    palm(mut m, -27.0, -4.0, 0.7, 0.8)
+    for i in 0..18 {
+        let k = i.to_u32()
+        let x = SHORE_LEFT + 6.0 + (k * 41 % 66).to_f32()
+        if std.f32.abs(x) < PAD_HALF + 5.0 { continue }
+        bush(mut m, x, -5.0 - (k * 5 % 6).to_f32(), 0.5 + (k % 3).to_f32() * 0.2)
+    }
+    // Islets further out: one with a lighthouse, two with hills.
+    for i in 0..3 {
+        let x: f32 = if i == 0 { 78.0 } else if i == 1 { -96.0 } else { 34.0 }
+        let z: f32 = if i == 0 { -70.0 } else if i == 1 { -90.0 } else { -125.0 }
+        m.cylinder(v(x, -2.0, z), 18.4, 18.4, 2.1, 20, foam())
+        m.cylinder(v(x, -1.5, z), 17.0, 15.0, 2.0, 20, sand())
+        m.cylinder(v(x + 2.0, 0.5, z), 12.0, 5.0, 5.0, 14, grass())
+        m.cylinder(v(x + 2.0, 5.5, z), 5.0, 0.2, 3.5, 14, leaf_light())
+        for k in 0..6 {
+            pine(mut m, x - 12.0 + k.to_f32() * 4.6, z + 9.0 - (k % 3).to_f32() * 2.0, 0.9)
+        }
+    }
+    for i in 0..5 {
+        let y = 0.5 + i.to_f32() * 2.4
+        let r = 2.2 - i.to_f32() * 0.25
+        m.cylinder(v(68.0, y, -66.0), r, r - 0.25, 2.4, 12, if i % 2 == 0 { white() } else { red() })
+    }
+    m.cylinder(v(68.0, 12.5, -66.0), 1.3, 1.3, 1.6, 10, simkit.glow(1.0, 0.92, 0.4, 1.0))
+    m.cylinder(v(68.0, 14.1, -66.0), 1.7, 0.1, 1.4, 10, red())
+    // Buoys marking the channel.
+    for i in 0..4 {
+        let x = 38.0 + i.to_f32() * 9.0
+        let z = 10.0 - i.to_f32() * 11.0
+        m.cylinder(v(x, -0.3, z), 0.9, 0.6, 0.9, 8, if i % 2 == 0 { red() } else { leaf_light() })
+        m.cylinder(v(x, 0.6, z), 0.15, 0.15, 1.4, 5, white())
+        m.cylinder(v(x, 2.0, z), 0.35, 0.05, 0.5, 6, gold())
+    }
+    m
+}
+
+/// A round grey pad with a yellow ring and an X, top at `PAD_TOP`, on a concrete apron.
+fn pad_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.cylinder(v(0.0, -0.4, 0.0), 10.4, 10.2, 0.48, 32, concrete())
+    m.cylinder(v(0.0, -0.4, 0.0), PAD_HALF + 0.3, PAD_HALF, PAD_TOP + 0.4, 32, simkit.paint(0.55, 0.57, 0.62))
+    m.cylinder(v(0.0, PAD_TOP, 0.0), 5.6, 5.6, 0.03, 32, simkit.glow(1.0, 0.80, 0.10, 0.5))
+    m.cylinder(v(0.0, PAD_TOP + 0.03, 0.0), 4.4, 4.4, 0.03, 32, dark())
+    m.obox(v(0.0, PAD_TOP + 0.08, 0.0), 3.6, 0.04, 0.55, 0.785, white())
+    m.obox(v(0.0, PAD_TOP + 0.09, 0.0), 3.6, 0.04, 0.55, -0.785, white())
+    // Hazard blocks and small lamps round the rim.
+    for i in 0..32 {
+        let a = i.to_u32().to_f32() * simkit.TAU / 32.0
+        let x = std.f32.sin(a)
+        let z = std.f32.cos(a)
+        let tint = if i % 2 == 0 { gold() } else { dark() }
+        m.obox(v(x * 8.6, 0.12, z * 8.6), 0.8, 0.04, 0.4, a, tint)
+        if i % 4 == 2 {
+            m.cylinder(v(x * 9.7, 0.05, z * 9.7), 0.25, 0.18, 0.5, 6, simkit.glow(0.5, 0.9, 1.0, 1.0))
+        }
+    }
+    // The flame slot's vents in the apron.
+    for i in 0..5 {
+        let x = -2.4 + i.to_f32() * 1.2
+        m.block(x - 0.35, 0.0, 7.5, x + 0.35, 0.16, 9.6, dark())
+    }
+    m
+}
+
+/// A lattice tower with decks, rails, a fuel riser and a lightning mast.
+fn tower_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..4 {
+        let x: f32 = if i % 2 == 0 { -14.0 } else { -11.0 }
+        let z: f32 = if i < 2 { -6.6 } else { -4.75 }
+        m.block(x - 0.22, 0.0, z - 0.22, x + 0.22, 19.0, z + 0.22, steel())
+    }
+    for k in 0..7 {
+        let y = 0.4 + k.to_f32() * 3.1
+        m.block(-14.0, y, -4.8, -11.0, y + 0.22, -4.65, steel())
+        m.block(-14.08, y, -6.6, -13.92, y + 0.18, -4.75, steel())
+        m.block(-11.08, y, -6.6, -10.92, y + 0.18, -4.75, steel())
+    }
+    for k in 0..12 {
+        let y = 0.5 + k.to_f32() * 1.55
+        let (a, b): (f32, f32) = if k % 2 == 0 { (-14.0, -11.0) } else { (-11.0, -14.0) }
+        m.quad(v(a, y, -4.55), v(a, y + 0.16, -4.55), v(b, y + 1.71, -4.55), v(b, y + 1.55, -4.55), steel())
+    }
+    // Decks with rails.
+    for k in 0..3 {
+        let y = 6.6 + k.to_f32() * 6.2
+        m.block(-15.0, y, -6.9, -10.0, y + 0.3, -4.3, concrete())
+        m.block(-15.0, y + 1.2, -4.38, -10.0, y + 1.32, -4.3, white())
+        for i in 0..6 {
+            let x = -15.0 + i.to_f32() * 0.98
+            m.block(x, y + 0.3, -4.38, x + 0.08, y + 1.25, -4.3, white())
+        }
+        m.block(-14.9, y - 0.35, -4.4, -14.5, y - 0.05, -4.2, simkit.glow(1.0, 0.96, 0.7, 1.0))
+    }
+    m.block(-14.75, 0.0, -4.7, -14.45, 17.0, -4.4, white())
+    m.block(-14.75, 16.7, -4.7, -11.5, 17.0, -4.4, white())
+    // Head house, mast and red lamp.
+    m.block(-14.4, 19.0, -6.9, -10.6, 20.6, -4.4, white())
+    m.block(-13.6, 19.5, -4.4, -11.4, 20.2, -4.35, glass())
+    m.cylinder(v(-12.5, 20.6, -5.6), 0.22, 0.06, 6.0, 6, concrete())
+    m.cylinder(v(-12.5, 26.5, -5.6), 0.45, 0.45, 0.6, 8, simkit.glow(1.0, 0.25, 0.15, 0.9))
+    m
+}
+
+/// A crew ship with its wake trailing toward -x: bow at +x, waterline at y = 0.
+fn boat_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.hexa(v(-5.0, -0.6, 1.4), v(4.2, -0.6, 1.1), v(4.2, -0.6, -1.1), v(-5.0, -0.6, -1.4), v(-5.4, 1.2, 1.8), v(5.4, 1.2, 1.4), v(5.4, 1.2, -1.4), v(-5.4, 1.2, -1.8), white())
+    m.tri(v(5.4, 1.2, 1.4), v(7.6, 1.3, 0.0), v(5.4, 1.2, -1.4), white())
+    m.tri(v(4.2, -0.6, 1.1), v(7.6, 1.3, 0.0), v(5.4, 1.2, 1.4), white())
+    m.tri(v(4.2, -0.6, 1.1), v(4.2, -0.6, -1.1), v(7.6, 1.3, 0.0), red())
+    m.block(-5.2, 0.35, -1.85, 5.2, 0.75, 1.85, red())
+    m.block(-3.0, 1.2, -1.2, 2.2, 2.8, 1.2, white())
+    m.block(-1.4, 2.8, -1.0, 1.6, 4.0, 1.0, white())
+    for i in 0..4 {
+        let x = -2.7 + i.to_f32() * 1.2
+        m.block(x, 1.7, 1.2, x + 0.8, 2.4, 1.25, glass())
+    }
+    m.block(-1.1, 3.1, 1.0, 1.4, 3.7, 1.05, glass())
+    m.cylinder(v(-2.3, 2.8, 0.0), 0.5, 0.4, 1.7, 8, red())
+    m.cylinder(v(-2.3, 4.5, 0.0), 0.46, 0.46, 0.35, 8, dark())
+    m.cylinder(v(0.6, 4.0, 0.0), 0.08, 0.08, 2.4, 5, dark())
+    m.tri(v(0.6, 6.4, 0.0), v(-0.8, 5.9, 0.0), v(0.6, 5.4, 0.0), gold())
+    // The wake: a foam wedge, then broken streaks spreading out.
+    m.tri(v(-5.4, 0.05, 1.6), v(-5.4, 0.05, -1.6), v(-9.0, 0.05, 0.0), foam())
+    for i in 0..7 {
+        let k = i.to_f32()
+        let x = -6.0 - k * 2.6
+        let z = 1.8 + k * 0.75
+        for side in 0..2 {
+            let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+            m.quad(v(x, 0.06, s * z), v(x - 2.0, 0.06, s * (z + 0.7)), v(x - 2.0, 0.06, s * (z + 1.35 - k * 0.12)), v(x, 0.06, s * (z + 0.55)), foam())
+        }
+        m.quad(v(x - 3.0, 0.04, -0.5), v(x - 4.2, 0.04, -0.5), v(x - 4.2, 0.04, 0.5), v(x - 3.0, 0.04, 0.5), foam())
+    }
+    m
+}
+
+/// A seagull, wings up.
+fn gull_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        m.tri(v(0.0, 0.0, 0.0), v(s * 0.8, 0.55, 0.0), v(s * 0.75, 0.25, 0.0), white())
+        m.tri(v(s * 0.8, 0.55, 0.0), v(s * 1.6, 0.2, 0.0), v(s * 0.75, 0.25, 0.0), dark())
+    }
+    m.block(-0.15, -0.18, -0.15, 0.15, 0.1, 0.15, white())
+    m
+}
+
+/// Surf slapping round the drone ship's hull.
+fn foam_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for i in 0..26 {
+        let k = i.to_u32()
+        let side: f32 = if k % 2 == 0 { -1.0 } else { 1.0 }
+        let x = -11.5 + (k / 2).to_f32() * 1.8
+        let wide = 0.9 + (k * 5 % 4).to_f32() * 0.3
+        m.cylinder(v(x, -0.1, side * 5.4), wide, wide, 0.12, 10, foam())
+    }
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        for j in 0..6 {
+            let k = j.to_f32()
+            let x = s * (11.0 + k * 1.7)
+            m.cylinder(v(x, -0.12, 0.0), 2.2 - k * 0.3, 2.2 - k * 0.3, 0.1, 10, foam())
+        }
+    }
+    m
+}
