@@ -25,6 +25,8 @@ pub const WAIT_TIME: f32 = 6.0
 const HELP_AFTER: f32 = 240.0
 /// Seconds spent within 25 m of the berth with a ship in tow before she brings herself in.
 const TOW_HELP_AFTER: f32 = 30.0
+/// Long enough to see that the line is off.
+const LOOSE_TIME: f32 = 5.0
 
 /// What the player asks for during one step.
 @derive(Copy)
@@ -71,13 +73,15 @@ pub struct Game {
     out_yaw: f32
     /// No boing before this time.
     quiet: f32
+    /// Seconds after letting go before the line can catch again.
+    loose: f32
 }
 
 pub fn game_new() -> Game {
     let g = Game {
         boat: boat_at(0.0, -100.0, 0.0), ship: ship_at(ANCHOR_X, ANCHOR_Z, 0.0, 0.4), env: env_new(0.0, 0.0, 0.0, 0.0, 0.3),
         solids: solids(1), stage: 1, level: 1, phase: BOARD, t: 0.0, time: 0.0, from: PIER_HOME, to: PIER_ISLET, towed: false,
-        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, waited: 0.0, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0,
+        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, waited: 0.0, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0, loose: 0.0,
     }
     g.apply_level()
     g
@@ -115,6 +119,7 @@ fn Game.set_phase(mut g: Game, phase: u32) {
     g.passes = 0
     g.near = false
     g.waited = 0.0
+    g.loose = 0.0
 }
 
 /// Put the tug just outside the pier behind, facing out to sea.
@@ -140,6 +145,7 @@ pub fn Game.unhook(mut g: Game) {
         g.ship.v = 0.0
         g.ship.r = 0.0
         g.set_phase(HOOK)
+        g.loose = LOOSE_TIME
     }
 }
 
@@ -375,6 +381,10 @@ fn Game.sail(mut g: Game, c: Cmd) {
 }
 
 fn Game.try_hook(mut g: Game) {
+    if g.loose > 0.0 {
+        g.loose -= DT
+        return
+    }
     let from = g.boat.point(-TOW_AFT, 0.0)
     let bow = g.ship.bow()
     let dx = bow.x - from.x
