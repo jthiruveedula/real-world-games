@@ -1,0 +1,32 @@
+namespace harbour
+
+// The finishes are patched into the kit's shader text, so a kit edit can silently
+// drop one. These fail first.
+
+test "every shader patch finds its place in the kit" {
+    let stock = simkit.shader_source(simkit.PROG_LIT, 1, ROOM_GLSL)
+    for p in lit_patches() {
+        assert(std.text.replace(stock, p.0, "") != stock)
+    }
+    for p in sky_patches() {
+        assert(std.text.replace(stock, p.0, "") != stock)
+    }
+    let ours = shader_source(simkit.PROG_LIT, 1)
+    assert(std.text.replace(ours, "uniform float uRich;", "") != ours)
+    assert(std.text.replace(ours, "kind > 4.5", "") != ours)
+    assert(ours.len() < 65536)
+}
+
+test "the shade under a vehicle faces up and fades out" {
+    let m = contact_mesh()
+    assert(m.triangles() == 18)
+    let i: u64 = 0
+    while i + 36 <= m.v.len() {
+        let ax = m.v[i + 12] - m.v[i]
+        let az = m.v[i + 14] - m.v[i + 2]
+        let bx = m.v[i + 24] - m.v[i]
+        let bz = m.v[i + 26] - m.v[i + 2]
+        assert(az * bx - ax * bz > 0.0)
+        i += 36
+    }
+}

@@ -516,6 +516,7 @@ test "a tow left short of the berth is brought in, hands off or on" {
 
 test "a kept level is picked up again, and nonsense is ignored" {
     let w = world_new()
+    w.shot.spend()
     w.restore(207)
     assert(w.game.stage == 2 && w.game.level == 7 && w.progress() == 207)
     for bad in [0u32, 5, 200, 211, 401, 4000000000] {
@@ -526,6 +527,7 @@ test "a kept level is picked up again, and nonsense is ignored" {
 
 test "the shower falls on level 9 only, and stays between legs" {
     let w = world_new()
+    w.shot.spend()
     w.restore(209)
     assert(!w.showery())
     w.game.t = SHOWER_TIME
@@ -582,6 +584,7 @@ fn horn_starts(mut w: World, stage: u32) -> u32 {
 test "a finger resting on the tug toots once" {
     for stage in 2..4 {
         let w = world_new()
+        w.shot.spend()
         assert(horn_starts(mut w, stage.to_u32()) == 1)
     }
 }
@@ -605,6 +608,7 @@ test "letting go holds for a while, then the line catches again" {
 
 test "the lever is at stop after a level pick and at the berth" {
     let w = world_new()
+    w.shot.spend()
     w.choose(3)
     w.lever = 1.0
     w.picker = true
@@ -636,6 +640,7 @@ test "the lever is at stop after a level pick and at the berth" {
 
 test "a toot buzzes once and a still boat never does" {
     let w = world_new()
+    w.shot.spend()
     let out: [f32; 16] = [0.0; 16]
     let still: Vec<simkit.V3> = []
     for _ in 0..120 {
@@ -711,6 +716,7 @@ test "a tap while she is still loading is not lost" {
 
 test "the drawn lever follows the keys" {
     let w = world_new()
+    w.shot.spend()
     w.choose(3)
     let keys: Vec<u32> = []
     keys.push(38)
@@ -722,6 +728,7 @@ test "the drawn lever follows the keys" {
 
 test "age 5 to 7 turns with Left or Right alone" {
     let w = world_new()
+    w.shot.spend()
     w.choose(2)
     w.game.set_phase(FERRY)
     let yaw = w.game.boat.yaw
@@ -736,6 +743,7 @@ test "age 5 to 7 turns with Left or Right alone" {
 
 test "leaving the page with a finger on the Age button keeps the age" {
     let w = world_new()
+    w.shot.spend()
     let spots = simkit.pad_layout(w.pads(375.0, 667.0), 375.0, 667.0)
     let pads = w.pads(375.0, 667.0)
     let fingers: Vec<simkit.V3> = []
@@ -763,6 +771,7 @@ test "the horn does not sit on the tug on a phone held sideways" {
 
 test "a toot is seen: a cloud and hops for a moment" {
     let w = world_new()
+    w.shot.spend()
     w.choose(2)
     w.game.set_phase(FERRY)
     w.update(full_input([], [], false))
@@ -779,6 +788,7 @@ test "a toot is seen: a cloud and hops for a moment" {
 
 test "a touch at age 2 to 4 leaves a ripple" {
     let w = world_new()
+    w.shot.spend()
     w.choose(1)
     let fingers: Vec<simkit.V3> = []
     fingers.push(simkit.v3(200.0, 500.0, 0.0))

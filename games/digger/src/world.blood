@@ -1,0 +1,423 @@
+namespace digger
+
+// What the host holds: the job, the buttons, the stick, the camera and the sound.
+
+pub const PAD_DIG: u32 = 0
+pub const PAD_TIP: u32 = 1
+pub const PAD_MODE: u32 = 2
+pub const PAD_MENU: u32 = 3
+pub const PAD_NEXT: u32 = 4
+
+const KEY_ENTER: u32 = 13
+const KEY_SPACE: u32 = 32
+const KEY_MODE: u32 = 67
+const KEY_TIP: u32 = 72
+const KEY_MENU: u32 = 80
+const KEY_R: u32 = 82
+
+pub const FOV: f32 = 0.8
+
+/// Seconds after a job is done before Next may be pressed.
+pub const WIN_PAUSE: f32 = 1.0
+
+/// DIG (Space) and TIP (H), Drive or Dig (C), and the job menu (P). A finished job
+/// shows Next in their place. With each joint worked by hand, DIG curls the bucket
+/// in and TIP opens it.
+pub fn pads(drive: bool, expert: bool, won: bool) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    if won {
+        all.push(simkit.pad(PAD_NEXT, "Next", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, false, KEY_SPACE))
+    } else {
+        all.push(simkit.pad(PAD_DIG, if expert { "Curl" } else { "DIG" }, simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, KEY_SPACE))
+        all.push(simkit.pad(PAD_TIP, if expert { "Open" } else { "TIP" }, simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, expert, KEY_TIP))
+        all.push(simkit.pad(PAD_MODE, if drive { "Arm" } else { "Drive" }, simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, KEY_MODE))
+    }
+    all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, KEY_MENU))
+    all
+}
+
+@derive(Copy)
+pub struct Spot { x: f32, y: f32, r: f32 }
+
+/// The job menu: eight job discs, then the each-joint switch.
+pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
+    let cols: u32 = if width > height { 4 } else { 2 }
+    let rows = LEVELS / cols
+    // Tall screens keep clear of the page's sound button.
+    let top = std.f32.max(height * 0.2, if width > height { 96.0 } else { 150.0 })
+    let cw = width / cols.to_f32()
+    let ch = (height * 0.83 - top) / rows.to_f32()
+    let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 56.0)
+    let all: Vec<Spot> = []
+    for i in 0..LEVELS {
+        all.push(Spot { x: ((i % cols).to_f32() + 0.5) * cw, y: top + ((i / cols).to_f32() + 0.5) * ch, r: r })
+    }
+    all.push(Spot { x: width * 0.5, y: height * 0.91, r: simkit.clampf(height * 0.055, 22.0, 32.0) })
+    all
+}
+
+/// A stick under a thumb: where it started and how far it is pushed.
+@derive(Copy)
+pub struct Stick {
+    on: bool
+    id: u32
+    ox: f32
+    oy: f32
+    x: f32
+    y: f32
+}
+
+fn no_stick() -> Stick { Stick { on: false, id: 0, ox: 0.0, oy: 0.0, x: 0.0, y: 0.0 } }
+
+pub const STICK_REACH: f32 = 52.0
+
+/// Where a stick waits when no thumb is on it: bottom left, or bottom right for the second.
+pub fn stick_home(width: f32, height: f32, second: bool) -> (f32, f32) {
+    let r = STICK_REACH
+    if !second { return (r + 18.0, height - 58.0 - r) }
+    // Above the Curl and Open buttons, clear of the soil bar.
+    (width - r - 40.0, height - 190.0 - r)
+}
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    g: Game
+    steps: simkit.Steps
+    /// The buttons down last frame.
+    down: u32
+    touching: bool
+    keys_before: u32
+    /// Ignore the controls until every finger and key is lifted.
+    wait: bool
+    menu: bool
+    /// The menu disc the keyboard is on.
+    picked: u32
+    expert: bool
+    drive: bool
+    left: Stick
+    right: Stick
+    cam_yaw: f32
+    cam_x: f32
+    cam_z: f32
+    /// Put the camera straight where it belongs, without gliding.
+    snap: bool
+    /// Seconds since the page opened, for things that only look nice.
+    shown: f32
+    calm: bool
+    /// Room for one tile's heights on their way to the screen.
+    hbuf: Vec<simkit.V3>
+    mix: simkit.Mixer
+    /// Where the bucket was, and how loud each passing noise still is.
+    teeth_before: simkit.V3
+    hum: f32
+    scraping: f32
+    falling: f32
+    buzz: simkit.Haptics
+}
+
+pub fn world_new() -> World {
+    let hbuf: Vec<simkit.V3> = []
+    for _i in 0..41 {
+        hbuf.push(simkit.v3(0.0, 0.0, 0.0))
+    }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, menu: false, picked: 0, expert: false, drive: false, left: no_stick(), right: no_stick(), cam_yaw: 0.0, cam_x: 0.0, cam_z: 0.0, snap: true, shown: 0.0, calm: false, hbuf: hbuf, mix: simkit.mixer_new(move sound_loop_list()), teeth_before: simkit.v3(0.0, 0.0, 0.0), hum: 0.0, scraping: 0.0, falling: 0.0, buzz: simkit.haptics_new() }
+}
+
+/// What is kept between visits: two bits of stars a job, then the joint switch.
+pub fn World.progress(w: World) -> u32 { w.g.best | (if w.expert { 65536 } else { 0 }) }
+
+/// Come back to the first job without a star.
+pub fn World.restore(mut w: World, saved: u32) {
+    w.g.best = saved & 65535
+    w.expert = (saved & 65536) != 0
+    let level: u32 = 0
+    while level < L_FREE && ((w.g.best >> (level * 2)) & 3) != 0 {
+        level = level + 1
+    }
+    w.open(level)
+    w.wait = false
+}
+
+fn has_code(inp: simkit.Input, code: u32) -> bool {
+    for c in inp.codes {
+        if c == code { return true }
+    }
+    false
+}
+
+pub fn World.open(mut w: World, level: u32) {
+    w.g.start(level)
+    w.menu = false
+    w.drive = false
+    w.left = no_stick()
+    w.right = no_stick()
+    w.wait = true
+    w.snap = true
+}
+
+fn World.close(mut w: World) {
+    w.picked = w.g.level
+    w.menu = true
+    w.left = no_stick()
+    w.right = no_stick()
+    w.wait = true
+}
+
+fn World.choose(mut w: World, spot: u32) {
+    if spot < LEVELS {
+        w.open(spot)
+    } else {
+        w.expert = !w.expert
+        w.wait = true
+    }
+}
+
+/// Follow the thumb of a stick that is on, and say which pointer it is.
+fn follow(mut s: Stick, inp: simkit.Input) -> u64 {
+    if !s.on { return 9 }
+    for i in 0..inp.px.len() {
+        if i < 5 && inp.ids[i] == s.id {
+            s.x = simkit.clampf((inp.px[i] - s.ox) / STICK_REACH, -1.0, 1.0)
+            s.y = simkit.clampf((s.oy - inp.py[i]) / STICK_REACH, -1.0, 1.0)
+            return i
+        }
+    }
+    s = no_stick()
+    9
+}
+
+/// The pads pressed by fingers not on a stick, and by keys.
+fn World.press(w: World, inp: simkit.Input, all: Vec<simkit.Pad>, a: u64, b: u64) -> u32 {
+    let down: u32 = 0
+    let spots = simkit.pad_layout(all, inp.width, inp.height)
+    for i in 0..inp.px.len() {
+        if i == a || i == b { continue }
+        let near: f32 = 1.6
+        let found: u32 = 0
+        for s in spots {
+            let dx = inp.px[i] - s.x
+            let dy = inp.py[i] - s.y
+            let far = (dx * dx + dy * dy) / (s.r * s.r)
+            if far < near {
+                near = far
+                found = 1 << s.id
+            }
+        }
+        down = down | found
+    }
+    for p in all {
+        if p.key != 0 && has_code(inp, p.key) { down = down | (1 << p.id) }
+        if (p.id == PAD_DIG || p.id == PAD_NEXT) && has_code(inp, KEY_ENTER) { down = down | (1 << p.id) }
+    }
+    down
+}
+
+/// A new finger on bare screen takes a stick.
+fn World.grab(mut w: World, inp: simkit.Input, all: Vec<simkit.Pad>) {
+    let spots = simkit.pad_layout(all, inp.width, inp.height)
+    for i in 0..inp.px.len() {
+        if i >= 5 { break }
+        let id = inp.ids[i]
+        if (w.left.on && w.left.id == id) || (w.right.on && w.right.id == id) { continue }
+        let x = inp.px[i]
+        let y = inp.py[i]
+        let clear = true
+        for s in spots {
+            let dx = x - s.x
+            let dy = y - s.y
+            if dx * dx + dy * dy < s.r * s.r * 1.7 { clear = false }
+        }
+        if !clear { continue }
+        let stick = Stick { on: true, id: id, ox: x, oy: y, x: 0.0, y: 0.0 }
+        if w.expert && x > inp.width * 0.5 {
+            if !w.right.on { w.right = stick }
+        } else if !w.left.on {
+            w.left = stick
+        }
+    }
+}
+
+fn key_axis(inp: simkit.Input, plus: u32, minus: u32) -> f32 { (if has_code(inp, plus) { 1.0 } else { 0.0 }) - (if has_code(inp, minus) { 1.0 } else { 0.0 }) }
+
+fn flag(x: bool) -> f32 { if x { 1.0 } else { 0.0 } }
+
+/// What the sticks, keys and controller ask for, as orders.
+fn World.orders(w: World, inp: simkit.Input) -> Orders {
+    let o = no_orders()
+    o.drive = w.drive
+    o.expert = w.expert
+    o.calm = inp.calm
+    let pad = inp.analog
+    let stick = std.f32.abs(pad.x) > 0.2 || std.f32.abs(pad.y) > 0.2
+    let trigger = pad.gas > 0.1 || pad.brake > 0.1
+    // A controller's triggers also come as W and S, which must not move the arm too.
+    let keys = if trigger && !w.drive { inp.typed } else { inp.keys }
+    let x = flag(keys.right) - flag(keys.left)
+    let y = flag(keys.throttle) - flag(keys.back)
+    if w.expert && !w.drive {
+        // Two sticks, as on the real machine: swing and stick, boom and bucket.
+        x = key_axis(inp, 68, 65)
+        y = if trigger { 0.0 } else { key_axis(inp, 87, 83) }
+        o.boom = key_axis(inp, 38, 40)
+        o.curl = key_axis(inp, 39, 37)
+        if trigger { o.boom = pad.gas - pad.brake }
+    }
+    if stick {
+        x = pad.x
+        y = -pad.y
+    }
+    if w.left.on {
+        x = w.left.x
+        y = w.left.y
+    }
+    if w.right.on {
+        o.boom = w.right.y
+        o.curl = w.right.x
+    }
+    o.sx = simkit.clampf(x, -1.0, 1.0)
+    o.sy = simkit.clampf(y, -1.0, 1.0)
+    o
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    w.shown += inp.dt
+    w.calm = inp.calm
+    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if inp.keys.back { 8 } else { 0 }) | (if has_code(inp, KEY_ENTER) || has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if has_code(inp, KEY_MENU) { 64 } else { 0 }) | (if has_code(inp, KEY_TIP) || has_code(inp, KEY_MODE) { 128 } else { 0 })
+    let tapped = keys & (keys ^ w.keys_before)
+    w.keys_before = keys
+    let pointing = inp.px.len() > 0
+    if !pointing && keys == 0 { w.wait = false }
+    w.mix.key(inp.mute_key)
+
+    let o = no_orders()
+    let dig = false
+    if w.menu {
+        w.down = 0
+        if !w.wait {
+            let n = LEVELS + 1
+            if (tapped & (1 | 4)) != 0 { w.picked = (w.picked + n - 1) % n }
+            if (tapped & (2 | 8)) != 0 { w.picked = (w.picked + 1) % n }
+            if (tapped & 16) != 0 {
+                let p = w.picked
+                w.choose(p)
+            } else if (tapped & 64) != 0 {
+                w.menu = false
+                w.wait = true
+            } else if pointing && !w.touching {
+                let spots = menu_spots(inp.width, inp.height)
+                for i in 0..spots.len() {
+                    let dx = inp.px[0] - spots[i].x
+                    let dy = inp.py[0] - spots[i].y
+                    if dx * dx + dy * dy <= spots[i].r * spots[i].r {
+                        w.choose(i.to_u32())
+                        break
+                    }
+                }
+            }
+        }
+    } else {
+        let won = w.g.won >= 0.0
+        let all = pads(w.drive, w.expert, won)
+        if w.wait {
+            w.down = 0
+            w.left = no_stick()
+            w.right = no_stick()
+        } else {
+            let a = follow(mut w.left, inp)
+            let b = follow(mut w.right, inp)
+            let down = w.press(inp, all, a, b)
+            let pressed = down ^ (down & w.down)
+            w.down = down
+            if !won { w.grab(inp, all) }
+            if (pressed & (1 << PAD_MENU)) != 0 {
+                w.close()
+            } else if (tapped & 32) != 0 {
+                let level = w.g.level
+                w.open(level)
+            } else if won {
+                if (pressed & (1 << PAD_NEXT)) != 0 && w.g.won >= WIN_PAUSE {
+                    let next = std.num.min(w.g.level + 1, LEVELS - 1)
+                    w.open(next)
+                }
+            } else {
+                if (pressed & (1 << PAD_MODE)) != 0 {
+                    w.drive = !w.drive
+                    w.buzz.tap()
+                }
+                dig = (down & (1 << PAD_DIG)) != 0
+                // Digging is arm work: the button goes back to it.
+                if dig { w.drive = false }
+                o = w.orders(inp)
+                if w.expert {
+                    o.curl = simkit.clampf(o.curl + flag(dig) - flag((down & (1 << PAD_TIP)) != 0), -1.0, 1.0)
+                } else {
+                    o.dig = dig
+                    o.tip = (pressed & (1 << PAD_TIP)) != 0
+                }
+            }
+        }
+    }
+    w.touching = pointing
+
+    let events: u32 = 0
+    if !w.menu {
+        w.steps.add(inp.dt)
+        while w.steps.next() {
+            w.g.tick(o, TICK)
+            events = events | w.g.events
+            w.g.events = 0
+            // A press counts once, however many ticks the frame holds.
+            o.tip = false
+        }
+    }
+    if (events & EV_WIN) != 0 {
+        w.wait = true
+        w.left = no_stick()
+        w.right = no_stick()
+    }
+    w.sounds(events, inp.dt)
+    w.feel(events, inp.dt, inp.calm)
+    w.aim(inp.dt)
+}
+
+/// Vibration: one pulse for each moment, and the engine's grumble while it strains.
+fn World.feel(mut w: World, e: u32, dt: f32, calm: bool) {
+    w.buzz.tick(dt)
+    if (e & (EV_FULL | EV_DUMPED | EV_ROCK)) != 0 { w.buzz.bump() }
+    if (e & EV_CLUNK) != 0 { w.buzz.thud() }
+    if (e & EV_TRUCK) != 0 { w.buzz.tap() }
+    if (e & EV_SCRAPE) != 0 && !calm { w.buzz.rumble() }
+    if (e & EV_WIN) != 0 { w.buzz.success() }
+}
+
+/// The camera stays behind the cab, a little to one side so the arm shows.
+fn World.aim(mut w: World, dt: f32) {
+    let g = w.g.rig
+    let heading = if w.drive { g.yaw } else { g.facing() }
+    let want = heading + 0.55
+    let fx = g.x + std.f32.sin(heading) * 1.9
+    let fz = g.z + std.f32.cos(heading) * 1.9
+    if w.snap {
+        w.cam_yaw = want
+        w.cam_x = fx
+        w.cam_z = fz
+        w.snap = false
+        return
+    }
+    let rate: f32 = if w.calm { 1.2 } else { 2.2 }
+    w.cam_yaw = simkit.wrap_angle(w.cam_yaw + simkit.wrap_angle(want - w.cam_yaw) * simkit.clampf(rate * dt, 0.0, 1.0))
+    w.cam_x = simkit.smooth_to(w.cam_x, fx, 3.0, dt)
+    w.cam_z = simkit.smooth_to(w.cam_z, fz, 3.0, dt)
+}
+
+pub fn World.camera(w: World, aspect: f32) -> simkit.Camera {
+    // Narrow screens stand further back, and so do short wide ones, where the
+    // buttons take more of the height.
+    let narrow = simkit.clampf(1.0 + (1.0 - aspect) * 0.35, 1.0, 1.3)
+    let far = narrow + simkit.clampf((aspect - 1.5) * 0.45, 0.0, 0.12)
+    let s = std.f32.sin(w.cam_yaw)
+    let c = std.f32.cos(w.cam_yaw)
+    let y = w.g.rig.y
+    let eye = simkit.v3(w.cam_x - s * 8.6 * far, y + 6.6 * far, w.cam_z - c * 8.6 * far)
+    simkit.Camera { eye: eye, target: simkit.v3(w.cam_x, y - 0.15, w.cam_z), fov: FOV }
+}

@@ -29,17 +29,19 @@ fn strip(mut m: simkit.Mesh, a: Station, b: Station, from: f32, to: f32, y: f32,
 fn ring(mut m: simkit.Mesh) {
     let steps: u32 = 220
     let step = loop_length() / steps.to_f32()
-    let asphalt = simkit.surface(0.23, 0.23, 0.26, 0.75, 0.0)
+    let asphalt = asphalt(0.23, 0.23, 0.26)
     let walk = simkit.paint(0.70, 0.65, 0.58)
     let kerb = simkit.paint(0.86, 0.82, 0.74)
-    let white = simkit.surface(0.93, 0.91, 0.84, 0.6, 0.0)
-    let amber = simkit.surface(0.95, 0.70, 0.16, 0.6, 0.0)
+    let white = road_paint(0.93, 0.91, 0.84)
+    let amber = road_paint(0.95, 0.70, 0.16)
     for i in 0..steps {
         let a = loop_at(i.to_f32() * step)
         let b = loop_at((i + 1).to_f32() * step)
         strip(mut m, a, b, -ROAD_HALF, ROAD_HALF, 0.05, asphalt)
-        strip(mut m, a, b, ROAD_HALF, ROAD_HALF + 0.35, 0.09, kerb)
-        strip(mut m, a, b, -ROAD_HALF - 0.35, -ROAD_HALF, 0.09, kerb)
+        // Kerb stones, laid light and dark by turns.
+        let stone = if i % 2 == 0 { kerb } else { kerb.tint(0.82) }
+        strip(mut m, a, b, ROAD_HALF, ROAD_HALF + 0.35, 0.09, stone)
+        strip(mut m, a, b, -ROAD_HALF - 0.35, -ROAD_HALF, 0.09, stone)
         strip(mut m, a, b, ROAD_HALF + 0.35, ROAD_HALF + 3.0, 0.07, walk)
         strip(mut m, a, b, -ROAD_HALF - 3.0, -ROAD_HALF - 0.35, 0.07, walk)
         strip(mut m, a, b, ROAD_HALF - 0.6, ROAD_HALF - 0.4, 0.07, white)
@@ -51,8 +53,8 @@ fn ring(mut m: simkit.Mesh) {
 }
 
 fn cross_streets(mut m: simkit.Mesh) {
-    let asphalt = simkit.surface(0.23, 0.23, 0.26, 0.75, 0.0)
-    let white = simkit.surface(0.93, 0.91, 0.84, 0.6, 0.0)
+    let asphalt = asphalt(0.23, 0.23, 0.26)
+    let white = road_paint(0.93, 0.91, 0.84)
     m.floor(-5.0, -44.0, 5.0, 44.0, 0.05, asphalt)
     m.floor(-94.0, -5.0, -5.0, 5.0, 0.05, asphalt)
     m.floor(5.0, -5.0, 94.0, 5.0, 0.05, asphalt)

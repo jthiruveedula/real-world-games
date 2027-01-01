@@ -345,3 +345,48 @@ test "touching down raises a puff, and a collected ring pops where it was" {
     }
     assert(puffed)
 }
+
+fn one_key_seconds(level: u32, stage: u32) -> f32 {
+    let g = game_new(level, stage)
+    keys(mut g, 13, 0, DT)
+    keys(mut g, 38, 0, 0.2)
+    let t: f32 = 0.0
+    while t < 600.0 && g.phase != PHASE_DONE {
+        g.update(frame(1280.0, 720.0, 0, 0, -1.0, -1.0))
+        t += DT
+        // Never "Time to land" in the air without an arrow to follow.
+        if g.phase == PHASE_FLY && !g.plane.ground && rings_left(g.route, g.idx) == 0 {
+            assert(g.guiding())
+        }
+    }
+    t
+}
+
+test "the first trip is about a minute and no trip drags on" {
+    assert(one_key_seconds(1, STAGE_LITTLE) < 76.0)
+    for stage in 0u32..3u32 {
+        assert(one_key_seconds(1, stage) < 82.0)
+        assert(one_key_seconds(4, stage) < 135.0)
+        assert(one_key_seconds(7, stage) < 115.0)
+        assert(one_key_seconds(9, stage) < 185.0)
+    }
+}
+
+test "after the last ring the arrow points along the way home to the runway" {
+    let g = game_new(1, STAGE_LITTLE)
+    g.phase = PHASE_FLY
+    assert(!g.guiding())
+    g.plane.ground = false
+    g.idx = g.route.len().to_u32()
+    assert(g.guiding())
+    let s = strip_of(1)
+    g.plane.z = s.from - 50.0
+    assert(g.guide_to().x == s.x && g.guide_to().z == g.plane.z + 90.0)
+    // Alongside but wide: back out for another go.
+    g.plane.x = s.x + 100.0
+    g.plane.z = s.aim
+    assert(g.guide_to().z < s.from)
+    g.idx = 3
+    assert(g.guiding())
+    assert(g.guide_to().z == g.route[3].z)
+}

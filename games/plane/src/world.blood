@@ -313,6 +313,16 @@ fn World.marks(mut w: World, mut d: simkit.Draw, mut out: [f32], pose: Plane, vp
         prev = at
         i += 1
     }
+    if g.guiding() {
+        // It stays up even when straight ahead or seen from the seat: the runway can be far off.
+        let at = g.guide_to()
+        let away = at.sub(simkit.v3(pose.x, pose.y, pose.z))
+        if away.len() > 28.0 {
+            let bob: f32 = if g.calm { 0.0 } else { std.f32.sin(t * 6.0) * 0.6 }
+            let spot = simkit.v3(pose.x, pose.y + 4.2, pose.z).add(away.norm().scale(9.0 + bob))
+            w.put(mut d, mut out, MESH_CHEVRON, turned(spot, -course(pose.x, pose.z, at.x, at.z), 1.8).mul(simkit.m4_rot_x(simkit.v3(0.0, 0.0, 0.0), -1.0)))
+        }
+    }
     // A collected ring swells and is gone.
     if g.spark_age < 0.45 && !g.calm {
         w.put(mut d, mut out, MESH_HOOP_NEXT, turned(g.spark, g.spark_yaw, size * (0.9 + g.spark_age * 2.4) * (1.0 - g.spark_age / 0.9)))

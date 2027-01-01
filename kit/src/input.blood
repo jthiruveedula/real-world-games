@@ -6,10 +6,26 @@ namespace simkit
 // Keys are DOM key codes; pointers are in CSS pixels.
 // Then, from a host that knows them (a shorter block still reads):
 // 32: stickX, stickY, rightTrigger, leftTrigger, padKeyCount, easyDrive, fingerLast, away
+// 40: steerMode, tiltBeta, tiltGamma, screenAngle, tiltLive. Degrees, as `deviceorientation` and
+// `screen.orientation` give them; a shorter block steers by sliding.
 // The stick is as the browser gives it (+x right, +y down). The last `padKeyCount` keys are ones
 // the host made out of the stick and triggers, for games that only read keys.
 
 pub const INPUT_FLOATS: u64 = 40
+const STEER_FLOATS: u64 = 45
+
+pub const STEER_SLIDE: u32 = 0
+pub const STEER_WHEEL: u32 = 1
+pub const STEER_TILT: u32 = 2
+
+/// How the device is held, for tilt steering. `live` is false when the sensor says nothing.
+@derive(Copy)
+pub struct Tilt {
+    beta: f32
+    gamma: f32
+    screen: f32
+    live: bool
+}
 
 @derive(Copy)
 pub struct Controls {
@@ -59,6 +75,8 @@ pub struct Input {
     finger_last: bool
     /// First frame after the page was hidden or lost the window: nobody may be holding it.
     away: bool
+    steer_mode: u32
+    tilt: Tilt
 }
 
 fn with_key(keys: Controls, k: u32) -> Controls {
@@ -119,5 +137,8 @@ pub fn read_input(raw: [f32]) -> Input {
     let analog = if more { Analog { x: raw[32], y: raw[33], gas: raw[34], brake: raw[35] } } else { Analog { x: 0.0, y: 0.0, gas: 0.0, brake: 0.0 } }
     let easy = more && raw[37] > 0.5
     let finger_last = if more { raw[38] > 0.5 } else { raw[3] > 0.5 }
-    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5, codes: move codes, ids: ids, typed: typed, analog: analog, easy: easy, finger_last: finger_last, away: more && raw[39] > 0.5 }
+    let modes = raw.len() >= STEER_FLOATS
+    let steer_mode = if modes { raw[40].to_u32_sat() } else { STEER_SLIDE }
+    let tilt = if modes { Tilt { beta: raw[41], gamma: raw[42], screen: raw[43], live: raw[44] > 0.5 } } else { Tilt { beta: 0.0, gamma: 0.0, screen: 0.0, live: false } }
+    Input { dt: clampf(raw[0], 0.0, MAX_STEP), width: raw[1], height: raw[2], touch: raw[3] > 0.5, keys: keys, camera_key: camera_key, reset_key: reset_key, rain_key: rain_key, mute_key: mute_key, px: move px, py: move py, pixels_wide: wide, pixels_high: high, calm: raw[13] > 0.5, codes: move codes, ids: ids, typed: typed, analog: analog, easy: easy, finger_last: finger_last, away: more && raw[39] > 0.5, steer_mode: steer_mode, tilt: tilt }
 }

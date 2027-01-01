@@ -26,6 +26,7 @@ fn on_screen(w: World, id: u32) -> bool {
 test "a child who waits is shown which button to press, in every stage" {
     for stage in 0..3 {
         let w = world_new(3)
+        w.shot.spend()
         w.load(stage.to_u32(), 1)
         wait(mut w, 20)
         assert(w.nudge() == NUDGE_NONE)
@@ -36,6 +37,7 @@ test "a child who waits is shown which button to press, in every stage" {
 
 test "no glow while the picker is open, and none for a snail already on its way" {
     let w = world_new(3)
+    w.shot.spend()
     wait(mut w, 100)
     assert(w.nudge() == PAD_GO)
     w.menu = true

@@ -14,6 +14,9 @@ const AIM_FAR: f32 = 250.0
 /// Extra share of game time on the legs of the youngest stage.
 const HURRY: f32 = 0.6
 
+const OPENING_SECONDS: f32 = 3.5
+const FINISH_SECONDS: f32 = 2.6
+
 pub struct World {
     meshes: Vec<simkit.Mesh>
     harmonics: Vec<simkit.V3>
@@ -62,6 +65,8 @@ pub struct World {
     drawn: u64
     /// Gentle vibrations for knocks and jobs done.
     buzz: simkit.Haptics
+    /// The camera shots at the start of a visit and after each landing.
+    shot: simkit.Cinema
 }
 
 pub fn world_new() -> World {
@@ -74,7 +79,7 @@ pub fn world_new() -> World {
     }
     let boat = game.boat
     let ship = game.ship
-    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, lever_shown: 0.0, honk: 0.0, wheel: 0.0, modal: false, finger: false, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0, buzz: simkit.haptics_new() }
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, lever_shown: 0.0, honk: 0.0, wheel: 0.0, modal: false, finger: false, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0, buzz: simkit.haptics_new(), shot: simkit.cinema_new() }
     w.aim_camera(0.0, true)
     w
 }
@@ -102,12 +107,7 @@ fn World.aim_camera(mut w: World, dt: f32, calm: bool) {
     w.cam_up = simkit.smooth_to(w.cam_up, up, 1.5, dt)
     let dir = simkit.v3(std.f32.sin(w.cam_yaw), 0.0, std.f32.cos(w.cam_yaw))
     let heave: f32 = if calm { 0.0 } else { b.y * 0.3 }
-    // A short swoop down to the tug when the game opens.
-    let intro: f32 = if calm { 0.0 } else { 1.0 - simkit.clampf(w.time / 3.0, 0.0, 1.0) }
-    let ease = intro * intro
-    let back_now = w.cam_back + ease * 30.0
-    let up_now = w.cam_up + ease * 26.0 + heave
-    w.cam_eye = simkit.v3(b.x - dir.x * back_now, up_now, b.z - dir.z * back_now)
+    w.cam_eye = simkit.v3(b.x - dir.x * w.cam_back, w.cam_up + heave, b.z - dir.z * w.cam_back)
     w.cam_target = simkit.v3(b.x + dir.x * 8.0, 1.0 + heave, b.z + dir.z * 8.0)
 }
 
@@ -135,6 +135,29 @@ fn World.shown_ship(w: World) -> Ship {
         s.yaw = simkit.lerp_angle(a.yaw, s.yaw, t)
     }
     s
+}
+
+/// Ahead of the tug and to one side of where the camera rests.
+fn World.bearings(w: World) -> (simkit.V3, simkit.V3) {
+    let s = std.f32.sin(w.cam_yaw)
+    let c = std.f32.cos(w.cam_yaw)
+    (simkit.v3(s, 0.0, c), simkit.v3(c, 0.0, -s))
+}
+
+/// High over the harbour, down past the tug's bow, then round behind her.
+fn World.opening_path(w: World) -> [simkit.ShotPoint; 4] {
+    let (f, out) = w.bearings()
+    let wide = simkit.ShotPoint { eye: out.scale(30.0).add(f.scale(-18.0)).add(simkit.v3(0.0, 22.0, 0.0)), aim: f.scale(0.0), zoom: 0.08 }
+    let bow = simkit.ShotPoint { eye: f.scale(48.0).add(out.scale(-24.0)).add(simkit.v3(0.0, -3.0, 0.0)), aim: f.scale(-8.0), zoom: 0.0 }
+    [wide, bow, simkit.live_point(), simkit.live_point()]
+}
+
+/// Alongside the landed tug, up over the pier, and back.
+fn World.finish_path(w: World) -> [simkit.ShotPoint; 4] {
+    let (f, out) = w.bearings()
+    let side = simkit.ShotPoint { eye: f.scale(27.0).add(out.scale(20.0)).add(simkit.v3(0.0, -3.0, 0.0)), aim: f.scale(-8.0), zoom: 0.0 }
+    let above = simkit.ShotPoint { eye: out.scale(-8.0).add(simkit.v3(0.0, 12.0, 0.0)), aim: f.scale(-8.0), zoom: 0.05 }
+    [simkit.live_point(), side, above, simkit.live_point()]
 }
 
 fn World.choose(mut w: World, stage: u32) {
@@ -216,6 +239,12 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.jump()
     }
 
+    // A press that skips the shot goes on to work the controls in the same frame.
+    if !w.shot.had_opening() {
+        w.shot.open(w.opening_path(), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
     let c = w.command(inp, touch.free)
     // One toot for each press, however long the finger stays.
     let finger = touch.free != simkit.NO_POINTER
@@ -228,18 +257,20 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     }
 
     // Choosing a level holds the tug where it is.
-    if !w.picker {
+    if !w.picker && !w.shot.holding() {
         w.steps.add(inp.dt)
         // Age 2-4 only watches the longer legs, so they pass quicker.
         if w.game.stage == 1 && w.game.moving() {
             w.steps.add(inp.dt * HURRY)
         }
+        let was = w.game.phase
         while w.steps.next() {
             w.old_boat = w.game.boat
             w.old_ship = w.game.ship
             w.game.step(c)
             w.trail()
         }
+        if was != CHEER && w.game.phase == CHEER { w.shot.finish(w.finish_path(), 4, FINISH_SECONDS, inp) }
     }
     // A lever left ahead must not drive her off from the berth.
     if w.game.phase == CHEER {
@@ -271,6 +302,7 @@ pub fn World.restore(mut w: World, saved: u32) {
 
 /// After the tug is moved, forget where it was.
 fn World.jump(mut w: World) {
+    w.shot.stop()
     w.old_boat = w.game.boat
     w.old_ship = w.game.ship
     w.cam_yaw = w.game.boat.yaw

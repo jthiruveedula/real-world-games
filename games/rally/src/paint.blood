@@ -1,0 +1,172 @@
+namespace rally
+
+// The car's own shader: paint under clear coat, tinted glass, rubber, bright metal and
+// lamps, with road dirt and a soft patch of shade below. uTint carries (brake, dirt,
+// fine detail, opacity). Shut lines and stripes are drawn here from the car's own
+// coordinates, so there are no thin strips of geometry to fight over depth.
+
+/// The program slot the car draws with.
+pub const PROG_PAINT: u32 = 11
+
+pub const PAINT_VS: str = """
+    layout(location=0) in vec3 aPos;
+    layout(location=1) in vec3 aNormal;
+    layout(location=2) in vec3 aColour;
+    layout(location=3) in vec3 aMat;
+    uniform mat4 uVP;
+    uniform mat4 uModel;
+    out vec3 vWorld;
+    out vec3 vNormal;
+    out vec3 vColour;
+    out vec3 vMat;
+    out vec4 vScreen;
+    out vec3 vLocal;
+    void main() {
+      vec4 w = uModel * vec4(aPos, 1.0);
+      vWorld = w.xyz;
+      vNormal = mat3(uModel) * aNormal;
+      vColour = aColour;
+      vMat = aMat;
+      vLocal = aPos;
+      gl_Position = uVP * w;
+      vScreen = gl_Position;
+    }
+    """
+
+/// Follows the kit's `OWN_LIGHT_GLSL`.
+pub const PAINT_BODY: str = """
+    uniform sampler2D uEnv;
+    in vec3 vLocal;
+    float hash3(vec3 p) { return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    // Smooth blotches between 0 and 1.
+    float speckle(vec2 p) {
+      vec2 i = floor(p), f = fract(p);
+      f = f * f * (3.0 - 2.0 * f);
+      float a = hash3(vec3(i, 1.0)), b = hash3(vec3(i + vec2(1.0, 0.0), 1.0)), c = hash3(vec3(i + vec2(0.0, 1.0), 1.0)), d = hash3(vec3(i + 1.0, 1.0));
+      return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    }
+    // 1 on a thin line `w` wide round d = 0, smoothed by the pixel size.
+    float line(float d, float w) { float f = fwidth(d); return (1.0 - smoothstep(w, w + f, abs(d))) * min(1.0, 2.0 * w / max(f, 0.0001)); }
+    // What a polished panel mirrors: the sky, a dark band of far hills, then the ground.
+    vec3 around(vec3 r) {
+      vec3 up = skyColour(r, uSun);
+      float y = r.y + 0.015 * sin(r.x * 9.0) + 0.01 * sin(r.z * 17.0);
+      vec3 land = mix(vec3(0.16, 0.14, 0.11), vec3(0.035, 0.07, 0.04), smoothstep(-0.16, 0.0, y));
+      return mix(land, up * 1.15, smoothstep(0.0, 0.05, y));
+    }
+    void main() {
+      float kind = vMat.z;
+      if (kind > 7.5) {
+        vec2 q = vec2(vLocal.x / 1.12, vLocal.z / 2.28);
+        vec2 q4 = q * q;
+        q4 *= q4;
+        float a = (1.0 - smoothstep(0.25, 1.35, q4.x + q4.y)) * 0.62;
+        outColour = vec4(0.01, 0.012, 0.02, a * uTint.a);
+        return;
+      }
+      vec3 n = normalize(vNormal);
+      vec3 v = normalize(uCam - vWorld);
+      float nv = abs(dot(n, v));
+      vec3 r = reflect(-v, n);
+      vec3 h = normalize(v + uSun);
+      float nh = max(dot(n, h), 0.0);
+      float nl = max(dot(n, uSun), 0.0);
+      float sh = sunlight(vWorld, n);
+      vec3 sunCol = vec3(3.1, 2.15, 1.2);
+      vec3 irr = max(uSH[0] + uSH[1] * n.y + uSH[2] * n.z + uSH[3] * n.x + uSH[4] * n.x * n.y + uSH[5] * n.y * n.z
+        + uSH[6] * (3.0 * n.z * n.z - 1.0) + uSH[7] * n.x * n.z + uSH[8] * (n.x * n.x - n.y * n.y), vec3(0.0));
+      float fres = pow(1.0 - clamp(nv, 0.0, 1.0), 5.0);
+      // Less light reaches under the car.
+      float open = 0.42 + 0.58 * smoothstep(-0.34, 0.12, vLocal.y);
+      vec3 light = (sunCol * nl * sh + irr * 1.35) * open;
+      vec3 albedo = vColour * vColour;
+      bool fine = uTint.z > 0.5;
+      vec3 mirror = fine ? around(r) : textureLod(uEnv, vec2(atan(r.x, r.z) / 6.2831853 + 0.5, acos(clamp(r.y, -1.0, 1.0)) / 3.14159265), 1.0).rgb;
+      mirror *= mix(0.75, 1.0, sh) * open;
+      vec3 c;
+      float coat = 0.0;
+      vec3 flank = abs(vLocal);
+      if (kind < 0.5) {
+        // White twin stripes over bonnet and roof, a graphite blade low on each flank.
+        float top = smoothstep(0.55, 0.75, abs(vNormal.y));
+        float stripe = fine ? line(flank.x - 0.17, 0.065) : step(abs(flank.x - 0.17), 0.065);
+        albedo = mix(albedo, vec3(0.80), stripe * top * step(-1.25, vLocal.z));
+        float blade = smoothstep(-0.005, 0.005, vLocal.y + 0.075 - (vLocal.z + 0.2) * 0.07) * (1.0 - smoothstep(-0.005, 0.005, vLocal.y - 0.035 - (vLocal.z + 0.2) * 0.07));
+        albedo = mix(albedo, vec3(0.025, 0.028, 0.035), blade * (1.0 - top) * step(-0.98, vLocal.z) * step(vLocal.z, 0.76));
+        if (fine) {
+          // Metallic flake, gone before it could sparkle at a distance.
+          float size = length(fwidth(vLocal));
+          float calm = 1.0 - smoothstep(0.004, 0.012, size);
+          albedo *= 1.0 + (hash3(floor(vLocal * 130.0)) - 0.5) * 0.35 * calm;
+          // Doors, bonnet, bumpers and the fuel flap.
+          float seam = 0.0;
+          float side = step(0.74, flank.x) * step(vLocal.y, 0.37) * step(-0.2, vLocal.y);
+          seam += side * (line(vLocal.z - 0.64, 0.005) + line(vLocal.z + 0.50, 0.005));
+          seam += step(flank.x, 0.9) * step(0.12, vLocal.y) * step(0.78, vLocal.z) * step(vLocal.z, 1.9) * line(flank.x - 0.62 + (vLocal.z - 0.78) * 0.08, 0.005);
+          seam += step(0.7, flank.x) * line(vLocal.z - 1.70 + vLocal.y * 0.35, 0.004) + step(0.6, flank.x) * line(vLocal.z + 1.80 - vLocal.y * 0.2, 0.004);
+          seam += step(0.75, vLocal.x) * line(length(vec2(vLocal.z + 1.02, vLocal.y - 0.29)) - 0.065, 0.004);
+          albedo *= 1.0 - 0.8 * min(seam, 1.0);
+        }
+        float turn = 0.65 + 0.35 * nv;
+        c = albedo * turn * light + albedo * sunCol * pow(nh, 22.0) * 0.9 * sh;
+        coat = 0.04 + 0.8 * fres;
+        c = c * (1.0 - coat) + mirror * coat + sunCol * pow(nh, 320.0) * 5.0 * sh;
+      } else if (kind < 1.5) {
+        // Tinted glass: the sky in it, and the dim shapes of seats and rails inside.
+        vec3 inside = vColour * vColour * (0.4 + irr);
+        float rear = step(vLocal.z, -1.2);
+        float seats = rear * (1.0 - smoothstep(0.0, 0.015, length(vec2((flank.x - 0.30) * 1.1, vLocal.y - 0.62)) - 0.13));
+        seats = max(seats, rear * (1.0 - smoothstep(0.43, 0.445, vLocal.y)));
+        float cage = line(flank.x - 0.50 - (vLocal.y - 0.4) * 0.1, 0.012) * rear;
+        inside *= 1.0 - 0.75 * seats;
+        inside += cage * irr * 0.12;
+        coat = 0.09 + 0.75 * fres;
+        c = inside * (1.0 - coat) + mirror * coat + sunCol * pow(nh, 500.0) * 6.0 * sh;
+        // A black seal round the edge of the screens.
+        float band = line(vLocal.y - 0.855, 0.012) * step(vLocal.z, 0.0);
+        c = mix(c, vec3(0.006), band);
+      } else if (kind < 2.5) {
+        c = albedo * light * 0.9 + mirror * 0.012 + sunCol * pow(nh, 12.0) * 0.025 * sh;
+        // Tread blocks, close up only.
+        if (fine) c *= 0.9 + 0.2 * step(0.5, fract(vLocal.x * 22.0));
+      } else if (kind < 3.5) {
+        c = albedo * (light * 0.35 + mirror * (0.75 + 0.25 * fres)) + sunCol * pow(nh, 120.0) * 1.8 * sh;
+      } else if (kind < 4.5) {
+        c = albedo * light + mirror * (0.03 + 0.2 * fres) + sunCol * pow(nh, 30.0) * 0.1 * sh;
+      } else if (kind < 5.5) {
+        float lens = 0.75 + 0.5 * step(0.5, fract(vLocal.x * 14.0));
+        c = albedo * (1.5 * lens) + mirror * 0.2;
+      } else if (kind < 6.5) {
+        float ribs = 0.8 + 0.35 * step(0.45, fract(vLocal.x * 24.0));
+        c = albedo * ribs * (0.22 + light * 0.3 + uTint.x * 2.6) + mirror * (0.04 + 0.3 * fres);
+      } else {
+        // A blank plate with a coloured band and dark marks, not a real registration.
+        float mark = step(0.5, hash3(vec3(floor(vLocal.x * 32.0), 3.0, 1.0))) * step(flank.x, 0.14) * step(abs(vLocal.y - 0.052), 0.025) * step(0.3, fract(vLocal.x * 32.0));
+        albedo = mix(albedo, vec3(0.03, 0.10, 0.35), step(0.17, vLocal.x));
+        c = albedo * (1.0 - mark * 0.85) * (light + 0.25);
+      }
+      // Dust and mud, thickest low down and across the tail.
+      if (uTint.y > 0.01 && kind < 6.5) {
+        float low = 1.0 - smoothstep(-0.28, 0.34, vLocal.y);
+        float tail = smoothstep(-1.5, -2.0, vLocal.z) * 0.7;
+        float grain = 0.6 * speckle(vec2(vLocal.z * 5.0 + vLocal.x * 7.0, vLocal.y * 9.0)) + 0.5 * speckle(vec2(vLocal.z * 19.0 - vLocal.x * 23.0, vLocal.y * 27.0)) + 0.25;
+        float mud = clamp((low + tail) * grain * uTint.y, 0.0, 0.55);
+        if (kind > 0.5 && kind < 1.5) mud *= 0.5;
+        if (kind > 4.5) mud *= 0.25;
+        c = mix(c, vec3(0.19, 0.12, 0.065) * (light + 0.1), mud);
+      }
+      c = fogMix(c, vWorld - uCam, uSun);
+      outColour = vec4(finish(c), uTint.a);
+    }
+    """
+
+/// The paint program: its own vertex stage, which also hands on the car's coordinates.
+pub fn paint_shader(stage: u32) -> str {
+    if stage != 0 {
+        return simkit.own_shader(stage, PAINT_BODY, look())
+    }
+    let s = ""
+    s.push(simkit.HEAD)
+    s.push(PAINT_VS)
+    s
+}
