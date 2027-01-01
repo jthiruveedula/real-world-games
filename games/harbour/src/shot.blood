@@ -1,0 +1,24 @@
+namespace harbour
+
+// The two camera shots: one as the visit starts, one when the round is delivered.
+
+pub const OPENING_SECONDS: f32 = 3.4
+pub const FINISH_SECONDS: f32 = 2.8
+
+/// In from over the sea, down past the truck's nose, and round to the game's own view.
+/// The truck always starts on the seafront heading east, so these are plain world offsets.
+pub fn opening_path() -> [simkit.ShotPoint; 4] {
+    let wide = simkit.ShotPoint { eye: simkit.v3(-20.0, 24.0, 46.0), aim: simkit.v3(0.0, 2.0, -12.0), zoom: 0.07 }
+    let nose = simkit.ShotPoint { eye: simkit.v3(22.0, 0.5, 8.0), aim: simkit.v3(-4.0, 0.0, 0.0), zoom: 0.0 }
+    [wide, nose, simkit.live_point(), simkit.live_point()]
+}
+
+/// Alongside the stopped truck, up over the rooftops, and back. It stays close to the road low
+/// down, because the round can end facing either way.
+pub fn finish_path(live: simkit.Camera) -> [simkit.ShotPoint; 4] {
+    let f = simkit.flat_ahead(live)
+    let side = simkit.v3(-f.z, 0.0, f.x)
+    let beside = simkit.ShotPoint { eye: f.scale(11.0).add(side.scale(4.0)).add(simkit.v3(0.0, 1.0, 0.0)), aim: f.scale(-3.0), zoom: 0.0 }
+    let above = simkit.ShotPoint { eye: f.scale(-4.0).add(simkit.v3(0.0, 18.0, 0.0)), aim: f.scale(-2.0), zoom: 0.08 }
+    [simkit.live_point(), beside, above, simkit.live_point()]
+}
