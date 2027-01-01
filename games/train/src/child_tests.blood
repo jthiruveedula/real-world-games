@@ -1,0 +1,72 @@
+namespace train
+
+fn bot_step(mut w: World, press: bool) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 375.0
+    raw[2] = 667.0
+    raw[3] = 1.0
+    let keep = w.idle
+    w.idle = 100.0
+    let id = w.nudge()
+    w.idle = keep
+    let hold = id == PAD_GO || id == PAD_STOP
+    if id != NUDGE_NONE && (hold || press) {
+        for b in simkit.pad_layout(w.pads(), 375.0, 667.0) {
+            if b.id == id {
+                raw[14] = 1.0
+                raw[15] = 1.0
+                raw[16] = b.x
+                raw[17] = b.y
+            }
+        }
+    }
+    let inp = simkit.read_input(raw)
+    w.update(inp)
+}
+
+test "a child who only presses the glowing button finishes every Snail and Goat trip" {
+    for stage in 0..2 {
+        for lv in 1..11 {
+            let w = world_new(5)
+            w.load(stage.to_u32(), lv.to_u32())
+            let n: u32 = 0
+            let log = ""
+            while !w.play.won && n < 12000 {
+                bot_step(mut w, n % 12 < 3)
+                n += 1
+                if n % 300 == 0 && lv == 10 && stage == 1 && n > 8000 {
+                    w.idle = 100.0
+                    log.push("[id=${w.nudge()} at=${w.play.at} kind=${w.play.now().kind} d=${w.play.distance()} total=${w.play.total} ready=${w.play.ready(w.play.now().station)} st=${w.play.now().station} del=${w.play.delivered} n=${w.play.sim.n} still=${w.play.still} blk=${w.play.sim.blocked} sl=${w.play.sim.slope()} lev=${w.play.lever} br=${w.play.brake} tail=${w.play.sim.cars[4].s} s=${w.play.sim.cars[0].s.to_i32_sat()} v=${w.play.sim.cars[0].v} dir=${w.play.sim.dir}]")
+                    w.idle = 0.0
+                }
+            }
+            if !w.play.won {
+                std.test.assert_eq("stage ${stage} trip ${lv}", "", "stuck")
+            }
+        }
+    }
+}
+
+// Running past used to leave Go doing nothing: it held the brake for ever.
+test "Go brings back a goat that ran past the mark" {
+    let w = world_new(5)
+    w.load(GOAT, 1)
+    let mark = w.play.now().s
+    let past = std.f32.rem_euclid(mark + 6.0 - w.play.sim.cars[0].s, LINE)
+    for i in 0..w.play.sim.cars.len() {
+        w.play.sim.cars[i].s = std.f32.rem_euclid(w.play.sim.cars[i].s + past, LINE)
+    }
+    let start = w.play.at
+    let go = no_cmd()
+    go.go = true
+    let n: u32 = 0
+    while w.play.at == start && n < 3600 {
+        w.play.tick(go)
+        n += 1
+    }
+    assert(w.play.at > start)
+}

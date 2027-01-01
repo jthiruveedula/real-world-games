@@ -212,6 +212,10 @@ pub fn World.nudge(w: World) -> u32 {
         if m.kind == MOVE_ARRIVE && std.f32.abs(d) <= 1.5 {
             return if !still { PAD_STOP } else if p.stage == EAGLE { PAD_DROP } else { NUDGE_NONE }
         }
+        // A goat a little past only has to press Go: the engine backs up by itself.
+        if p.stage == GOAT && m.kind == MOVE_ARRIVE && d < -1.5 {
+            return PAD_GO
+        }
         if m.kind == MOVE_COUPLE || (m.kind == MOVE_ARRIVE && d < -1.5) { -1.0 } else { 1.0 }
     }
     if p.sim.dir == want { PAD_GO } else if still { PAD_BACK } else { PAD_STOP }
