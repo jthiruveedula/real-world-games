@@ -32,7 +32,7 @@ pub fn sound_samples(id: u32) -> Vec<f32> {
     } else if id == SOUND_SKID {
         simkit.squeal_voice()
     } else if id == SOUND_WET {
-        simkit.hiss(2.0, 0.7, 0.25, 43)
+        simkit.band(2.0, 900.0, 3800.0, 43)
     } else if id == SOUND_RAIN {
         simkit.rain_voice()
     } else if id == SOUND_SEA {
