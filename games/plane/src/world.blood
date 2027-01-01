@@ -125,15 +125,16 @@ fn bearings(p: Plane) -> (simkit.V3, simkit.V3) {
 fn opening_path(p: Plane) -> [simkit.ShotPoint; 4] {
     let (f, out) = bearings(p)
     let wide = simkit.ShotPoint { eye: out.scale(-22.0).add(f.scale(-16.0)).add(simkit.v3(0.0, 24.0, 0.0)), aim: f.scale(16.0), zoom: 0.08 }
-    let nose = simkit.ShotPoint { eye: f.scale(22.0).add(out.scale(2.0)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-6.0).add(out.scale(-5.0)), zoom: 0.0 }
+    let nose = simkit.ShotPoint { eye: f.scale(22.0).add(out.scale(-1.5)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-6.0).add(out.scale(-5.0)), zoom: 0.0 }
     [wide, nose, simkit.live_point(), simkit.live_point()]
 }
 
-/// Alongside the landed plane, up over it, and back.
+/// Alongside the landed plane, up over it, and back. It goes round by the left, as the live
+/// camera does after a landing, so the path never cuts through the plane.
 fn finish_path(p: Plane) -> [simkit.ShotPoint; 4] {
     let (f, out) = bearings(p)
-    let side = simkit.ShotPoint { eye: f.scale(16.0).add(out.scale(10.0)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-8.0), zoom: 0.0 }
-    let above = simkit.ShotPoint { eye: out.scale(8.0).add(simkit.v3(0.0, 9.0, 0.0)), aim: f.scale(-7.0), zoom: 0.05 }
+    let side = simkit.ShotPoint { eye: f.scale(14.0).add(out.scale(-12.0)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-8.0), zoom: 0.0 }
+    let above = simkit.ShotPoint { eye: out.scale(-6.0).add(simkit.v3(0.0, 9.0, 0.0)), aim: f.scale(-7.0), zoom: 0.05 }
     [simkit.live_point(), side, above, simkit.live_point()]
 }
 

@@ -95,3 +95,30 @@ test "a press skips the finish shot" {
     w.update(steer())
     assert(!w.shot.playing())
 }
+
+/// How near the drawn camera comes to the plane while the shot plays.
+fn nearest(mut w: World) -> f32 {
+    let near: f32 = 1000.0
+    while w.shot.playing() {
+        let p = w.g.plane
+        let cam = w.shot.camera(w.g.cam)
+        near = std.f32.min(near, cam.eye.sub(simkit.v3(p.x, p.y + 1.5, p.z)).len())
+        w.update(still(false))
+    }
+    near
+}
+
+test "neither shot flies the camera through the plane" {
+    let w = world_new()
+    w.update(still(false))
+    assert(nearest(mut w) > 8.0)
+    for level in 1u32..(LEVELS + 1) {
+        let v = world_new()
+        v.shot.spend()
+        v.g.begin(level)
+        about_to_land(mut v)
+        v.update(still(false))
+        assert(v.shot.playing())
+        assert(nearest(mut v) > 8.0)
+    }
+}
