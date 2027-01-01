@@ -14,16 +14,13 @@ fn glass() -> simkit.Mat { simkit.surface(0.34, 0.46, 0.60, 0.06, 0.75) }
 fn chrome() -> simkit.Mat { simkit.surface(0.80, 0.80, 0.84, 0.28, 0.95) }
 fn tyre() -> simkit.Mat { simkit.surface(0.10, 0.10, 0.11, 0.95, 0.0) }
 
-/// Box whose top may be narrower and shorter than its bottom, symmetric about x = 0.
-fn taper(mut s: simkit.Mesh, y0: f32, w0: f32, a0: f32, b0: f32, y1: f32, w1: f32, a1: f32, b1: f32, m: simkit.Mat) {
-    s.hexa(simkit.v3(-w0, y0, a0), simkit.v3(-w0, y0, b0), simkit.v3(w0, y0, b0), simkit.v3(w0, y0, a0), simkit.v3(-w1, y1, a1), simkit.v3(-w1, y1, b1), simkit.v3(w1, y1, b1), simkit.v3(w1, y1, a1), m)
-}
-
 /// The same box twice, mirrored left and right.
 fn pair(mut s: simkit.Mesh, x0: f32, y0: f32, z0: f32, x1: f32, y1: f32, z1: f32, m: simkit.Mat) {
     s.block(x0, y0, z0, x1, y1, z1, m)
     s.block(-x1, y0, z0, -x0, y1, z1, m)
 }
+
+const ARCH: f32 = 0.66
 
 pub fn pickup_body() -> simkit.Mesh {
     let s = simkit.mesh_new()
@@ -33,38 +30,47 @@ pub fn pickup_body() -> simkit.Mesh {
 
     // Chassis and underside.
     s.block(-0.62, 0.42, -2.35, 0.62, 0.66, 2.25, dark)
-    // Middle of the body, between the wheel arches.
-    s.block(-0.98, 0.55, -0.82, 0.98, 1.24, 0.92, p)
-    // Nose: narrow below the arches, full width above them.
-    s.block(-0.70, 0.62, 0.92, 0.70, 1.10, 2.30, p)
-    taper(mut s, 1.10, 0.98, 0.92, 2.32, 1.28, 0.90, 0.92, 2.22, p)
-    s.block(-0.40, 1.27, 1.15, 0.40, 1.33, 2.0, p.tint(0.85))
-    // Rear: bed floor, inner walls and the tailgate.
-    s.block(-0.70, 0.62, -2.42, 0.70, 1.08, -0.82, dark)
-    pair(mut s, 0.80, 1.08, -2.45, 0.98, 1.42, -0.45, p)
+    // One pressed steel body from tailgate to nose, arched over both wheels and open over the bed.
+    let keys: Vec<Key> = []
+    keys.push(Key { z: -2.46, top: 1.22, half: 0.91 })
+    keys.push(Key { z: -2.28, top: 1.28, half: 0.98 })
+    keys.push(Key { z: -0.45, top: 1.28, half: 0.98 })
+    keys.push(Key { z: 1.05, top: 1.30, half: 0.98 })
+    keys.push(Key { z: 2.02, top: 1.24, half: 0.96 })
+    keys.push(Key { z: 2.24, top: 1.18, half: 0.91 })
+    keys.push(Key { z: 2.36, top: 1.08, half: 0.82 })
+    let shape = Body { sill: 0.56, front: AXLE_FRONT, rear: AXLE_REAR, hub: WHEEL_RADIUS, arch: ARCH, open_from: -2.3, open_to: -0.5 }
+    loft(mut s, shape, keys, 0.12, p, dark)
+    // The bed: floor, side walls with a capping rail, and the tailgate with its handle.
+    s.block(-0.86, 0.90, -2.40, 0.86, 1.10, -0.50, dark)
+    pair(mut s, 0.80, 1.08, -2.45, 0.96, 1.42, -0.45, p)
     s.block(-0.80, 1.08, -2.45, 0.80, 1.40, -2.32, p)
     s.block(-0.80, 0.85, -0.55, 0.80, 1.40, -0.45, p)
-    s.block(-0.42, 1.18, -2.47, 0.42, 1.28, -2.45, dark)
-    pair(mut s, 0.79, 1.42, -2.45, 1.0, 1.47, -0.45, dark)
+    s.block(-0.16, 1.24, -2.475, 0.16, 1.30, -2.45, dark)
+    s.block(-0.80, 1.16, -2.458, 0.80, 1.17, -2.45, dark)
+    pair(mut s, 0.79, 1.42, -2.45, 0.98, 1.47, -0.45, dark)
+    // Raised middle of the bonnet.
+    s.hexa(simkit.v3(-0.46, 1.30, 1.10), simkit.v3(-0.40, 1.24, 2.12), simkit.v3(0.40, 1.24, 2.12), simkit.v3(0.46, 1.30, 1.10), simkit.v3(-0.36, 1.37, 1.20), simkit.v3(-0.30, 1.30, 1.98), simkit.v3(0.30, 1.30, 1.98), simkit.v3(0.36, 1.37, 1.20), p)
 
-    // Cab with a raked windscreen.
-    taper(mut s, 1.24, 0.96, -0.45, 1.05, 2.02, 0.82, -0.38, 0.52, p)
-    taper(mut s, 2.02, 0.84, -0.42, 0.56, 2.10, 0.78, -0.36, 0.48, p.tint(0.9))
-    let g = glass()
-    // Windscreen and rear window, a hair outside the cab faces.
-    s.quad(simkit.v3(0.84, 1.36, 0.985), simkit.v3(0.73, 1.93, 0.593), simkit.v3(-0.73, 1.93, 0.593), simkit.v3(-0.84, 1.36, 0.985), g)
-    s.quad(simkit.v3(-0.82, 1.40, -0.458), simkit.v3(-0.72, 1.90, -0.413), simkit.v3(0.72, 1.90, -0.413), simkit.v3(0.82, 1.40, -0.458), g)
-    // Side windows, front and back doors.
-    s.quad(simkit.v3(0.953, 1.36, 0.14), simkit.v3(0.953, 1.36, 0.86), simkit.v3(0.858, 1.90, 0.53), simkit.v3(0.858, 1.90, 0.14), g)
-    s.quad(simkit.v3(0.953, 1.36, -0.34), simkit.v3(0.953, 1.36, 0.05), simkit.v3(0.858, 1.90, 0.05), simkit.v3(0.858, 1.90, -0.30), g)
-    s.quad(simkit.v3(-0.953, 1.36, 0.86), simkit.v3(-0.953, 1.36, 0.14), simkit.v3(-0.858, 1.90, 0.14), simkit.v3(-0.858, 1.90, 0.53), g)
-    s.quad(simkit.v3(-0.953, 1.36, 0.05), simkit.v3(-0.953, 1.36, -0.34), simkit.v3(-0.858, 1.90, -0.30), simkit.v3(-0.858, 1.90, 0.05), g)
-    // Door seams, handles and mirrors.
-    pair(mut s, 0.975, 0.65, 0.08, 0.988, 1.22, 0.11, dark)
-    pair(mut s, 0.975, 1.10, 0.22, 1.0, 1.15, 0.42, steel)
-    pair(mut s, 0.975, 1.10, -0.32, 1.0, 1.15, -0.12, steel)
-    pair(mut s, 0.96, 1.36, 0.86, 1.18, 1.40, 0.92, dark)
-    pair(mut s, 1.10, 1.34, 0.80, 1.26, 1.66, 0.94, dark)
+    // Cab: curved screens, side glass, pillars and roof.
+    let cab = Cabin { nose: 1.08, front: 0.52, rear: -0.40, tail: -0.46, base: 1.29, roof: 2.04, wide: 0.93, narrow: 0.82 }
+    let posts: Vec<f32> = []
+    posts.push(0.09)
+    glasshouse(mut s, cab, posts, 6, p, glass(), dark)
+    // Door seams, sill crease, handles, fuel flap and mirrors.
+    pair(mut s, 0.985, 0.70, 0.07, 0.998, 1.26, 0.095, dark)
+    pair(mut s, 0.985, 0.70, 0.93, 0.998, 1.26, 0.955, dark)
+    pair(mut s, 0.985, 0.70, -0.46, 0.998, 1.26, -0.435, dark)
+    pair(mut s, 0.985, 0.68, -0.44, 0.998, 0.70, 0.93, dark)
+    pair(mut s, 0.97, 1.11, 0.24, 1.015, 1.15, 0.44, steel)
+    pair(mut s, 0.97, 1.11, -0.28, 1.015, 1.15, -0.08, steel)
+    s.block(-1.0, 0.95, -0.72, -0.985, 1.12, -0.56, dark)
+    pair(mut s, 0.94, 1.38, 0.90, 1.12, 1.43, 0.97, dark)
+    for k in 0..2 {
+        let x: f32 = if k == 0 { 1.18 } else { -1.18 }
+        s.hexa(simkit.v3(x - 0.07, 1.36, 0.86), simkit.v3(x - 0.07, 1.36, 0.99), simkit.v3(x + 0.07, 1.36, 0.99), simkit.v3(x + 0.07, 1.36, 0.86), simkit.v3(x - 0.09, 1.66, 0.84), simkit.v3(x - 0.09, 1.66, 0.97), simkit.v3(x + 0.09, 1.66, 0.97), simkit.v3(x + 0.09, 1.66, 0.84), p)
+        s.quad(simkit.v3(x + 0.065, 1.40, 0.852), simkit.v3(x - 0.065, 1.40, 0.852), simkit.v3(x - 0.08, 1.62, 0.838), simkit.v3(x + 0.08, 1.62, 0.838), glass())
+    }
 
     // Roof rack with a light bar.
     pair(mut s, 0.62, 2.10, -0.30, 0.68, 2.22, -0.24, dark)
@@ -89,47 +95,57 @@ pub fn pickup_body() -> simkit.Mesh {
     s.block(-1.07, 1.24, 0.92, -0.99, 2.14, 1.02, dark)
     s.block(-1.10, 2.10, 0.90, -0.96, 2.26, 1.10, dark)
 
-    // Grille, headlights and front bumper with a bull bar.
-    s.block(-0.55, 0.78, 2.30, 0.55, 1.14, 2.33, dark)
-    for i in 0..3 {
-        let y = 0.83 + i.to_u32().to_f32() * 0.10
-        s.block(-0.50, y, 2.33, 0.50, y + 0.04, 2.35, steel)
+    // Grille in a chrome surround, headlamps in bezels, and the front bumper with a bull bar.
+    s.block(-0.56, 0.78, 2.34, 0.56, 1.06, 2.375, steel)
+    s.block(-0.52, 0.80, 2.34, 0.52, 1.04, 2.385, dark)
+    for i in 0..4 {
+        let y = 0.825 + i.to_f32() * 0.058
+        s.block(-0.50, y, 2.385, 0.50, y + 0.018, 2.395, steel)
     }
+    pair(mut s, 0.58, 0.87, 2.32, 0.90, 1.07, 2.375, steel)
     let head = simkit.glow(1.0, 0.96, 0.82, 1.3)
-    pair(mut s, 0.60, 0.92, 2.30, 0.90, 1.08, 2.34, head)
-    s.block(-1.02, 0.52, 2.22, 1.02, 0.80, 2.46, dark)
-    pair(mut s, 0.34, 0.62, 2.46, 0.44, 1.16, 2.54, steel)
-    s.block(-0.62, 1.08, 2.47, 0.62, 1.16, 2.54, steel)
-    pair(mut s, 0.62, 0.50, 2.44, 0.76, 0.62, 2.56, simkit.surface(0.85, 0.10, 0.08, 0.4, 0.3))
+    pair(mut s, 0.62, 0.90, 2.36, 0.86, 1.04, 2.39, head)
+    pair(mut s, 0.62, 0.81, 2.36, 0.86, 0.85, 2.385, simkit.glow(1.0, 0.55, 0.05, 0.35))
+    rounded_bar(mut s, 1.03, 0.52, 0.78, 2.28, 2.50, dark)
+    pair(mut s, 0.34, 0.62, 2.50, 0.44, 1.16, 2.58, steel)
+    s.block(-0.62, 1.08, 2.51, 0.62, 1.16, 2.58, steel)
+    pair(mut s, 0.62, 0.50, 2.48, 0.76, 0.60, 2.58, simkit.surface(0.85, 0.10, 0.08, 0.4, 0.3))
 
-    // Rear bumper, tail lights, plate and mud flaps.
-    s.block(-1.02, 0.55, -2.60, 1.02, 0.78, -2.40, dark)
-    s.block(-0.10, 0.55, -2.70, 0.10, 0.66, -2.58, steel)
-    pair(mut s, 0.76, 1.05, -2.48, 0.94, 1.36, -2.44, simkit.glow(0.92, 0.07, 0.04, 0.8))
-    s.block(-0.28, 0.82, -2.47, 0.28, 0.98, -2.44, simkit.surface(0.92, 0.90, 0.82, 0.5, 0.0))
-    pair(mut s, 0.72, 0.30, -2.16, 1.14, 0.78, -2.12, dark)
+    // Rear bumper and hitch, tail lamps, high brake lamp, plate and mud flaps.
+    rounded_bar(mut s, 1.02, 0.55, 0.76, -2.62, -2.42, dark)
+    s.block(-0.10, 0.55, -2.72, 0.10, 0.64, -2.60, steel)
+    pair(mut s, 0.74, 0.98, -2.485, 0.90, 1.34, -2.44, dark)
+    pair(mut s, 0.76, 1.06, -2.50, 0.88, 1.32, -2.47, simkit.glow(0.92, 0.07, 0.04, 0.8))
+    pair(mut s, 0.76, 1.00, -2.50, 0.88, 1.05, -2.47, simkit.glow(1.0, 0.95, 0.85, 0.3))
+    s.block(-0.18, 1.93, -0.535, 0.18, 1.98, -0.49, simkit.glow(0.92, 0.07, 0.04, 0.7))
+    s.block(-0.26, 0.84, -2.485, 0.26, 0.98, -2.46, simkit.surface(0.92, 0.90, 0.82, 0.5, 0.0))
+    pair(mut s, 0.72, 0.28, -2.18, 1.16, 0.70, -2.14, dark)
 
     // Wheel arch flares.
-    fender(mut s, AXLE_FRONT, dark)
-    fender(mut s, AXLE_REAR, dark)
+    arch_trim(mut s, AXLE_FRONT, WHEEL_RADIUS, ARCH - 0.02, ARCH + 0.10, 0.94, 1.17, 10, dark)
+    arch_trim(mut s, AXLE_REAR, WHEEL_RADIUS, ARCH - 0.02, ARCH + 0.10, 0.94, 1.17, 10, dark)
     // Side steps.
     pair(mut s, 0.92, 0.42, -0.72, 1.20, 0.50, 0.82, dark)
-    pair(mut s, 0.90, 0.50, -0.60, 1.0, 0.58, -0.45, dark)
-    pair(mut s, 0.90, 0.50, 0.55, 1.0, 0.58, 0.70, dark)
+    pair(mut s, 0.94, 0.50, -0.60, 1.18, 0.52, 0.70, steel)
     s
 }
 
-fn fender(mut s: simkit.Mesh, z: f32, m: simkit.Mat) {
-    pair(mut s, 0.94, 1.08, z - 0.44, 1.18, 1.18, z + 0.44, m)
-    for side in 0..2 {
-        let k: f32 = if side == 0 { 1.0 } else { -1.0 }
-        let near = k * 0.94
-        let far = k * 1.18
-        let lo = std.f32.min(near, far)
-        let hi = std.f32.max(near, far)
-        // Sloped ends of the arch, front and back.
-        s.hexa(simkit.v3(lo, 0.74, z + 0.62), simkit.v3(lo, 0.74, z + 0.72), simkit.v3(hi, 0.74, z + 0.72), simkit.v3(hi, 0.74, z + 0.62), simkit.v3(lo, 1.18, z + 0.42), simkit.v3(lo, 1.18, z + 0.52), simkit.v3(hi, 1.18, z + 0.52), simkit.v3(hi, 1.18, z + 0.42), m)
-        s.hexa(simkit.v3(lo, 0.74, z - 0.72), simkit.v3(lo, 0.74, z - 0.62), simkit.v3(hi, 0.74, z - 0.62), simkit.v3(hi, 0.74, z - 0.72), simkit.v3(lo, 1.18, z - 0.52), simkit.v3(lo, 1.18, z - 0.42), simkit.v3(hi, 1.18, z - 0.42), simkit.v3(hi, 1.18, z - 0.52), m)
+/// A bumper with its corners tucked in.
+fn rounded_bar(mut s: simkit.Mesh, half: f32, y0: f32, y1: f32, z0: f32, z1: f32, m: simkit.Mat) {
+    let edge = half - 0.14
+    s.block(-edge, y0, z0, edge, y1, z1, m)
+    let out: f32 = if z1 > 0.0 { z1 } else { z0 }
+    let back: f32 = if z1 > 0.0 { z0 } else { z1 }
+    let tucked = simkit.lerpf(out, back, 0.6)
+    for k in 0..2 {
+        let side: f32 = if k == 0 { 1.0 } else { -1.0 }
+        let x0 = std.f32.min(side * edge, side * half)
+        let x1 = std.f32.max(side * edge, side * half)
+        let near0: f32 = if side > 0.0 { out } else { tucked }
+        let near1: f32 = if side > 0.0 { tucked } else { out }
+        let (a, b) = if z1 > 0.0 { (back, near0) } else { (near0, back) }
+        let (c, d) = if z1 > 0.0 { (back, near1) } else { (near1, back) }
+        s.hexa(simkit.v3(x0, y0, a), simkit.v3(x0, y0, b), simkit.v3(x1, y0, d), simkit.v3(x1, y0, c), simkit.v3(x0, y1, a), simkit.v3(x0, y1, b), simkit.v3(x1, y1, d), simkit.v3(x1, y1, c), m)
     }
 }
 
@@ -149,17 +165,17 @@ fn radial(mut s: simkit.Mesh, a: f32, r0: f32, r1: f32, x0: f32, x1: f32, t: f32
 pub fn pickup_wheel() -> simkit.Mesh {
     let s = simkit.mesh_new()
     let rubber = tyre()
-    let steel = chrome()
-    s.axle_cylinder(simkit.v3(0.0, 0.0, 0.0), 0.48, 0.21, 18, rubber)
+    let hub = simkit.v3(0.0, 0.0, 0.0)
+    tyre_ring(mut s, hub, 0.485, 0.22, 24, rubber)
+    // Chunky off-road tread.
     for i in 0..18 {
-        let a = i.to_u32().to_f32() / 18.0 * simkit.TAU
-        radial(mut s, a, 0.47, WHEEL_RADIUS, -0.22, 0.22, 0.05, rubber)
+        let a = i.to_f32() / 18.0 * simkit.TAU
+        radial(mut s, a, 0.475, WHEEL_RADIUS, -0.16, 0.16, 0.05, rubber)
     }
-    s.axle_cylinder(simkit.v3(0.0, 0.0, 0.0), 0.31, 0.218, 14, simkit.surface(0.20, 0.20, 0.22, 0.5, 0.6))
-    for i in 0..6 {
-        let a = i.to_u32().to_f32() / 6.0 * simkit.TAU
-        radial(mut s, a, 0.06, 0.29, -0.235, 0.235, 0.038, steel)
+    let alloy = chrome()
+    let shade = simkit.surface(0.12, 0.12, 0.14, 0.6, 0.4)
+    for k in 0..2 {
+        rim_face(mut s, hub, if k == 0 { 1.0 } else { -1.0 }, 0.47, 0.22, 20, 6, alloy, shade)
     }
-    s.axle_cylinder(simkit.v3(0.0, 0.0, 0.0), 0.10, 0.25, 8, steel)
     s
 }

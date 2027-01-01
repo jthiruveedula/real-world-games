@@ -40,8 +40,18 @@ pub fn car_glow_mesh() -> simkit.Mesh {
     let m = simkit.mesh_new()
     for side in 0..2 {
         let s: f32 = if side == 0 { -1.0 } else { 1.0 }
-        simkit.glow_quad(mut m, simkit.v3(s * 0.76, 0.99, 2.38), 0.75, simkit.v3(1.0, 0.90, 0.66), 0.80, simkit.HALO, 1.0)
-        simkit.glow_quad(mut m, simkit.v3(s * 0.905, 1.15, -2.52), 0.42, simkit.v3(1.0, 0.12, 0.06), 0.55, simkit.HALO, -1.0)
+        simkit.glow_quad(mut m, simkit.v3(s * 0.74, 0.97, 2.40), 0.75, simkit.v3(1.0, 0.90, 0.66), 0.80, simkit.HALO, 1.0)
+        simkit.glow_quad(mut m, simkit.v3(s * 0.82, 1.19, -2.52), 0.42, simkit.v3(1.0, 0.12, 0.06), 0.55, simkit.HALO, -1.0)
+    }
+    m
+}
+
+/// The red flare of a traffic car that is braking, in that car's frame.
+pub fn brake_glow_mesh() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    for side in 0..2 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        simkit.glow_quad(mut m, simkit.v3(s * 0.54, 0.82, -2.20), 0.6, simkit.v3(1.0, 0.10, 0.05), 0.85, simkit.HALO, -1.0)
     }
     m
 }

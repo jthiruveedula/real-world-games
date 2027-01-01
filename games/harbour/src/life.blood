@@ -72,8 +72,8 @@ pub fn balloon_mesh(r: f32, g: f32, b: f32) -> simkit.Mesh {
 pub fn indicator_mesh(side: f32) -> simkit.Mesh {
     let m = simkit.mesh_new()
     let amber = simkit.v3(1.0, 0.55, 0.02)
-    simkit.glow_quad(mut m, simkit.v3(side * 0.98, 1.32, -2.52), 0.55, amber, 0.95, simkit.HALO, -1.0)
-    simkit.glow_quad(mut m, simkit.v3(side * 0.98, 0.99, 2.40), 0.55, amber, 0.95, simkit.HALO, 1.0)
+    simkit.glow_quad(mut m, simkit.v3(side * 0.82, 1.03, -2.52), 0.55, amber, 0.95, simkit.HALO, -1.0)
+    simkit.glow_quad(mut m, simkit.v3(side * 0.74, 0.83, 2.41), 0.55, amber, 0.95, simkit.HALO, 1.0)
     m
 }
 

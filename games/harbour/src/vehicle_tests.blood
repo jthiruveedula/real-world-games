@@ -1,0 +1,42 @@
+namespace harbour
+
+/// Every triangle faces the way its normals point, so culling never opens a hole.
+fn faces_out(m: simkit.Mesh) -> u32 {
+    let bad: u32 = 0
+    let t: u64 = 0
+    while t < m.v.len() {
+        let a = simkit.v3(m.v[t], m.v[t + 1], m.v[t + 2])
+        let b = simkit.v3(m.v[t + 12], m.v[t + 13], m.v[t + 14])
+        let c = simkit.v3(m.v[t + 24], m.v[t + 25], m.v[t + 26])
+        let face = b.sub(a).cross(c.sub(a))
+        let n = simkit.v3(m.v[t + 3] + m.v[t + 15] + m.v[t + 27], m.v[t + 4] + m.v[t + 16] + m.v[t + 28], m.v[t + 5] + m.v[t + 17] + m.v[t + 29])
+        // Slivers at the ends of a loft have no direction worth checking.
+        if face.dot(face) > 0.00001 && face.norm().dot(n.norm()) < -0.2 {
+            bad += 1
+        }
+        t += 36
+    }
+    bad
+}
+
+test "vehicle panels face outwards" {
+    assert(faces_out(pickup_body()) == 0)
+    assert(faces_out(pickup_wheel()) == 0)
+    for i in 0..4 {
+        assert(faces_out(traffic_car_mesh(i.to_u32(), true)) == 0)
+        assert(faces_out(traffic_car_mesh(i.to_u32(), false)) == 0)
+    }
+}
+
+test "far traffic is drawn with a much lighter mesh" {
+    let eye = simkit.v3(0.0, 3.0, 0.0)
+    assert(car_mesh_offset(2, 0.0, 20.0, eye) == 2)
+    assert(car_mesh_offset(2, 0.0, 80.0, eye) == 14)
+    for i in 0..4 {
+        let near = traffic_car_mesh(i.to_u32(), true).triangles()
+        let far = traffic_car_mesh(i.to_u32(), false).triangles()
+        assert(far * 3 < near)
+        assert(near < 2800)
+    }
+    assert(pickup_body().triangles() + pickup_wheel().triangles() * 4 < 7000)
+}
