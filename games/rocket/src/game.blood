@@ -20,6 +20,8 @@ pub const EV_TOUCH: u32 = 32
 pub const EV_BOUNCE: u32 = 64
 pub const EV_RELEASE: u32 = 128
 pub const EV_WIN: u32 = 256
+/// The side jets cough: a tilt has begun.
+pub const EV_JET: u32 = 512
 
 const COUNT_SECONDS: f32 = 3.0
 /// How long the engine holds itself open after a launch.
@@ -27,7 +29,9 @@ const LIFT_SECONDS: f32 = 1.6
 const BOUNCE_SECONDS: f32 = 1.9
 const WALL: f32 = 150.0
 const CEILING: f32 = 320.0
-const PUFFS: u64 = 30
+/// Smoke lives in a fixed ring, so flying never makes or drops memory.
+pub const PUFFS: u32 = 48
+pub const PUFF_LIFE: f32 = 1.8
 
 @derive(Copy)
 pub struct Puff { x: f32, y: f32, vx: f32, vy: f32, age: f32 }
@@ -60,13 +64,22 @@ pub struct Game {
     events: u32
     puffs: Vec<Puff>
     puff_clock: f32
+    puff_next: u32
     /// Set down somewhere that does not count.
     missed: bool
 }
 
+fn puff_pool() -> Vec<Puff> {
+    let all: Vec<Puff> = []
+    for _ in 0..PUFFS {
+        all.push(Puff { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, age: PUFF_LIFE })
+    }
+    all
+}
+
 pub fn game_new() -> Game {
     let r = level_start(0)
-    Game { level: 0, phase: MENU, clock: 0.0, time: 0.0, r: r, before: r, assist: true, done_goal: false, stars: 0, hover: 0.0, dropped: false, spent: Spent { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, th: 0.0, on: false }, released: 0.0, legs_out: false, legs: 0.0, finished: 0, events: 0, puffs: [], puff_clock: 0.0, missed: false }
+    Game { level: 0, phase: MENU, clock: 0.0, time: 0.0, r: r, before: r, assist: true, done_goal: false, stars: 0, hover: 0.0, dropped: false, spent: Spent { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, th: 0.0, on: false }, released: 0.0, legs_out: false, legs: 0.0, finished: 0, events: 0, puffs: puff_pool(), puff_clock: 0.0, puff_next: 0, missed: false }
 }
 
 pub fn Game.begin(mut g: Game, level: u32) {
@@ -85,7 +98,9 @@ pub fn Game.begin(mut g: Game, level: u32) {
     g.legs_out = false
     g.legs = if g.r.ground { 1.0 } else { 0.0 }
     g.missed = false
-    g.puffs.clear()
+    for i in 0..g.puffs.len() {
+        g.puffs[i].age = PUFF_LIFE
+    }
 }
 
 fn Game.enter(mut g: Game, phase: u32) {
@@ -182,6 +197,33 @@ fn Game.bounce(mut g: Game) {
     g.enter(BOUNCE)
     g.r.thr = 0.0
     g.events |= EV_BOUNCE
+}
+
+/// The buttons worth pressing this moment, as a bit each by pad, for children who cannot read.
+pub fn Game.cue(g: Game) -> u32 {
+    if g.phase == MENU || g.phase == COUNT || g.phase == BOUNCE { return 0 }
+    let go: u32 = 1 << PAD_GO
+    // On the pad GO is the thing to hold, whether or not Launch is offered too.
+    if g.phase == READY { return go }
+    if g.action() != "" { return 1 << PAD_ACT }
+    if g.phase == WIN || g.released > 0.0 { return 0 }
+    let (floor, floor_vy, _) = g.under()
+    if g.done_goal {
+        if g.missed && g.r.ground { return go }
+        return if g.r.vy - floor_vy < -4.0 { go } else { 0 }
+    }
+    if g.level == L_HOVER { return if g.r.mid_y() < HOVER_AT - 2.0 && g.r.vy < 5.0 { go } else { 0 } }
+    if g.level == L_STARS && g.passed_stars() { return 0 }
+    if g.level == L_SATELLITE && g.r.y >= ORBIT_HEIGHT { return go | (1 << PAD_RIGHT) }
+    go
+}
+
+/// Every star still to catch is well below: time to fall back.
+pub fn Game.passed_stars(g: Game) -> bool {
+    for i in 0..star_count(g.level) {
+        if (g.stars & (1 << i)) == 0 && star_at(g.level, i).y > g.r.mid_y() - 12.0 { return false }
+    }
+    !g.r.ground
 }
 
 /// One tick. `go` and `tilt` are what the pilot holds.
@@ -331,31 +373,32 @@ fn Game.touchdown(mut g: Game) {
 
 /// Exhaust smoke, and steam spreading off the pad at launch.
 fn Game.smoke(mut g: Game) {
-    let keep: Vec<Puff> = []
-    for p in g.puffs {
-        let q = p
+    for i in 0..g.puffs.len() {
+        let q = g.puffs[i]
+        if q.age >= PUFF_LIFE { continue }
         q.age += TICK
         q.x += q.vx * TICK
         q.y += q.vy * TICK
         q.vx -= q.vx * 0.8 * TICK
         q.vy -= q.vy * 0.8 * TICK
-        if q.age < 1.4 { keep.push(q) }
+        g.puffs[i] = q
     }
-    g.puffs = move keep
     let thr = if g.phase == COUNT { g.clock / COUNT_SECONDS * 0.5 } else if g.phase == FLY { g.r.thr } else { 0.0 }
     g.puff_clock += TICK
-    if thr < 0.15 || g.puff_clock < 0.08 || g.puffs.len() >= PUFFS { return }
+    if thr < 0.15 || g.puff_clock < 0.05 { return }
     g.puff_clock = 0.0
     let (floor, _, solid) = g.under()
     // A cheap scatter that needs no random numbers.
-    let n = (g.time * 12.5).to_u32_sat()
+    let n = (g.time * 20.0).to_u32_sat()
     let side: f32 = if n % 2 == 0 { 1.0 } else { -1.0 }
     let wobble = (n % 5).to_f32() * 0.25
     let s = std.f32.sin(g.r.th)
     let c = std.f32.cos(g.r.th)
-    if solid && g.r.y - floor < 9.0 && g.r.y < 20.0 {
-        g.puffs.push(Puff { x: g.r.x + side * 2.0, y: floor + 1.0, vx: side * (9.0 + wobble * 6.0), vy: 1.0 + wobble * 2.0, age: 0.0 })
+    let p = if solid && g.r.y - floor < 9.0 && g.r.y < 20.0 {
+        Puff { x: g.r.x + side * 2.0, y: floor + 1.0, vx: side * (9.0 + wobble * 6.0), vy: 1.0 + wobble * 2.0, age: 0.0 }
     } else {
-        g.puffs.push(Puff { x: g.r.x - s * 3.0 + side * wobble, y: g.r.y - c * 3.0, vx: -s * 14.0 + side * wobble * 2.0 + g.r.vx * 0.5, vy: -c * 14.0 + g.r.vy * 0.5, age: 0.0 })
+        Puff { x: g.r.x - s * 3.0 + side * wobble, y: g.r.y - c * 3.0, vx: -s * 14.0 + side * wobble * 2.0 + g.r.vx * 0.5, vy: -c * 14.0 + g.r.vy * 0.5, age: 0.0 }
     }
+    g.puffs[g.puff_next.to_u64()] = p
+    g.puff_next = (g.puff_next + 1) % PUFFS
 }
