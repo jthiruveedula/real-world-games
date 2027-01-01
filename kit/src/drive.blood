@@ -1,0 +1,342 @@
+namespace simkit
+
+// Proportional driving for any device: a sliding thumb and two pedals on glass, a ramp on
+// keys, and a pad's stick and triggers. A game holds a `DriveControls` in its World, calls
+// `read` once a frame, then `draw` with the other flat things and `label_lines` for the words.
+
+@derive(Copy)
+pub struct DriveInput {
+    /// -1 to 1, +1 full LEFT.
+    steer: f32
+    /// 0 to 1.
+    throttle: f32
+    /// 0 to 1. Whether braking at a standstill means reverse is the game's choice.
+    brake: f32
+    handbrake: bool
+}
+
+// What a finger is doing. It is settled when the finger lands and kept until it lifts.
+const ON_NOTHING: u32 = 0
+const ON_STEER: u32 = 1
+/// A second finger, or a palm, in the steering area. It takes over only as said in `claim`.
+const ON_SPARE: u32 = 2
+const ON_GAS: u32 = 3
+const ON_BRAKE: u32 = 4
+const ON_HAND: u32 = 5
+
+/// Sideways travel in CSS pixels: none below the first, full lock at the second.
+const STEER_DEAD: f32 = 6.0
+const STEER_FULL: f32 = 64.0
+/// Travel that shows a finger means to steer rather than rest.
+const STEER_MEANT: f32 = 14.0
+/// Kept clear at the sides for the system's edge swipes, and underneath for the engine line.
+const SIDE: f32 = 24.0
+const UNDER: f32 = 46.0
+const APART: f32 = 12.0
+
+/// Where things go, in CSS pixels. Sizes follow a hand, not the screen: a tablet gets the
+/// same reach from its lower corners, not bigger and farther controls.
+@derive(Copy)
+struct DriveSpots {
+    gas_x: f32
+    gas_y: f32
+    gas_rx: f32
+    gas_ry: f32
+    brake_x: f32
+    brake_y: f32
+    brake_rx: f32
+    brake_ry: f32
+    hand_x: f32
+    hand_y: f32
+    hand_r: f32
+    /// Fingers steer when they land from `left` to `right`, below `top`.
+    left: f32
+    right: f32
+    top: f32
+    /// Where the steering dot waits.
+    rest_x: f32
+    rest_y: f32
+}
+
+fn drive_spots(width: f32, height: f32, easy: bool) -> DriveSpots {
+    let rx = clampf(std.f32.min(width, height) * 0.065, 36.0, 48.0)
+    let ry = clampf(height * 0.14, 44.0, 80.0)
+    let floor = height - UNDER
+    let gas_x = width - SIDE - rx
+    let two = rx * 4.0 + APART
+    // Easy driving has one wide brake where both pedals were.
+    let brake_rx = if easy { two * 0.5 } else { rx }
+    let brake_ry = if easy { ry } else { ry * 0.8 }
+    let brake_x = if easy { width - SIDE - brake_rx } else { gas_x - rx * 2.0 - APART }
+    let brake_y = floor - brake_ry
+    let hand_r = std.f32.max(28.0, rx * 0.85)
+    let right = std.f32.min(std.f32.min(width * 0.5, 380.0), width - SIDE - two - APART)
+    let left: f32 = 20.0
+    DriveSpots { gas_x: gas_x, gas_y: floor - ry, gas_rx: rx, gas_ry: ry, brake_x: brake_x, brake_y: brake_y, brake_rx: brake_rx, brake_ry: brake_ry, hand_x: brake_x, hand_y: brake_y - brake_ry - APART - hand_r, hand_r: hand_r, left: left, right: right, top: std.f32.max(height * 0.35, height - 400.0), rest_x: std.f32.min(left + STEER_FULL + 16.0, (left + right) * 0.5), rest_y: floor - 70.0 }
+}
+
+pub struct DriveControls {
+    ids: [u32; 5]
+    roles: [u32; 5]
+    /// Where each finger started from, sideways.
+    from: [f32; 5]
+    fingers: u64
+    /// The steering finger has moved enough to keep the job.
+    meant: bool
+    /// Easy driving starts its gas with the first touch of a control, not before.
+    started: bool
+    /// The on-screen controls are in use.
+    showing: bool
+    easy: bool
+    steer: f32
+    key_gas: f32
+    key_brake: f32
+    /// For drawing: how hard each pedal is pressed, and where the steering finger is.
+    gas: f32
+    brake: f32
+    hand: bool
+    held: bool
+    dot_x: f32
+    dot_y: f32
+    origin: f32
+}
+
+pub fn drive_controls() -> DriveControls {
+    DriveControls { ids: [0; 5], roles: [0; 5], from: [0.0; 5], fingers: 0, meant: false, started: false, showing: false, easy: false, steer: 0.0, key_gas: 0.0, key_brake: 0.0, gas: 0.0, brake: 0.0, hand: false, held: false, dot_x: 0.0, dot_y: 0.0, origin: 0.0 }
+}
+
+/// Which pedal or button is under a point, if any.
+fn under(s: DriveSpots, easy: bool, x: f32, y: f32) -> u32 {
+    let dx = x - s.hand_x
+    let dy = y - s.hand_y
+    if !easy && dx * dx + dy * dy < s.hand_r * s.hand_r * 1.2 {
+        ON_HAND
+    } else if !easy && std.f32.abs(x - s.gas_x) <= s.gas_rx + APART * 0.5 && y >= s.gas_y - s.gas_ry - 8.0 {
+        ON_GAS
+    } else if std.f32.abs(x - s.brake_x) <= s.brake_rx + APART * 0.5 && y >= s.brake_y - s.brake_ry - 8.0 {
+        ON_BRAKE
+    } else {
+        ON_NOTHING
+    }
+}
+
+/// Carry each finger's job over from the last frame and give new fingers theirs.
+fn DriveControls.claim(mut c: DriveControls, inp: Input, s: DriveSpots) {
+    let ids = c.ids
+    let roles = c.roles
+    let from = c.from
+    let n = std.num.min(inp.px.len(), 5)
+    let new: [bool; 5] = [false; 5]
+    for i in 0..n {
+        let x = inp.px[i]
+        let y = inp.py[i]
+        let role = ON_NOTHING
+        let start = x
+        let known = false
+        for j in 0..c.fingers {
+            if ids[j] == inp.ids[i] {
+                role = roles[j]
+                start = from[j]
+                known = true
+            }
+        }
+        // A finger that started on nothing may still slide onto a pedal.
+        if !known || role == ON_NOTHING {
+            role = under(s, c.easy, x, y)
+            if !known && role == ON_NOTHING && x >= s.left && x <= s.right && y >= s.top {
+                role = ON_SPARE
+            }
+        }
+        new[i] = !known
+        c.ids[i] = inp.ids[i]
+        c.roles[i] = role
+        c.from[i] = start
+    }
+    c.fingers = n
+    // One finger steers. Another takes over only by moving while the first has never moved
+    // (a palm that landed first), so nothing steals or jumps a steering thumb.
+    let owner: u64 = 5
+    for i in 0..n {
+        if c.roles[i] == ON_STEER {
+            owner = i
+        }
+    }
+    if owner == 5 {
+        c.meant = false
+        // The steering finger has just lifted: a finger left resting starts afresh from where it
+        // is now, so that it cannot jump the car.
+        if c.held {
+            for i in 0..n {
+                if c.roles[i] == ON_SPARE {
+                    c.from[i] = inp.px[i]
+                }
+            }
+        }
+    }
+    if !c.meant {
+        for i in 0..n {
+            let moved = std.f32.abs(inp.px[i] - c.from[i])
+            // With nobody steering a new finger has the job at once.
+            let fresh = owner == 5 && new[i]
+            if c.roles[i] == ON_SPARE && (fresh || moved > STEER_MEANT) {
+                if owner != 5 {
+                    c.roles[owner] = ON_SPARE
+                    c.from[owner] = inp.px[owner]
+                }
+                c.roles[i] = ON_STEER
+                owner = i
+                break
+            }
+        }
+    }
+}
+
+/// A value from 0 to 1, less its dead zone.
+fn past(v: f32, dead: f32) -> f32 { clampf((v - dead) / (1.0 - dead), 0.0, 1.0) }
+
+/// Soft about the middle, full at the ends.
+fn gentle(t: f32) -> f32 { t * (0.5 + 0.5 * std.f32.abs(t)) }
+
+fn approach(v: f32, target: f32, step: f32) -> f32 { v + clampf(target - v, -step, step) }
+
+/// Fingers, keys and pad together. `speed` is metres a second; keys steer more slowly at speed.
+pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32) -> DriveInput {
+    c.showing = inp.finger_last
+    c.easy = inp.easy
+    let s = drive_spots(inp.width, inp.height, c.easy)
+    if c.showing {
+        c.claim(inp, s)
+    } else {
+        c.fingers = 0
+        c.meant = false
+    }
+    c.gas = 0.0
+    c.brake = 0.0
+    c.hand = false
+    c.held = false
+    let finger_steer: f32 = 0.0
+    for i in 0..c.fingers {
+        let role = c.roles[i]
+        // Higher up a pedal presses harder; a finger that slid off it still counts.
+        let up = clampf((inp.height - UNDER - inp.py[i]) / (s.gas_ry * 1.6), 0.0, 1.0)
+        let push = 0.4 + 0.6 * up
+        if role == ON_GAS {
+            c.gas = std.f32.max(c.gas, push)
+        } else if role == ON_BRAKE {
+            c.brake = std.f32.max(c.brake, if c.easy { 1.0 } else { push })
+        } else if role == ON_HAND {
+            c.hand = true
+        } else if role == ON_STEER {
+            let x = inp.px[i]
+            // The start is dragged along past full lock, so turning back answers at once.
+            c.from[i] = clampf(c.from[i], x - STEER_FULL, x + STEER_FULL)
+            let dx = x - c.from[i]
+            let t = gentle(past(std.f32.abs(dx) / STEER_FULL, STEER_DEAD / STEER_FULL))
+            finger_steer = if dx > 0.0 { -t } else { t }
+            c.meant = c.meant || std.f32.abs(dx) > STEER_MEANT
+            c.held = true
+            c.dot_x = x
+            c.dot_y = inp.py[i]
+            c.origin = c.from[i]
+        }
+        if role == ON_GAS || role == ON_BRAKE || role == ON_HAND || role == ON_STEER {
+            c.started = true
+        }
+    }
+
+    let typed = inp.typed
+    let target: f32 = (if typed.left { 1.0 } else { 0.0 }) - (if typed.right { 1.0 } else { 0.0 })
+    let stick = gentle(past(std.f32.abs(inp.analog.x), 0.15))
+    if c.held {
+        c.steer = finger_steer
+    } else if stick > 0.0 {
+        c.steer = if inp.analog.x > 0.0 { -stick } else { stick }
+    } else {
+        // Back to the middle quickly, across to the other side quicker still.
+        let rate: f32 = if target == 0.0 { 6.0 } else if target * c.steer < 0.0 { 8.0 } else { 4.0 / (1.0 + std.f32.abs(speed) / 25.0) }
+        c.steer = approach(c.steer, target, rate * dt)
+    }
+    c.key_gas = approach(c.key_gas, if typed.throttle { 1.0 } else { 0.0 }, (if typed.throttle { 5.0 } else { 8.0 }) * dt)
+    c.key_brake = approach(c.key_brake, if typed.back { 1.0 } else { 0.0 }, (if typed.back { 5.0 } else { 8.0 }) * dt)
+
+    // A stick pushed well up or down drives too, for pads held by small hands.
+    let stick_gas = past(-inp.analog.y, 0.4)
+    let stick_brake = past(inp.analog.y, 0.4)
+    let throttle = std.f32.max(std.f32.max(c.key_gas, c.gas), std.f32.max(past(inp.analog.gas, 0.05), stick_gas))
+    let brake = std.f32.max(std.f32.max(c.key_brake, c.brake), std.f32.max(past(inp.analog.brake, 0.05), stick_brake))
+    let handbrake = typed.handbrake || c.hand
+    if c.showing && c.easy && c.started && brake == 0.0 && !handbrake {
+        throttle = 1.0
+    }
+    DriveInput { steer: c.steer, throttle: throttle, brake: brake, handbrake: handbrake }
+}
+
+/// True if the finger at `inp.px[i]` is working a driving control, so it is not for the
+/// camera or for pressing the world.
+pub fn DriveControls.uses(c: DriveControls, i: u64) -> bool { i < c.fingers && c.roles[i] != ON_NOTHING }
+
+/// A flat oval, which is what the disc mesh makes with two radii.
+fn oval(mut d: Draw, mut out: [f32], inp: Input, disc: u32, x: f32, y: f32, rx: f32, ry: f32) {
+    d.vec4(mut out, U_HUD, x / inp.width * 2.0 - 1.0, 1.0 - y / inp.height * 2.0, rx / inp.width * 2.0, ry / inp.height * 2.0)
+    d.float(mut out, U_ROT, 0.0)
+    d.mesh(mut out, disc)
+}
+
+fn shade(mut d: Draw, mut out: [f32], on: bool) {
+    if on {
+        d.vec4(mut out, U_TINT, 0.95, 0.50, 0.08, 0.80)
+    } else {
+        d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.50)
+    }
+}
+
+/// The controls, when a finger is what is in use. Call after `hud_begin`.
+pub fn DriveControls.draw(c: DriveControls, mut d: Draw, mut out: [f32], inp: Input, disc: u32) {
+    if !c.showing {
+        return
+    }
+    let s = drive_spots(inp.width, inp.height, c.easy)
+    // The steering ring sits where the thumb came down, and the dot goes where it slides.
+    let ring_x = if c.held { c.origin } else { s.rest_x }
+    let ring_y = if c.held { c.dot_y } else { s.rest_y }
+    d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.35)
+    oval(mut d, mut out, inp, disc, ring_x, ring_y, STEER_FULL, 30.0)
+    shade(mut d, mut out, c.held)
+    oval(mut d, mut out, inp, disc, if c.held { c.dot_x } else { s.rest_x }, ring_y, 34.0, 34.0)
+    shade(mut d, mut out, c.brake > 0.0)
+    oval(mut d, mut out, inp, disc, s.brake_x, s.brake_y, s.brake_rx, s.brake_ry)
+    if c.easy {
+        return
+    }
+    shade(mut d, mut out, c.gas > 0.0)
+    oval(mut d, mut out, inp, disc, s.gas_x, s.gas_y, s.gas_rx, s.gas_ry)
+    shade(mut d, mut out, c.hand)
+    oval(mut d, mut out, inp, disc, s.hand_x, s.hand_y, s.hand_r, s.hand_r)
+}
+
+fn label_line(mut out: str, x: f32, y: f32, r: f32, words: str) {
+    out.push(glsl_num(x))
+    out.push("\t")
+    out.push(glsl_num(y))
+    out.push("\t")
+    out.push(glsl_num(r))
+    out.push("\t")
+    out.push(words)
+    out.push("\n")
+}
+
+/// The words for `sim_labels`, in the form `label_lines` uses. Empty when nothing is drawn.
+pub fn DriveControls.label_lines(c: DriveControls, width: f32, height: f32) -> str {
+    let out = ""
+    if !c.showing {
+        return out
+    }
+    let s = drive_spots(width, height, c.easy)
+    label_line(mut out, s.rest_x, s.rest_y, 34.0, "Steer")
+    label_line(mut out, s.brake_x, s.brake_y, s.brake_rx, "Brake")
+    if !c.easy {
+        label_line(mut out, s.gas_x, s.gas_y, s.gas_rx, "Go")
+        label_line(mut out, s.hand_x, s.hand_y, s.hand_r, "Drift")
+    }
+    out
+}
