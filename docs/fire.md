@@ -59,7 +59,7 @@ As the engine parks, the box flashes a spreading green ring. Reduced motion keep
 
 ## Size
 
-- Module: 231.9 KB.
+- Module: 238.3 KB.
 - Scene: 112,880 triangles held; up to about 255,000 drawn a frame including the
   shadow pass; the draw list peaks near 6,500 floats of 32,768 (a scripted run
   of all ten calls through the module in Node).
