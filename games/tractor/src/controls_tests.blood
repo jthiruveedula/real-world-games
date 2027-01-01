@@ -122,3 +122,92 @@ test "the barn is not under the camera at the start of the big field" {
     w.start(4)
     assert(w.camera(simkit.read_input(screen(667.0, 375.0))).eye.x > BARN_X + 8.0)
 }
+
+/// Where a dog is after `n` frames of a finger at this spot, having slid `slide` after the first two.
+fn lower_left(easy: bool, slide: f32, n: u32) -> World {
+    let w = dog()
+    let raw = screen(W, H)
+    if easy {
+        raw[37] = 1.0
+    }
+    press(mut raw, 1, 150.0, 450.0)
+    frames(mut w, raw, 2)
+    raw[16] = 150.0 + slide
+    frames(mut w, raw, n)
+    w
+}
+
+test "a finger resting on the ground in the lower left drives there" {
+    let start = dog().game.truck.rear()
+    assert(lower_left(false, 0.0, 120).game.truck.rear().sub(start).len() > 1.0)
+    assert(lower_left(false, 0.0, 120).spot_t > 0.0)
+    assert(lower_left(true, 0.0, 120).spot_t > 0.0)
+}
+
+test "a finger sliding the wheel, or only just landed, is not a press on the ground" {
+    let start = dog().game.truck.rear()
+    assert(lower_left(false, 40.0, 120).game.truck.rear().sub(start).len() < 0.01)
+    assert(lower_left(false, 0.0, 8).game.truck.rear().sub(start).len() < 0.01)
+}
+
+fn key(mut raw: [f32], code: u32) {
+    let n = raw[4].to_u32_sat().to_u64()
+    raw[5 + n] = code.to_f32()
+    raw[4] += 1.0
+}
+
+test "a key held through Next does nothing until it is pressed again" {
+    let w = dog()
+    let up = screen(W, H)
+    key(mut up, 38)
+    frames(mut w, up, 30)
+    assert(w.game.truck.v > 0.3)
+    w.game.phase = PH_DONE
+    frames(mut w, up, 5)
+    let next = screen(W, H)
+    key(mut next, 38)
+    key(mut next, KEY_ENTER)
+    frames(mut w, next, 1)
+    assert(w.game.phase != PH_DONE)
+    let at = w.game.truck.rear()
+    frames(mut w, up, 60)
+    assert(w.game.truck.rear().sub(at).len() < 0.01)
+    frames(mut w, screen(W, H), 2)
+    frames(mut w, up, 60)
+    assert(w.game.truck.rear().sub(at).len() > 0.5)
+}
+
+test "a stick pushed through a win waits to be let go" {
+    let w = dog()
+    let stick = screen(W, H)
+    stick[34] = 1.0
+    frames(mut w, stick, 10)
+    w.game.phase = PH_DONE
+    frames(mut w, stick, 5)
+    w.start(2)
+    let at = w.game.truck.rear()
+    frames(mut w, stick, 60)
+    assert(w.game.truck.rear().sub(at).len() < 0.01)
+}
+
+test "a game pad's A goes on to the next job once the party has begun" {
+    let w = dog()
+    w.game.phase = PH_DONE
+    let a = screen(W, H)
+    key(mut a, KEY_SPACE)
+    frames(mut w, a, 1)
+    assert(w.game.level == 1)
+    frames(mut w, screen(W, H), 90)
+    frames(mut w, a, 1)
+    assert(w.game.level == 2)
+}
+
+test "the horn is seen as well as heard" {
+    let w = dog()
+    frames(mut w, screen(W, H), 1)
+    let before = w.game.life.specks.len()
+    let h = screen(W, H)
+    key(mut h, 72)
+    frames(mut w, h, 1)
+    assert(w.game.life.specks.len() >= before + 6)
+}

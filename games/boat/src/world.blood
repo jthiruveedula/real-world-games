@@ -26,6 +26,8 @@ pub struct World {
     age_held: f32
     /// The stage 3 lever stays where it is put; the wheel springs back.
     lever: f32
+    /// What the drawn lever shows: the keys move it too.
+    lever_shown: f32
     wheel: f32
     /// The level picker was up and a finger is still down: it must not work the wheel or lever.
     modal: bool
@@ -67,7 +69,7 @@ pub fn world_new() -> World {
     }
     let boat = game.boat
     let ship = game.ship
-    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, modal: false, finger: false, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0, buzz: simkit.haptics_new() }
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, lever_shown: 0.0, wheel: 0.0, modal: false, finger: false, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0, buzz: simkit.haptics_new() }
     w.aim_camera(0.0, true)
     w
 }
@@ -152,6 +154,10 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     }
     let horn = false
     let picked: u32 = 0
+    // Leaving the page lifts every finger; that is not a press on the Age button.
+    if inp.away {
+        w.age_held = 0.0
+    }
     if (touch.held & (1 << PAD_AGE)) != 0 {
         if w.age_held >= 0.0 {
             w.age_held += dt
@@ -324,6 +330,11 @@ fn World.command(mut w: World, inp: simkit.Input, free: u64) -> Cmd {
         c.lever = -1.0
         w.lever = 0.0
     }
+    // Age 5-7 on keys: Left or Right alone turns her, with a little way on to do it.
+    if w.game.stage == 2 && (keys.left || keys.right) && c.lever == 0.0 && free == simkit.NO_POINTER {
+        c.lever = 0.7
+    }
+    w.lever_shown = c.lever
     if w.game.stage == 2 {
         if free != simkit.NO_POINTER {
             let p = w.aimed(inp, inp.px[free], inp.py[free])

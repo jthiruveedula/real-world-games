@@ -322,7 +322,7 @@ fn World.overlay(w: World, inp: simkit.Input, cam: simkit.Camera, mut d: simkit.
             simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y + (i.to_f32() - 2.0) * 37.0, 36.0, 0.0)
         }
         d.vec4(mut out, simkit.U_TINT, 0.95, 0.30, 0.12, 0.95)
-        simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y - w.lever * (LEVER_H * 0.5 - 18.0), 27.0, 0.0)
+        simkit.mark(mut d, mut out, inp, M_DISC, l.x, l.y - w.lever_shown * (LEVER_H * 0.5 - 18.0), 27.0, 0.0)
     }
     simkit.draw_pads(mut d, mut out, inp, w.pads(inp.width, inp.height), w.down, M_DISC)
 }

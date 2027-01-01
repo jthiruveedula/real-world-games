@@ -57,6 +57,9 @@ proportional: a small slide turns the wheel a little, the height of the press se
 With easy mode on, the gas holds itself once a control is touched. The controls show only when
 the child is driving (not for Chick, in a menu or after a job), and a finger held through a win
 or a menu does nothing until it is lifted.
+A finger that rests, without sliding, on the left half drives to the ground under it. A key or
+stick held through a win or a menu also does nothing until it is let go. A game pad's A button
+goes on to the next job, and the horn puffs from the exhaust.
 
 ## Size
 
