@@ -44,6 +44,15 @@ pub struct World {
     /// Steering and pedals, and the fingers that must lift before they may drive.
     drive: simkit.DriveControls
     parked: Vec<u32>
+    /// Keys and a stick held through a win or the menu, ignored until let go.
+    parked_keys: Vec<u32>
+    parked_stick: bool
+    /// The finger on the ground: which it is, where and how long ago it landed, and whether it slid.
+    press_id: u32
+    press_x: f32
+    press_y: f32
+    press_t: f32
+    press_slid: bool
     /// Gas is automatic, so there is no Go pedal to speak of.
     easy: bool
 }
@@ -52,7 +61,7 @@ pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World { drive: simkit.drive_controls(), parked: [], easy: false, done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
+    World { drive: simkit.drive_controls(), parked_keys: [], parked_stick: false, press_id: 0, press_x: 0.0, press_y: 0.0, press_t: 0.0, press_slid: false, parked: [], easy: false, done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
@@ -109,9 +118,50 @@ fn has_code(codes: Vec<u32>, code: u32) -> bool {
 /// A helper who steers for themselves is playing, and the job is not over.
 pub fn World.driving(w: World) -> bool { w.screen == SCREEN_PLAY && w.game.stage != CHICK && w.game.phase != PH_DONE }
 
+fn drive_code(c: u32) -> bool { (c >= 37 && c <= 40) || c == 65 || c == 68 || c == 87 || c == 83 }
+
+fn pushed(a: simkit.Analog) -> bool { std.f32.abs(a.x) > 0.15 || std.f32.abs(a.y) > 0.4 || a.gas > 0.05 || a.brake > 0.05 }
+
+/// A key or stick held through a win or the menu does nothing until it is let go.
+fn World.park_keys(mut w: World, mut inp: simkit.Input, on: bool) {
+    let held: Vec<u32> = []
+    for c in inp.codes {
+        if drive_code(c) && (!on || has_code(w.parked_keys, c)) {
+            held.push(c)
+        }
+    }
+    w.parked_keys = move held
+    w.parked_stick = pushed(inp.analog) && (!on || w.parked_stick)
+    if !on {
+        return
+    }
+    for c in w.parked_keys {
+        if c == 37 || c == 65 {
+            inp.typed.left = false
+            inp.keys.left = false
+        } else if c == 39 || c == 68 {
+            inp.typed.right = false
+            inp.keys.right = false
+        } else if c == 38 || c == 87 {
+            inp.typed.throttle = false
+            inp.keys.throttle = false
+        } else {
+            inp.typed.back = false
+            inp.keys.back = false
+        }
+    }
+    if w.parked_stick {
+        inp.analog.x = 0.0
+        inp.analog.y = 0.0
+        inp.analog.gas = 0.0
+        inp.analog.brake = 0.0
+    }
+}
+
 /// A finger resting through a win or the menu is ignored until it lifts.
 fn World.read_drive(mut w: World, mut inp: simkit.Input) -> simkit.DriveInput {
     let on = w.driving()
+    w.park_keys(mut inp, on)
     let parked: Vec<u32> = []
     for i in 0..std.num.min(inp.px.len(), 5) {
         if !on || has_code(w.parked, inp.ids[i]) {
@@ -294,6 +344,12 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
         return
     }
     for c in fresh {
+        // A game pad has no Enter: its A button is Space, and goes on once the party has begun.
+        if c == KEY_SPACE && w.game.phase == PH_DONE && w.party > 1.0 {
+            w.game.next_level()
+            w.start(w.game.level)
+            return
+        }
         if c == 72 {
             w.game.events = w.game.events | EV_HORN
             w.buzz.tap()
@@ -330,6 +386,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
     } else {
         w.idle += inp.dt
     }
+    w.follow_press(inp, touch.free, finger)
     let ground = w.ground_under_finger(inp, touch.free, finger)
     if tapped {
         if ground is .Some(p) {
@@ -369,8 +426,18 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
         wanted.go = if stop { 0.0 } else if di.brake > 0.0 { -di.brake } else { di.throttle }
         // Steering on its own keeps the wheels turned without moving. The kit counts left as +1.
         wanted.steer = -di.steer
-        let on_control = finger && (w.drive.uses(touch.free) || (touch.free < 5 && has_code(w.parked, inp.ids[touch.free])))
-        if !on_control && ground is .Some(p) {
+        let parked = finger && touch.free < 5 && has_code(w.parked, inp.ids[touch.free])
+        let on_control = parked || (finger && w.drive.uses(touch.free))
+        // The left half is also where the wheel is slid, so there a finger means "drive here"
+        // only once it has rested without sliding.
+        let resting = on_control && !parked && w.press_t >= PRESS_STILL && !w.press_slid && inp.px[touch.free] < inp.width * 0.5
+        let there = resting && !stop && di.brake == 0.0 && (inp.easy || di.throttle == 0.0)
+        if (!on_control || there) && ground is .Some(p) {
+            if there {
+                wanted.held = false
+                wanted.go = 0.0
+                w.pedal = false
+            }
             wanted.aim = true
             wanted.at = p
             w.spot = p
@@ -379,6 +446,30 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
         wanted.tool = (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE)
     }
     w.spot_t -= inp.dt
+}
+
+/// How long a finger rests on the wheel's side before it is a press on the ground, and how far
+/// it may wobble; the wheel's own slide is meant after this far.
+const PRESS_STILL: f32 = 0.3
+const PRESS_SLID: f32 = 14.0
+
+fn World.follow_press(mut w: World, inp: simkit.Input, free: u64, finger: bool) {
+    if !finger || free >= 5 {
+        w.press_id = 0
+        w.press_t = 0.0
+        return
+    }
+    if w.press_id != inp.ids[free] + 1 {
+        w.press_id = inp.ids[free] + 1
+        w.press_x = inp.px[free]
+        w.press_y = inp.py[free]
+        w.press_t = 0.0
+        w.press_slid = false
+    }
+    w.press_t += inp.dt
+    if std.f32.abs(inp.px[free] - w.press_x) > PRESS_SLID || std.f32.abs(inp.py[free] - w.press_y) > PRESS_SLID {
+        w.press_slid = true
+    }
 }
 
 fn World.ground_under_finger(w: World, inp: simkit.Input, free: u64, finger: bool) -> Option<P2> {
@@ -477,6 +568,14 @@ fn World.voices(mut w: World, dt: f32) {
     }
     let e = w.game.events
     w.game.events = 0
+    // The horn is seen as well as heard: steam out of the stack.
+    if (e & EV_HORN) != 0 && playing {
+        w.game.life.honk = 1.2
+        let pipe = t.rear().add(fwd(t.yaw).scale(1.75)).add(side(t.yaw).scale(0.3))
+        for i in 0..8 {
+            w.game.life.puff(SPECK_SMOKE, v(pipe.x, 3.0, pipe.z), 0.9, 2.6, 0.24, 1.0)
+        }
+    }
     // A knock for the hitch, three little pulses for a job done, and a rumble in the furrow
     // while someone is playing.
     if (e & EV_CLUNK) != 0 {

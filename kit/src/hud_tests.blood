@@ -18,3 +18,68 @@ test "no two touch buttons overlap on any target screen" {
         }
     }
 }
+
+// Every size the site is tried at: Fire tablet, phones both ways round, laptop.
+test "the touch buttons fit and stay apart at every size the site is tried at" {
+    let widths: [f32] = [1024.0, 667.0, 375.0, 1280.0, 320.0, 430.0, 568.0, 932.0]
+    let heights: [f32] = [600.0, 375.0, 667.0, 800.0, 568.0, 932.0, 320.0, 430.0]
+    for s in 0..8 {
+        let all = buttons(widths[s], heights[s])
+        for i in 0..all.len() {
+            let a = all[i]
+            assert(a.x - a.r >= 0.0 && a.x + a.r <= widths[s])
+            assert(a.y - a.r >= 0.0 && a.y + a.r <= heights[s])
+            for j in (i + 1)..all.len() {
+                let b = all[j]
+                let dx = a.x - b.x
+                let dy = a.y - b.y
+                assert(std.f32.sqrt(dx * dx + dy * dy) >= a.r + b.r)
+            }
+        }
+    }
+}
+
+test "the camera, reset and rain buttons are 60px across on a small tablet" {
+    let all = buttons(1024.0, 600.0)
+    for b in all {
+        if b.id == BTN_CAMERA || b.id == BTN_RESET || b.id == BTN_RAIN {
+            assert(b.r >= 30.0)
+        }
+    }
+}
+
+fn keys_down(code: u32, handbrake: bool, left: bool) -> Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let none: [u32] = []
+    let inp = read_input(raw)
+    inp.keys.left = left
+    inp.keys.handbrake = handbrake
+    if code != 0 {
+        inp.codes.push(code)
+    }
+    inp
+}
+
+test "a held key lights the button that matches it" {
+    assert(keyed_buttons(keys_down(0, false, false)) == 0)
+    assert(keyed_buttons(keys_down(0, false, true)) == (1 << BTN_LEFT))
+    assert(keyed_buttons(keys_down(0, true, false)) == (1 << BTN_DRIFT))
+    assert(keyed_buttons(keys_down(67, false, false)) == (1 << BTN_CAMERA))
+
+    // A pad with no key of its own follows the key its word names; one with a key does not guess.
+    assert(pad_keyed(pad(0, "Left", PAD_LOW_LEFT, PAD_BIG, true, 0), keys_down(0, false, true)))
+    assert(!pad_keyed(pad(0, "Right", PAD_LOW_LEFT, PAD_BIG, true, 0), keys_down(0, false, true)))
+    assert(!pad_keyed(pad(0, "Left", PAD_LOW_LEFT, PAD_BIG, true, 81), keys_down(0, false, true)))
+    assert(pad_keyed(pad(0, "Brake", PAD_LOW_LEFT, PAD_BIG, true, 0), keys_down(0, true, false)))
+    assert(pad_keyed(pad(0, "Horn", PAD_TOP_RIGHT, PAD_SMALL, false, 32), keys_down(0, true, false)))
+}
+
+test "idle, pressed and unusable faces differ" {
+    let idle = face_tint(false, false)
+    let on = face_tint(true, false)
+    let off = face_tint(false, true)
+    assert(idle[3] != on[3] && idle[3] != off[3] && on[3] != off[3])
+    assert(face_tint(true, true)[3] == off[3])
+}

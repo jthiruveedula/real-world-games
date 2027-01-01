@@ -287,6 +287,19 @@ fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
     if w.driving() {
         w.drive.draw(mut d, mut out, inp, M_DISC)
     }
+    // The tool is still up and the child may not read "press Tool": the hand shows the button.
+    if g.stage == HORSE && field_phase(g.phase) && !g.lowered && w.idle > 3.0 {
+        let pads = pads_for(w.screen, g.stage, false)
+        let spots = simkit.pad_layout(pads_for(w.screen, g.stage, false), inp.width, inp.height)
+        let tap = std.f32.abs(std.f32.sin(w.time * 3.2))
+        for i in 0..pads.len() {
+            if pads[i].id == B_TOOL {
+                let t = spots[i]
+                d.vec4(mut out, simkit.U_TINT, 1.0, 0.95, 0.85, 1.0)
+                simkit.mark(mut d, mut out, inp, M_HAND, t.x - t.r * (0.2 + tap * 0.4), t.y + t.r * (1.1 + tap * 0.5), t.r, 0.5)
+            }
+        }
+    }
     // At the end of a chick's job the hand shows where to tap next.
     if g.stage == CHICK && g.phase == PH_DONE {
         for b in simkit.pad_layout(pads_for(w.screen, g.stage, true), inp.width, inp.height) {
