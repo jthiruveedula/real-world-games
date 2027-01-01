@@ -265,7 +265,7 @@ fn World.draw_soft(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32, cal
 
 pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let aspect = simkit.aspect_of(inp)
-    let cam = w.camera(aspect)
+    let cam = w.shot.camera(w.camera(aspect))
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
     let flick: f32 = if inp.calm { 1.0 } else { 1.0 + 0.09 * std.f32.sin(w.shown * 37.0) + 0.05 * std.f32.sin(w.shown * 23.0) }

@@ -91,10 +91,12 @@ pub struct World {
     buzz: simkit.Haptics
     /// Seconds of hard burning near the ground in this push of the engine.
     shaken: f32
+    /// The opening and finish shots.
+    shot: simkit.Cinema
 }
 
 pub fn world_new() -> World {
-    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, stale_keys: 0, stale_ids: [], keys_now: 0, ids_now: [], lit: 0, lean: 0.0, tilt_before: 0.0, narrow: false, asking: 0.0, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0 }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, stale_keys: 0, stale_ids: [], keys_now: 0, ids_now: [], lit: 0, lean: 0.0, tilt_before: 0.0, narrow: false, asking: 0.0, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0, shot: simkit.cinema_new() }
 }
 
 fn has_code(inp: simkit.Input, code: u32) -> bool {
@@ -121,8 +123,26 @@ fn holds(all: Vec<u32>, x: u32) -> bool {
     false
 }
 
+const OPENING_SECONDS: f32 = 3.4
+const FINISH_SECONDS: f32 = 2.6
+
+/// Out over the island, down past the rocket, and onto the game's own view.
+fn opening_path() -> [simkit.Move; 4] {
+    let wide = simkit.Move { eye: simkit.v3(-24.0, 14.0, 34.0), aim: simkit.v3(-7.0, 3.0, 0.0), zoom: 0.06 }
+    let low = simkit.Move { eye: simkit.v3(13.0, -1.0, -8.0), aim: simkit.v3(0.0, 4.0, 0.0), zoom: 0.0 }
+    [wide, low, simkit.live_move(), simkit.live_move()]
+}
+
+/// Lean in beside the landed rocket, sweep to the other side, and settle back.
+fn finish_path(far: f32) -> [simkit.Move; 4] {
+    let close = simkit.Move { eye: simkit.v3(far * 0.28, 0.0, -far * 0.30), aim: simkit.v3(0.0, 0.5, 0.0), zoom: 0.0 }
+    let round = simkit.Move { eye: simkit.v3(-far * 0.24, 4.0, -far * 0.12), aim: simkit.v3(0.0, 1.5, 0.0), zoom: 0.0 }
+    [simkit.live_move(), close, round, simkit.live_move()]
+}
+
 fn World.open(mut w: World, level: u32) {
     w.asking = 0.0
+    w.shot.stop()
     w.g.begin(level)
     w.hold_off()
     w.snap = true
@@ -130,6 +150,7 @@ fn World.open(mut w: World, level: u32) {
 
 fn World.close(mut w: World) {
     w.asking = 0.0
+    w.shot.stop()
     w.picked = w.g.level
     w.g.phase = MENU
     w.hold_off()
@@ -147,6 +168,7 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.shown += inp.dt
     w.asking = std.f32.max(w.asking - inp.dt, 0.0)
     w.narrow = inp.width < 520.0
+    let from_menu = w.g.phase == MENU
     let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if inp.keys.back { 64 } else { 0 }) | (if has_code(inp, KEY_ESCAPE) || has_code(inp, KEY_PAD_B) { 128 } else { 0 })
     w.keys_now = keys
     w.stale_keys = w.stale_keys & keys
@@ -248,10 +270,18 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.tilt_before = tilt
     w.lean = simkit.smooth_to(w.lean, tilt, 14.0, inp.dt)
 
-    w.steps.add(inp.dt)
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    if from_menu && w.g.phase != MENU {
+        w.shot.open(opening_path(), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
     let was = w.g.phase
-    while w.steps.next() {
-        w.g.tick(go, tilt)
+    if !w.shot.holding() {
+        w.steps.add(inp.dt)
+        while w.steps.next() {
+            w.g.tick(go, tilt)
+        }
     }
     if was == BOUNCE && w.g.phase == READY { w.snap = true }
     let events = w.g.events
@@ -259,6 +289,7 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.sounds(events)
     w.feel(events, inp.dt, inp.calm)
     w.follow(inp)
+    if (events & EV_WIN) != 0 { w.shot.finish(finish_path(w.cam_d), 4, FINISH_SECONDS, inp) }
     // The drawing reads keys too: a key still held from the last screen must not light a button.
     if (w.stale_keys & 1) != 0 { inp.keys.left = false }
     if (w.stale_keys & 2) != 0 { inp.keys.right = false }
