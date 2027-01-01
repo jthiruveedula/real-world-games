@@ -42,6 +42,8 @@ and triggers steer and drive. Keys:
 | 1 to 9, 0 | Pick a call on the menu |
 | M | Sound on or off |
 
+A controller's A button (Space) also goes on to the next call, two seconds into the cheer.
+
 A finger can also tap the open picture to start or splash, and drag to aim.
 
 ## The station crew

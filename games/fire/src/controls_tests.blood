@@ -120,3 +120,40 @@ test "a finger on a pedal presses no button" {
     run(mut w, raw, 30)
     assert(w.game.screen == DRIVE && w.game.engine.v > 0.5 && w.down == 0)
 }
+
+test "an age or call key held for a few frames picks and does not start the call" {
+    let codes: [f32; 2] = [90.0, 51.0]
+    for code in codes {
+        let w = world_new(1)
+        let raw = panel(WIDE, TALL)
+        raw[4] = 1.0
+        raw[5] = code
+        run(mut w, raw, 8)
+        assert(w.game.screen == MENU)
+    }
+}
+
+test "a palm resting on the glass does not stop a tap from splashing" {
+    let w = driver(0)
+    w.game.go_to(SPRAY)
+    let palm = panel(WIDE, TALL)
+    finger(mut palm, 1, 100.0, TALL - 40.0)
+    run(mut w, palm, 20)
+    w.game.burst = 0.0
+    finger(mut palm, 2, WIDE * 0.5, TALL * 0.5)
+    run(mut w, palm, 1)
+    assert(w.game.burst > 0.0)
+}
+
+test "a controller's A button goes on to the next call after the cheer" {
+    let w = driver(0)
+    w.game.go_to(CHEER)
+    let idle = panel(WIDE, TALL)
+    run(mut w, idle, 180)
+    let raw = panel(WIDE, TALL)
+    raw[4] = 1.0
+    raw[5] = 32.0
+    run(mut w, raw, 2)
+    assert(w.game.screen == DRIVE)
+    assert(w.game.call == 1)
+}

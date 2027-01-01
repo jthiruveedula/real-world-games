@@ -166,7 +166,8 @@ fn has_code(codes: Vec<u32>, code: u32) -> bool {
 fn World.touch(mut w: World, inp: simkit.Input, free: u64) {
     let now = free != simkit.NO_POINTER
     let key = inp.codes.len() > 0 && !key_down(inp, 77)
-    let fresh = now && !w.touching
+    // One more finger counts too: a palm resting on the glass must not eat every later tap.
+    let fresh = now && (!w.touching || inp.px.len() > w.fingers)
     let tapped = fresh || (key && !w.had_key)
     if now {
         let x = inp.px[free]
@@ -224,8 +225,15 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     let picking = pressed != 0
     if !picking && !w.locked {
         w.touch(inp, t.free)
+    } else if picking {
+        // A picker key still held next frame is not a new key that starts the call.
+        w.had_key = true
     }
     w.pressed(pressed)
+    // A controller has no Enter: its A button (Space) goes on from the cheer.
+    if was == CHEER && w.game.screen == CHEER && !w.locked && inp.keys.handbrake && w.game.clock > 2.0 {
+        w.pressed(1 << PAD_NEXT)
+    }
     // The screen says "Press Up", so the driving key raises the ladder too.
     if !w.locked && was == PARK && w.game.screen == PARK && w.game.stage > 0 && inp.keys.throttle {
         w.game.raise()
