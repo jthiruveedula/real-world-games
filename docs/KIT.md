@@ -626,6 +626,25 @@ screen spot meets the flat plane `y = ground`, or nothing if it misses or is
 farther than `far`. Use the same `cam` and `fovy` you draw with. For a press
 rather than a hold, act when `touch.free` appears and was not there last frame.
 
+## Phones and browsers
+
+The host needs WebGL 2 and 64-bit numbers between WebAssembly and JavaScript:
+about Chrome 85, Samsung Internet 14, Firefox 79 and Safari 15. Anything older
+gets a plain message instead of a blank page.
+
+What the host does on its own, so a game does not have to:
+
+- **Slow devices.** When frames stay slow the picture is drawn at fewer pixels,
+  then without smoothing; it recovers when things are calm. `inp.width` and
+  `inp.height` do not change, so pads and text stay put. `inp.pixels_wide` and
+  `inp.pixels_high` are the size actually drawn.
+- **Notches and home bars.** The canvas stays inside the safe area, and pointer
+  positions are measured from its corner.
+- **Game controllers.** The stick or cross sends W A S D; A Space, B H, Y C;
+  the left and right triggers S and W. A game that takes keys needs nothing more.
+- **Home screen.** The front page has a manifest. There is no offline copy, so a
+  new version is never held back by an old one.
+
 ## Limits
 
 | Thing | Limit |

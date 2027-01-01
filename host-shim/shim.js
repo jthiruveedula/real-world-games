@@ -4,7 +4,7 @@
   const canvas = document.getElementById('view');
   const fail = (m) => { const e = document.getElementById('error'); e.textContent = m; e.hidden = false; };
   const gl = canvas.getContext('webgl2', { antialias: true, powerPreference: 'high-performance' });
-  if (!gl) return fail('This game needs WebGL 2.');
+  if (!gl) return fail('This game cannot draw here. Please try a newer phone, tablet or browser (WebGL 2).');
 
   const bytes = Uint8Array.from(atob(document.getElementById('wasm').textContent.trim()), (c) => c.charCodeAt(0));
   document.getElementById('kb').textContent = (bytes.length / 1024).toFixed(1);
@@ -137,16 +137,19 @@
     }
     audio = window.sim.audio = { ctx, master, voices };
   };
+  // The browser throws on a number that is not one, which would stop the game. Quiet is better.
+  const finite = (v, or) => (Number.isFinite(v) ? v : or);
   const hear = () => {
     const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
     const mix = views().mix, now = audio.ctx.currentTime;
-    audio.master.gain.setTargetAtTime(mix[0], now, 0.02);
+    audio.master.gain.setTargetAtTime(finite(mix[0], 0), now, 0.02);
     // After the voices come the start flags, one for each one-shot voice in id order.
     let flag = 1 + audio.voices.length * 2;
     audio.voices.forEach((v, i) => {
-      v.gain.gain.setTargetAtTime(mix[1 + i * 2], now, 0.05);
-      if (v.source) v.source.playbackRate.setTargetAtTime(mix[2 + i * 2], now, 0.05);
+      const rate = mix[2 + i * 2];
+      v.gain.gain.setTargetAtTime(finite(mix[1 + i * 2], 0), now, 0.05);
+      if (v.source) v.source.playbackRate.setTargetAtTime(finite(rate, 1), now, 0.05);
       else if (mix[flag++]) {
         // One copy of a one-shot at a time: starting it again fades the last one out quickly.
         // While the sound is held up (a phone call, say) this also stops them piling up.
@@ -156,6 +159,8 @@
         }
         const source = audio.ctx.createBufferSource(), level = audio.ctx.createGain();
         source.buffer = v.buffer;
+        // The pitch it starts at; a rate of nought would never finish, so that means ordinary.
+        source.playbackRate.value = finite(rate, 1) > 0 ? finite(rate, 1) : 1;
         source.connect(level);
         level.connect(v.gain);
         source.start();
@@ -192,7 +197,7 @@
   const feel = () => {
     const n = x.sim_haptic(game, buzzAt, 16);
     // Browsers refuse to vibrate before the player has touched the page.
-    if (!n || !canBuzz || !buzzing || document.hidden || !(navigator.userActivation?.hasBeenActive ?? gestured)) return;
+    if (!n || !canBuzz || !buzzing || document.hidden || !(navigator.userActivation ? navigator.userActivation.hasBeenActive : gestured)) return;
     navigator.vibrate(Array.from(new Float32Array(x.memory.buffer, buzzAt, Math.min(n, 16))));
   };
 
@@ -209,11 +214,29 @@
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
   addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
   addEventListener('blur', () => { keys.clear(); pointers.clear(); });
-  const put = (e) => { lifted.delete(e.pointerId); pointers.set(e.pointerId, [e.clientX, e.clientY]); if (e.pointerType === 'touch') touch = true; };
+  const put = (e) => { lifted.delete(e.pointerId); pointers.set(e.pointerId, [e.clientX - canvas.offsetLeft, e.clientY - canvas.offsetTop]); if (e.pointerType === 'touch') touch = true; };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); put(e); });
   canvas.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) put(e); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (pointers.has(e.pointerId)) lifted.add(e.pointerId); });
   addEventListener('contextmenu', (e) => e.preventDefault());
+  // Stick or cross to move; A brake, B horn (H), Y camera (C); the triggers go and reverse.
+  // The browser is only asked once a controller has said it is there.
+  let padded = false;
+  addEventListener('gamepadconnected', () => { padded = true; });
+  const buttons = [[0, 32], [1, 72], [3, 67], [6, 83], [7, 87], [12, 87], [13, 83], [14, 65], [15, 68]];
+  const controller = () => {
+    const codes = new Set();
+    for (const pad of navigator.getGamepads()) {
+      if (!pad) continue;
+      const [across = 0, down = 0] = pad.axes;
+      if (across < -0.4) codes.add(65);
+      if (across > 0.4) codes.add(68);
+      if (down < -0.4) codes.add(87);
+      if (down > 0.4) codes.add(83);
+      for (const [b, code] of buttons) if (pad.buttons[b] && pad.buttons[b].pressed) codes.add(code);
+    }
+    return codes;
+  };
 
   const INPUT = 32, OUT = 32768;
   const inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
@@ -333,6 +356,15 @@
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, t.colour);
       }
       gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, t.depth);
+      // Only checked when a picture is made. Without smoothing is better than a black screen.
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE && !gl.isContextLost()) {
+        if (!samples) {
+          fail('This game cannot draw on this device.');
+        } else {
+          for (const rung of rungs) rung[1] = 0;
+          return picture(unit, w, h, wanted);
+        }
+      }
     }
     if (!t.draw) return t.fb;
     pending = t;
@@ -431,6 +463,7 @@
     if (tapped) input[5 + held++] = 77;
     for (const code of keys) { if (held === 8) break; input[5 + held++] = code; }
     tapped = false;
+    if (padded) for (const code of controller()) { if (held === 8) break; input[5 + held++] = code; }
     input[4] = held;
     input[13] = calm.matches ? 1 : 0;
     let fingers = 0, p = 15;
@@ -524,6 +557,6 @@
   start();
 })().catch((err) => {
   const e = document.getElementById('error');
-  e.textContent = String(err.message || err);
+  e.textContent = 'This game could not start. Please try a newer phone, tablet or browser.\n\n' + (err.message || err);
   e.hidden = false;
 });

@@ -7,8 +7,9 @@ import vm from 'node:vm';
 
 const shim = readFileSync(new URL('../host-shim/shim.js', import.meta.url), 'utf8');
 
-async function boot({ haptic = true, vibrate = true, store = {} } = {}) {
-  const heard = {}, calls = { vibrate: [], samples: [], programs: 0 };
+async function boot(options = {}) {
+  const { haptic = true, vibrate = true, store = {} } = options;
+  const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0 };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
   const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
@@ -18,15 +19,31 @@ async function boot({ haptic = true, vibrate = true, store = {} } = {}) {
     if (k === 'createProgram') return () => (calls.programs++, {});
     if (k === 'renderbufferStorageMultisample') return (target, samples) => calls.samples.push(samples);
     if (k === 'getParameter') return () => 4;
+    if (k === 'checkFramebufferStatus') return () => options.status || 'FRAMEBUFFER_COMPLETE';
+    if (k === 'isContextLost') return () => false;
     if (/^[A-Z_0-9]+$/.test(k)) return k;
     return () => true;
   } });
   const memory = new WebAssembly.Memory({ initial: 16 });
-  let next = 1024, cue = 0;
+  let next = 1024, cue = 0, mix = [];
+  // Just enough Web Audio; like the real one it refuses numbers that are not numbers.
+  const real = (v) => { if (!Number.isFinite(v)) throw new TypeError('not finite'); calls.audio.push(v); };
+  const param = () => ({ set value(v) { real(v); }, setTargetAtTime: real });
+  const sound = () => ({ gain: param(), playbackRate: param(), connect() {}, start() {}, stop() {} });
+  class AudioContext {
+    state = 'running'; currentTime = 0;
+    createGain = sound; createBufferSource = sound; createWaveShaper = sound;
+    createBuffer() { return { copyToChannel() {} }; }
+    suspend() {} resume() {}
+  }
   const x = {
     memory, blood_alloc: (n) => { const at = next; next += (n + 15) & ~15; return at; }, blood_free() {},
     sim_init: () => 1n, sim_title: () => 0, sim_uniforms: () => 0, sim_program_count: () => 1, sim_shader: () => 0,
-    sim_mesh_count: () => 0, sim_env: () => 0, sim_hud: () => 0, sim_sound_label: () => 0, sim_mix: () => 0, sim_stats: () => 0,
+    sim_mesh_count: () => 0, sim_env: () => 0, sim_hud: () => 0, sim_sound_label: () => 0, sim_stats: () => 0,
+    // One loop and one one-shot.
+    sim_sound_info: (at) => { new Float32Array(memory.buffer, at, 4).set([2, 22050, 1, 0]); return 4; },
+    sim_sound: () => 4,
+    sim_mix: (h, at) => { new Float32Array(memory.buffer, at, mix.length).set(mix); return mix.length; },
     // One scene picture with four samples, as `scene_pass` asks for.
     sim_frame: (h, inAt, n, outAt) => {
       const input = new Float32Array(memory.buffer, inAt, n);
@@ -40,6 +57,7 @@ async function boot({ haptic = true, vibrate = true, store = {} } = {}) {
   const context = {
     document: { hidden: false, getElementById: (id) => (elements[id] ||= element(id)), createElement: element, addEventListener: on('document:') },
     navigator: vibrate ? { vibrate: (p) => calls.vibrate.push(p) } : {},
+    AudioContext,
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
     matchMedia: () => ({ matches: true }), addEventListener: on(''), devicePixelRatio: 3,
     requestAnimationFrame: (f) => { tick = f; return 1; }, cancelAnimationFrame: () => { tick = null; },
@@ -56,6 +74,7 @@ async function boot({ haptic = true, vibrate = true, store = {} } = {}) {
     // Draw frames `ms` apart for `seconds`.
     run: (seconds, ms = 16) => { for (let i = 0; i < seconds * 1000 / ms && tick; i++) tick(now += ms); },
     buzz: (ms) => { cue = ms; },
+    mix: (values) => { mix = values; },
     running: () => !!tick,
   };
 }
@@ -143,4 +162,23 @@ test('a lost graphics context is built again and play carries on', async () => {
   assert.equal(g.elements.error.hidden, true);
   assert.equal(g.calls.programs, 2);
   assert.ok(g.running());
+});
+
+test('a one-shot starts at its own pitch, and numbers that are not numbers stay out of the sound', async () => {
+  const g = await boot();
+  g.fire('pointerup');
+  g.mix([0.8, 0.5, 1, 0.5, 1.5, 1]);
+  g.run(0.02);
+  assert.ok(g.calls.audio.includes(1.5), 'the one-shot takes its rate');
+  g.mix([NaN, Infinity, NaN, NaN, 0, 1]);
+  g.run(0.1);
+  assert.ok(g.running());
+});
+
+test('a driver that cannot smooth a picture that size draws it without', async () => {
+  let asked = 0;
+  const g = await boot({ get status() { return asked++ ? 'FRAMEBUFFER_COMPLETE' : 'FRAMEBUFFER_UNSUPPORTED'; } });
+  g.run(0.1);
+  assert.equal(g.calls.samples.at(-1), 0);
+  assert.ok(!g.elements.error || g.elements.error.hidden);
 });
