@@ -61,7 +61,7 @@ Calm is on by itself when the device asks for reduced motion.
 
 ## Size and cost
 
-Module 199 KB (limit 300 KB). About 60,500 triangles held, about 94,000 to 101,000 drawn
+Module 208 KB (limit 300 KB). About 60,500 triangles held, about 94,000 to 101,000 drawn
 in a frame, shadow pass included. The draw list peaks near 2,100 floats.
 
 ## Beside the strip
@@ -79,6 +79,10 @@ under Calm, and are not drawn once the plane is far away.
   flying.
 - The pilot's seat view shows no cockpit and no propeller.
 - The arrow to the next ring hides while that ring is nearly straight ahead.
+- After the last ring an arrow always points along the way home until touchdown, so
+  "Time to land" never appears with nothing to follow.
+- Level 1 is a short trip with a short approach: with no input it takes about 75 s at
+  ages 2-4.
 - The island runway runs 20 m longer than first built, the main runway is longer at
   its far end, and the landing stretch of each is in `course.blood`.
 

@@ -66,6 +66,30 @@ fn push_circuit(mut r: Vec<Wp>, from: u32, to: u32, ring: bool) {
     }
 }
 
+/// The north end of the short way home: from `z`, heading north on the runway line,
+/// half a circle of radius `rr` to the downwind line `2 rr` west.
+fn push_turn(mut r: Vec<Wp>, rr: f32, z: f32, y: f32) {
+    r.push(wp(-0.29 * rr, y, z + 0.71 * rr, false))
+    r.push(wp(-rr, y, z + rr, false))
+    r.push(wp(-1.71 * rr, y, z + 0.71 * rr, false))
+    r.push(wp(-2.0 * rr, y, z, false))
+}
+
+/// The south end: off the downwind line at `z`, half a circle back onto the runway line.
+fn push_base(mut r: Vec<Wp>, rr: f32, z: f32) {
+    r.push(wp(-2.0 * rr, 22.0, z, false))
+    r.push(wp(-1.71 * rr, 19.0, z - 0.71 * rr, false))
+    r.push(wp(-rr, 18.0, z - rr, false))
+    r.push(wp(-0.29 * rr, 17.0, z - 0.71 * rr, false))
+    r.push(wp(0.0, 15.0, z + 20.0, false))
+}
+
+/// A small circuit from `north` back to the runway, so the way home is not a long one.
+fn push_home(mut r: Vec<Wp>, north: f32) {
+    push_turn(mut r, 80.0, north, 22.0)
+    push_base(mut r, 80.0, -240.0)
+}
+
 /// Heights of the climbing and dipping level.
 fn hill_height(i: u32) -> f32 {
     let k = i % 4
@@ -76,11 +100,15 @@ fn hill_height(i: u32) -> f32 {
 pub fn level_route(level: u32) -> Vec<Wp> {
     let r: Vec<Wp> = []
     if level == 1 {
-        push_circuit(mut r, 0, 3, true)
-        push_circuit(mut r, 3, CIRCUIT, false)
+        r.push(wp(0.0, 6.0, 10.0, true))
+        r.push(wp(0.0, 13.0, 55.0, true))
+        r.push(wp(0.0, 18.0, 90.0, true))
+        // The first trip is a short one, with a short way back in.
+        push_turn(mut r, 80.0, 90.0, 22.0)
+        push_base(mut r, 80.0, -215.0)
     } else if level == 2 || level == 5 {
         push_circuit(mut r, 0, 7, true)
-        push_circuit(mut r, 7, CIRCUIT, false)
+        push_base(mut r, 150.0, -200.0)
     } else if level == 3 {
         push_circuit(mut r, 0, 1, true)
         for i in 1u32..12u32 {
@@ -89,7 +117,8 @@ pub fn level_route(level: u32) -> Vec<Wp> {
         }
         push_circuit(mut r, 12, CIRCUIT, false)
     } else if level == 4 {
-        push_circuit(mut r, 0, CIRCUIT, true)
+        push_circuit(mut r, 0, 10, true)
+        push_base(mut r, 150.0, -350.0)
     } else if level == 6 {
         r.push(wp(-44.0, 33.0, -606.0, true))
         r.push(wp(0.0, 30.0, -500.0, true))
@@ -100,13 +129,14 @@ pub fn level_route(level: u32) -> Vec<Wp> {
         r.push(wp(0.0, 20.0, 130.0, true))
         r.push(wp(0.0, 30.0, 260.0, true))
         r.push(wp(0.0, 35.0, 400.0, true))
-        push_circuit(mut r, 3, CIRCUIT, false)
+        push_home(mut r, 400.0)
     } else if level == 8 {
         r.push(wp(80.0, 90.0, -300.0, true))
         r.push(wp(120.0, 82.0, -150.0, true))
         r.push(wp(140.0, 74.0, 0.0, true))
         r.push(wp(100.0, 66.0, 200.0, true))
-        push_circuit(mut r, 2, CIRCUIT, false)
+        push_turn(mut r, 90.0, 270.0, 48.0)
+        push_base(mut r, 90.0, -260.0)
     } else if level == 9 {
         // A figure of eight: left round the far balloon, then right round the near one.
         r.push(wp(0.0, 30.0, 260.0, true))
@@ -125,7 +155,9 @@ pub fn level_route(level: u32) -> Vec<Wp> {
         r.push(wp(273.0, 40.0, 53.0, true))
         r.push(wp(160.0, 40.0, 100.0, true))
         r.push(wp(30.0, 36.0, 230.0, false))
-        push_circuit(mut r, 2, CIRCUIT, false)
+        r.push(wp(-80.0, 32.0, 270.0, false))
+        r.push(wp(-180.0, 28.0, 160.0, false))
+        push_base(mut r, 90.0, -260.0)
     } else {
         r.push(wp(-500.0, 14.0, -300.0, true))
         r.push(wp(ISLET_X, 6.0, -160.0, true))
