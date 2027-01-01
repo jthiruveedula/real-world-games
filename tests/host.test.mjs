@@ -12,7 +12,7 @@ async function boot(options = {}) {
   const heard = {}, calls = { vibrate: [], samples: [], audio: [], texture: [], programs: 0, focus: 0, made: 0 };
   const page = { focused: true };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
-  const element = (id) => ({ id, style: {}, children: [], attrs: {}, appendChild(c) { this.children.push(c); }, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
+  const element = (id) => ({ id, style: {}, children: [], attrs: {}, appendChild(c) { this.children.push(c); }, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'steer' || id === 'steer-note' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
     addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() { if (options.gone) throw new Error('NotFoundError'); }, focus() { calls.focus++; },
     getContext: () => gl });
@@ -74,6 +74,10 @@ async function boot(options = {}) {
     atob, TextDecoder, Uint8Array, Float32Array, Math, Number, Array, Set, Map,
   };
   context.window = context;
+  // A device with a tilt sensor; `permission` is how an iPhone answers when asked.
+  if (options.sensor) context.DeviceOrientationEvent = options.permission
+    ? { requestPermission: () => (calls.asked = (calls.asked || 0) + 1, Promise.resolve(options.permission)) } : {};
+  if (options.angle !== undefined) context.orientation = options.angle;
   vm.runInNewContext(shim, context);
   await new Promise((done) => setImmediate(done));
   return {
@@ -386,4 +390,113 @@ test('sounds are made while loading, and a steady mix is sent to the card once',
   const after = g.calls.audio.length;
   g.run(1);
   assert.equal(g.calls.audio.length, after);
+});
+
+const press = (game) => game.fire('steer:click');
+const steering = (game) => [game.calls.input[40], game.calls.input[44]];
+
+test('the way of steering is chosen with one button and remembered', async () => {
+  const first = await boot({ drive: true, sensor: true });
+  first.run(0.3);
+  assert.equal(first.elements.steer.hidden, false);
+  assert.equal(first.elements.steer.textContent, 'Steer: slide');
+  assert.equal(first.calls.input.length, 45);
+  assert.deepEqual(steering(first), [0, 0]);
+  press(first);
+  first.run(0.1);
+  assert.equal(first.elements.steer.textContent, 'Steer: wheel');
+  assert.equal(first.calls.input[40], 1);
+  // Nothing has come from the sensor, so there is no tilt to offer.
+  press(first);
+  assert.equal(first.elements.steer.textContent, 'Steer: slide');
+  press(first);
+  const again = await boot({ drive: true, store: first.store });
+  again.run(0.1);
+  assert.equal(again.calls.input[40], 1);
+});
+
+test('tilt is offered once the sensor speaks, and passes on what it reads', async () => {
+  const game = await boot({ drive: true, sensor: true, angle: 90 });
+  game.run(0.2);
+  game.fire('deviceorientation', { beta: 10, gamma: -60 });
+  press(game);
+  press(game);
+  game.run(0.2);
+  assert.equal(game.elements.steer.textContent, 'Steer: tilt');
+  assert.deepEqual(game.calls.input.slice(40), [2, 10, -60, 90, 1]);
+  assert.equal(game.store['real-world-games:steering'], 'tilt');
+});
+
+test('a sensor that stops gives the slide back until it speaks again', async () => {
+  const game = await boot({ drive: true, sensor: true });
+  game.fire('deviceorientation', { beta: 40, gamma: 0 });
+  press(game);
+  press(game);
+  game.run(4);
+  assert.equal(game.elements.steer.textContent, 'Steer: slide');
+  assert.deepEqual(steering(game), [2, 0]);
+  assert.equal(game.elements['steer-note'].hidden, false);
+  assert.match(game.elements['steer-note'].textContent, /Slide to steer/);
+  game.fire('deviceorientation', { beta: 40, gamma: 0 });
+  game.run(0.2);
+  assert.deepEqual(steering(game), [2, 1]);
+  assert.equal(game.elements.steer.textContent, 'Steer: tilt');
+  game.run(12);
+  assert.equal(game.elements['steer-note'].hidden, true);
+});
+
+test('a remembered tilt with no sensor falls back to the slide', async () => {
+  const store = { 'real-world-games:steering': 'tilt' };
+  const game = await boot({ drive: true, sensor: true, store });
+  game.run(0.5);
+  assert.deepEqual(steering(game), [2, 0]);
+  // A reading with nothing in it is not a sensor.
+  game.fire('deviceorientation', { beta: null, gamma: null });
+  game.run(2);
+  assert.deepEqual(steering(game), [0, 0]);
+  assert.equal(game.elements.steer.textContent, 'Steer: slide');
+  assert.match(game.elements['steer-note'].textContent, /No tilt/);
+  // The choice is kept for a device that has one.
+  assert.equal(store['real-world-games:steering'], 'tilt');
+});
+
+test('permission is asked in the tap, and a refusal leaves the slide', async () => {
+  const game = await boot({ drive: true, sensor: true, permission: 'denied' });
+  game.run(0.2);
+  press(game);
+  assert.equal(game.calls.asked, undefined);
+  press(game);
+  assert.equal(game.calls.asked, 1);
+  await new Promise((done) => setImmediate(done));
+  game.run(0.2);
+  assert.deepEqual(steering(game), [0, 0]);
+  assert.equal(game.store['real-world-games:steering'], 'slide');
+  assert.match(game.elements['steer-note'].textContent, /not allowed/);
+  // Not offered again.
+  press(game);
+  press(game);
+  assert.equal(game.elements.steer.textContent, 'Steer: slide');
+  assert.equal(game.calls.asked, 1);
+});
+
+test('a granted tilt waits for the sensor, and a remembered one asks at the first tap', async () => {
+  const store = { 'real-world-games:steering': 'tilt' };
+  const game = await boot({ drive: true, sensor: true, permission: 'granted', store });
+  game.run(3);
+  // Not asked without a tap, and sliding meanwhile.
+  assert.equal(game.calls.asked, undefined);
+  assert.deepEqual(steering(game), [2, 0]);
+  game.fire('pointerup');
+  assert.equal(game.calls.asked, 1);
+  await new Promise((done) => setImmediate(done));
+  game.fire('deviceorientation', { beta: 40, gamma: 0 });
+  game.run(0.2);
+  assert.deepEqual(steering(game), [2, 1]);
+});
+
+test('games without driving controls have no steering button', async () => {
+  const game = await boot({ sensor: true });
+  game.run(0.3);
+  assert.equal(game.elements.steer.hidden, true);
+  assert.equal(game.calls.input[40], 0);
 });

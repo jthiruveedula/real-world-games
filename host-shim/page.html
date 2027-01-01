@@ -26,13 +26,13 @@
   #hud::first-line { font-size: 21px; font-weight: 800; }
   /* Side by side where there is room, one above the other where there is not. */
   #buttons { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
-  #mute, #shake, #easy { white-space: nowrap; pointer-events: auto; min-height: 48px; padding: 4px 13px; border: 2px solid var(--line); border-radius: 14px; background: var(--ink); color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
-  #mute:active, #shake:active, #easy:active { background: #a54405; border-color: var(--sun); transform: translateY(2px); }
+  #mute, #shake, #easy, #steer { white-space: nowrap; pointer-events: auto; min-height: 48px; padding: 4px 13px; border: 2px solid var(--line); border-radius: 14px; background: var(--ink); color: inherit; font: inherit; font-size: 15px; cursor: pointer; }
+  #mute:active, #shake:active, #easy:active, #steer:active { background: #a54405; border-color: var(--sun); transform: translateY(2px); }
   #shake[aria-pressed="true"], #easy[aria-pressed="true"] { border-color: var(--sun); }
   #panel button:disabled { opacity: .45; cursor: default; }
   #panel button:focus-visible { outline: 3px solid var(--sun); outline-offset: 2px; }
-  @media (min-width: 700px) and (min-height: 480px) { #mute, #shake, #easy { min-height: 60px; font-size: 16px; } }
-  @media (max-width: 360px), (max-height: 480px) { #hud { padding: 5px 9px; font-size: 14px; } #hud::first-line { font-size: 17px; } #mute, #shake, #easy { min-height: 44px; padding: 3px 9px; font-size: 14px; } }
+  @media (min-width: 700px) and (min-height: 480px) { #mute, #shake, #easy, #steer { min-height: 60px; font-size: 16px; } }
+  @media (max-width: 360px), (max-height: 480px) { #hud { padding: 5px 9px; font-size: 14px; } #hud::first-line { font-size: 17px; } #mute, #shake, #easy, #steer { min-height: 44px; padding: 3px 9px; font-size: 14px; } }
   #labels { position: fixed; left: var(--sl); top: var(--st); right: var(--sr); bottom: var(--sb); pointer-events: none; }
   #labels span { position: absolute; transform: translate(-50%, -50%); font-size: 16px; font-weight: 800; white-space: nowrap; text-shadow: 0 1px 2px #180e22, 0 0 6px #180e22; }
   #hud:empty, #mute:empty { display: none; }
@@ -40,6 +40,8 @@
      to the picture. Top middle on wide screens, clear of the menus' buttons along the bottom. */
   #click-to-play { position: fixed; left: 50%; top: calc(var(--st) + 10px); transform: translateX(-50%); margin: 0; padding: 10px 20px; border: 2px solid var(--sun); border-radius: 999px; background: #180e22; color: var(--paper); font-size: 18px; font-weight: 800; white-space: nowrap; pointer-events: none; }
   @media (max-width: 760px) { #click-to-play { top: 38%; } }
+  /* Why tilting gave way to sliding, for a few seconds. */
+  #steer-note { position: fixed; left: 50%; top: 40%; transform: translateX(-50%); width: max-content; max-width: 80%; margin: 0; padding: 10px 16px; border: 2px solid var(--sun); border-radius: 14px; background: #180e22; color: var(--paper); font-weight: 800; text-align: center; pointer-events: none; }
   #error { -webkit-user-select: text; user-select: text; position: fixed; top: 20%; bottom: 20%; left: 8%; right: 8%; margin: 0; padding: 16px; border-radius: 12px; background: #2a1c3a; white-space: pre-wrap; overflow: auto; }
 </style>
 </head>
@@ -53,8 +55,10 @@
 <button id="mute" type="button"></button>
 <button id="shake" type="button" aria-label="Vibration" aria-pressed="true" hidden></button>
 <button id="easy" type="button" aria-label="Easy drive" aria-pressed="true" hidden></button>
+<button id="steer" type="button" hidden></button>
 </div>
 </div>
+<p id="steer-note" role="status" hidden></p>
 <p id="engine">Engine: Blood · <span id="kb">…</span> KB wasm</p>
 <p id="error" role="alert" hidden></p>
 <script type="application/wasm-base64" id="wasm">@@WASM@@</script>

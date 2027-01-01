@@ -137,7 +137,7 @@ called on the value: `m.block(...)`, `d.mesh(...)`.
 
 | Name | Meaning |
 | --- | --- |
-| `INPUT_FLOATS` | Size of the input block, 40 |
+| `INPUT_FLOATS` | Size of the oldest input block still read in full, 40 |
 | `read_input(raw)` | Decode the host's block into `Input` |
 | `Input` | `dt, width, height, pixels_wide, pixels_high, calm, touch, keys, camera_key, reset_key, rain_key, mute_key, px, py, codes` (DOM codes of the held keys), `ids, typed, analog, easy, finger_last, away` |
 | `Controls`, `no_controls()` | `throttle, back, left, right, handbrake` |
@@ -423,6 +423,23 @@ pub fn export_drive() -> u32 { 1 }
   does the same when a game puts the car back. A finger still held counts as a touch.
 - It does not stop by itself while the page is showing and nobody touches it.
 
+**Ways of steering.** On touch screens the host shows a second button that cycles
+them, remembered across games and visits. A game does nothing for this: `read`,
+`draw` and `label_lines` follow the input block. All three work with Easy drive,
+and keys and pads work the same in each.
+
+- **Slide** (the default): the left thumb slides.
+- **Wheel**: a steering wheel, lower left. Grab it anywhere and turn it round its
+  middle, 120 degrees to full lock; let go and it springs back. It turns with the
+  car whatever is steering it. With reduced motion it does not spin back.
+- **Tilt**: turn the device like a wheel, full lock at about 30 degrees. Level is
+  however it was held when tilting began; a small wobble is ignored. A touch on
+  the left starts the easy gas. Offered only where the sensor speaks (an iPhone or
+  iPad asks first). If it is refused, missing or stops, the slide comes back and a
+  short note says so.
+
+A change of way, a turned screen and time away all start again from straight.
+
 ### Vibration (`haptic.blood`)
 
 A gentle buzz for phones and tablets that can vibrate. Keep a `simkit.Haptics`
@@ -498,7 +515,7 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_restore(h, saved)` | Optional. Called once after `sim_init` with a stored number. Ignore any value `sim_progress` could not have given |
 | `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
 | `sim_haptic(h, out) -> u32` | Optional. After each frame: up to 16 floats, a vibration pattern in milliseconds; returns the count |
-| `sim_drive() -> u32` | Optional. Return 1 if the game uses the driving controls: the host then offers "Easy drive" on touch screens |
+| `sim_drive() -> u32` | Optional. Return 1 if the game uses the driving controls: the host then offers "Easy drive" and "Steer" on touch screens |
 
 The module imports nothing. Exports take the box with
 `std.hot.try_box_take<World>(h)` and must put it back with
@@ -506,7 +523,7 @@ The module imports nothing. Exports take the box with
 
 ## Input
 
-40 floats. The first 32 have not moved, and a module that reads only those runs unchanged:
+45 floats. The first 32 have not moved, and a module that reads only those runs unchanged:
 `[dt, width, height, touch, keyCount, key x8, calm, pointerCount, (id, x, y) x5, pixelsWide, pixelsHigh]`
 
 A pointer's id is a small number from 1, the same while that finger stays down.
@@ -519,6 +536,13 @@ A pointer's id is a small number from 1, the same while that finger stays down.
 | 37 | `easy` | 1 when the player has automatic gas on |
 | 38 | `finger_last` | 1 when a finger is what was used last |
 | 39 | `away` | 1 for one frame after the page was hidden, lost the window or lost the picture |
+| 40 | `steer_mode` | `STEER_SLIDE` 0, `STEER_WHEEL` 1, `STEER_TILT` 2 |
+| 41, 42 | `tilt.beta`, `tilt.gamma` | The device's `deviceorientation` angles, degrees |
+| 43 | `tilt.screen` | `screen.orientation.angle`, degrees |
+| 44 | `tilt.live` | 1 while the sensor is speaking |
+
+Slots 40 to 44 are filled only for games exporting `sim_drive`. A block of 40
+floats, from an older page, steers by sliding.
 
 Keys are DOM key codes:
 

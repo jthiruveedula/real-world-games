@@ -351,7 +351,89 @@
     if (canBuzz) navigator.vibrate(on ? 20 : 0);
   });
 
-  const INPUT = 40, OUT = 32768;
+  // How a finger steers, for the games with the kit's driving controls: the slide, an on-screen
+  // wheel, or tilting the device. Remembered across games and visits. The kit does the steering;
+  // the host only says which, and passes on what the tilt sensor reads.
+  const WAYS = ['slide', 'wheel', 'tilt'], STEERING = 'real-world-games:steering';
+  const steerButton = document.getElementById('steer'), steerNote = document.getElementById('steer-note');
+  const Orientation = x.sim_drive ? window.DeviceOrientationEvent : undefined;
+  let way = 0;
+  try { way = Math.max(0, WAYS.indexOf(localStorage.getItem(STEERING))); } catch {}
+  // The last reading; `fresh` until a frame has seen it. `quiet` counts seconds without one, and
+  // `silent` is a sensor that spoke and then stopped.
+  let beta = 0, gamma = 0, fresh = false, heard = false, silent = false, quiet = 0, noteFor = 0;
+  // iPhones and iPads say nothing until asked, and may only be asked from a tap.
+  let mustAsk = !!Orientation && typeof Orientation.requestPermission === 'function';
+  let asking = false, refused = false;
+  const showWay = () => write(steerButton, 'Steer: ' + WAYS[way === 2 && silent ? 0 : way]);
+  const steerBy = (n, keep) => {
+    way = n;
+    silent = false;
+    quiet = 0;
+    if (keep) try { localStorage.setItem(STEERING, WAYS[n]); } catch {}
+    showWay();
+  };
+  const tell = (text) => {
+    steerNote.textContent = text;
+    steerNote.hidden = false;
+    noteFor = 4;
+  };
+  const permit = () => {
+    if (way !== 2 || !mustAsk || asking || refused) return;
+    asking = true;
+    // A refusal to be asked at all (not a tap, say) leaves the next tap to try again.
+    Orientation.requestPermission().then((said) => {
+      asking = false;
+      quiet = 0;
+      if (said === 'granted') { mustAsk = false; return; }
+      refused = true;
+      steerBy(0, true);
+      tell('Tilt is not allowed. Slide to steer.');
+    }, () => { asking = false; });
+  };
+  if (x.sim_drive) {
+    addEventListener('deviceorientation', (e) => {
+      if (e.beta === null || e.gamma === null) return;
+      beta = e.beta;
+      gamma = e.gamma;
+      fresh = heard = true;
+    });
+    addEventListener('pointerup', permit);
+    addEventListener('click', permit);
+  }
+  // Nothing to offer after a sensor that was allowed and never spoke.
+  const canTilt = () => heard || (mustAsk && !refused);
+  steerButton.addEventListener('pointerdown', (e) => e.preventDefault());
+  steerButton.addEventListener('click', () => {
+    let n = ((way === 2 && silent ? 0 : way) + 1) % 3;
+    if (n === 2 && !canTilt()) n = 0;
+    steerNote.hidden = true;
+    steerBy(n, true);
+    permit();
+  });
+  // Once a frame: never leave a player on a tilt sensor that has nothing to say.
+  const tiltCheck = (dt) => {
+    if (noteFor > 0 && (noteFor -= dt) <= 0) steerNote.hidden = true;
+    if (fresh) {
+      fresh = false;
+      quiet = 0;
+      if (silent) { silent = false; showWay(); }
+      return;
+    }
+    if (way !== 2 || !finger || mustAsk) return;
+    // A long frame is a pause, not a silent sensor.
+    quiet += Math.min(dt, 0.1);
+    if (!heard && quiet > 1.5) {
+      steerBy(0, false);
+      tell('No tilt on this device. Slide to steer.');
+    } else if (heard && !silent && quiet > 3) {
+      silent = true;
+      showWay();
+      tell('Tilt stopped. Slide to steer.');
+    }
+  };
+
+  const INPUT = 45, OUT = 32768;
   const inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const cullFace = [null, gl.BACK, gl.FRONT];
   const FLOATS = ['', 'uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'];
@@ -622,6 +704,15 @@
     input[37] = x.sim_drive && easy.on ? 1 : 0;
     input[38] = finger ? 1 : 0;
     input[39] = away ? 1 : 0;
+    if (x.sim_drive) {
+      tiltCheck(dt);
+      input[40] = way;
+      input[41] = beta;
+      input[42] = gamma;
+      // Which way up the picture is, against the way the sensor's axes were laid out.
+      input[43] = (window.screen && screen.orientation ? screen.orientation.angle : window.orientation) || 0;
+      input[44] = heard && !silent && !mustAsk ? 1 : 0;
+    }
     away = false;
     input[13] = calm.matches ? 1 : 0;
     let down = 0, p = 15;
@@ -666,6 +757,8 @@
       attend();
       shake.hidden = !(canBuzz && touch);
       easyButton.hidden = !(x.sim_drive && finger);
+      steerButton.hidden = easyButton.hidden;
+      if (!steerButton.hidden) showWay();
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
