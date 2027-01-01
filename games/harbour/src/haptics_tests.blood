@@ -1,0 +1,42 @@
+namespace harbour
+
+fn still(mut w: World) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.016
+    raw[1] = 390.0
+    raw[2] = 844.0
+    w.update(simkit.read_input(raw))
+}
+
+test "a delivered parcel buzzes once and a parked truck not at all" {
+    let w = world_new(7)
+    let out = [0.0f32; 8]
+    for _ in 0..60 {
+        still(mut w)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    let t = w.drops.target()
+    w.now = vehicle_at(t.x, t.z, 0.0)
+    still(mut w)
+    assert(w.buzz.drain(mut out) == 5)
+    for _ in 0..60 {
+        still(mut w)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+}
+
+test "a knock buzzes once, not for as long as the truck leans on the wall" {
+    let w = world_new(7)
+    let out = [0.0f32; 8]
+    w.now.impact = 1.0
+    w.feel(0)
+    assert(w.buzz.drain(mut out) == 1 && out[0] == 40.0)
+    for _ in 0..60 {
+        w.buzz.tick(0.016)
+        w.feel(0)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+}
