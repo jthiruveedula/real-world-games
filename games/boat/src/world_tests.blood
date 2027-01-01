@@ -674,3 +674,114 @@ test "no duck is ever aground" {
         }
     }
 }
+
+/// One frame with fingers, keys held, and perhaps the page just come back.
+fn full_input(fingers: Vec<simkit.V3>, keys: Vec<u32>, away: bool) -> simkit.Input {
+    let raw: Vec<f32> = []
+    for i in 0..40 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.033
+    raw[1] = 375.0
+    raw[2] = 667.0
+    raw[4] = keys.len().to_u32().to_f32()
+    for i in 0..keys.len() {
+        raw[5 + i] = keys[i].to_f32()
+    }
+    raw[14] = fingers.len().to_u32().to_f32()
+    for i in 0..fingers.len() {
+        raw[15 + i * 3] = i.to_u32().to_f32() + 1.0
+        raw[16 + i * 3] = fingers[i].x
+        raw[17 + i * 3] = fingers[i].y
+    }
+    raw[39] = if away { 1.0 } else { 0.0 }
+    simkit.read_input(raw)
+}
+
+test "a tap while she is still loading is not lost" {
+    let g = game_new()
+    let tap = no_cmd()
+    tap.any = true
+    g.step(tap)
+    for i in 0..360 {
+        g.step(no_cmd())
+    }
+    assert(g.phase == FERRY)
+}
+
+test "the drawn lever follows the keys" {
+    let w = world_new()
+    w.choose(3)
+    let keys: Vec<u32> = []
+    keys.push(38)
+    w.update(full_input([], keys, false))
+    assert(w.lever_shown == 1.0)
+    w.update(full_input([], [], false))
+    assert(w.lever_shown == 0.0)
+}
+
+test "age 5 to 7 turns with Left or Right alone" {
+    let w = world_new()
+    w.choose(2)
+    w.game.set_phase(FERRY)
+    let yaw = w.game.boat.yaw
+    let keys: Vec<u32> = []
+    keys.push(37)
+    for i in 0..180 {
+        w.update(full_input([], keys, false))
+    }
+    assert(std.f32.abs(w.game.boat.yaw - yaw) > 0.1)
+    assert(w.game.boat.u > 1.0)
+}
+
+test "leaving the page with a finger on the Age button keeps the age" {
+    let w = world_new()
+    let spots = simkit.pad_layout(w.pads(375.0, 667.0), 375.0, 667.0)
+    let pads = w.pads(375.0, 667.0)
+    let fingers: Vec<simkit.V3> = []
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_AGE {
+            fingers.push(simkit.v3(spots[i].x, spots[i].y, 0.0))
+        }
+    }
+    let stage = w.game.stage
+    w.update(full_input(fingers, [], false))
+    assert(w.age_held > 0.0)
+    w.update(full_input([], [], true))
+    assert(w.game.stage == stage)
+}
+
+test "the horn does not sit on the tug on a phone held sideways" {
+    let pads = pads_for(2, false, false, 667.0, 375.0)
+    let spots = simkit.pad_layout(pads_for(2, false, false, 667.0, 375.0), 667.0, 375.0)
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_HORN {
+            assert(spots[i].y < 375.0 * 0.4)
+        }
+    }
+}
+
+test "a toot is seen: a cloud and hops for a moment" {
+    let w = world_new()
+    w.choose(2)
+    w.game.set_phase(FERRY)
+    w.update(full_input([], [], false))
+    w.honk = 0.0
+    let keys: Vec<u32> = []
+    keys.push(32)
+    w.update(full_input([], keys, false))
+    assert(w.honk == HONK)
+    for i in 0..40 {
+        w.update(full_input([], [], false))
+    }
+    assert(w.honk == 0.0)
+}
+
+test "a touch at age 2 to 4 leaves a ripple" {
+    let w = world_new()
+    w.choose(1)
+    let fingers: Vec<simkit.V3> = []
+    fingers.push(simkit.v3(200.0, 500.0, 0.0))
+    w.update(full_input(fingers, [], false))
+    assert(w.aim_left > 0.0)
+}

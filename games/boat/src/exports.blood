@@ -122,7 +122,7 @@ pub fn hud_text(g: Game, picker: bool, touch: bool, short: bool) -> str {
         s.push(brief)
         s.push("\nLevel ")
         s.push(number(g.level))
-        s.push(if g.hold > 0.0 { ". Hold it..." } else if g.stage == 1 { if g.phase == BOARD { ". Tap to go" } else { "" } } else if g.stage == 2 { ". Hold the sea" } else { ". Go gently" })
+        s.push(if g.hold > 0.0 { ". Hold it..." } else if g.stage == 1 { if g.phase == BOARD { ". Tap to go" } else { "" } } else if g.stage == 2 { ". Hold the water" } else { ". Go gently" })
         return s
     }
     s.push(title)

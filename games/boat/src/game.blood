@@ -73,6 +73,8 @@ pub struct Game {
     near: bool
     /// Seconds within 25 m of the berth with a ship in tow.
     waited: f32
+    /// Somebody has pressed since she began loading.
+    asked: bool
     events: u32
     bump: f32
     out_yaw: f32
@@ -90,7 +92,7 @@ pub fn game_new() -> Game {
     let g = Game {
         boat: boat_at(0.0, -100.0, 0.0), ship: ship_at(ANCHOR_X, ANCHOR_Z, 0.0, 0.4), env: env_new(0.0, 0.0, 0.0, 0.0, 0.3),
         solids: solids(1), stage: 1, level: 1, phase: BOARD, t: 0.0, time: 0.0, from: PIER_HOME, to: PIER_ISLET, towed: false,
-        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, waited: 0.0, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0, loose: 0.0, floating: [], ducks: 0,
+        trips: 1, hold: 0.0, final_run: false, passes: 0, near: false, waited: 0.0, asked: false, events: EV_HORN, bump: 0.0, out_yaw: 0.0, quiet: 0.0, loose: 0.0, floating: [], ducks: 0,
     }
     g.apply_level()
     g
@@ -125,6 +127,7 @@ fn Game.set_phase(mut g: Game, phase: u32) {
     g.phase = phase
     g.t = 0.0
     g.hold = 0.0
+    g.asked = false
     g.final_run = false
     g.passes = 0
     g.near = false
@@ -369,7 +372,9 @@ pub fn Game.step(mut g: Game, c: Cmd) {
     }
     if g.phase == BOARD {
         g.drift()
-        if (g.t > 2.8 && (c.any || g.stage != 1)) || g.t > WAIT_TIME {
+        // A tap while she is still loading counts: nobody should have to tap twice.
+        g.asked = g.asked || c.any
+        if (g.t > 2.8 && (g.asked || g.stage != 1)) || g.t > WAIT_TIME {
             g.set_phase(FERRY)
             g.events = g.events | EV_HORN
         }
