@@ -1,0 +1,37 @@
+namespace train
+
+fn idle_frame(dt: f32, up: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    inp.keys.throttle = up
+    inp
+}
+
+test "the opening holds the train until it ends, and the finish never plays first" {
+    let w = world_new(3)
+    for _ in 0..120 { w.update(idle_frame(0.016, false)) }
+    assert(w.shot.holding() && !w.play.running && w.play.sim.cars[0].v == 0.0)
+    for _ in 0..130 { w.update(idle_frame(0.016, false)) }
+    assert(!w.shot.playing())
+}
+
+test "the press that skips the opening also sets the snail off" {
+    let w = world_new(3)
+    w.update(idle_frame(0.016, false))
+    w.update(idle_frame(0.016, false))
+    w.update(idle_frame(0.05, true))
+    assert(!w.shot.playing())
+    assert(w.play.running)
+}
+
+test "a new trip and the saved one come with no second opening" {
+    let w = world_new(3)
+    w.update(idle_frame(0.016, false))
+    w.load(SNAIL, 2)
+    assert(!w.shot.playing())
+    w.update(idle_frame(0.016, false))
+    assert(!w.shot.playing())
+}

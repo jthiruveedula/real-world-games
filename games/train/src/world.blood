@@ -49,6 +49,8 @@ pub struct World {
     idle: f32
     /// The helper button is down.
     helping: bool
+    /// The opening and finish shots.
+    shot: simkit.Cinema
 }
 
 pub fn look() -> simkit.Look {
@@ -93,6 +95,7 @@ pub fn world_new(seed: u32) -> World {
     meshes.push(link_mesh())
     meshes.push(lever_mesh())
     meshes.push(flag_mesh())
+    meshes.push(simkit.shot_mesh())
     let herd: Vec<simkit.V3> = []
     for p in herd_places() {
         herd.push(simkit.v3(p.0, ground_at(line, p.0, p.1), p.1))
@@ -102,7 +105,7 @@ pub fn world_new(seed: u32) -> World {
         puffs.push(Puff { x: 0.0, y: 0.0, z: 0.0, age: 9.0, life: 1.0 })
     }
     let drops: Vec<f32> = []
-    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), was_blocked: false, idle: 0.0, helping: false }
+    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), was_blocked: false, idle: 0.0, helping: false, shot: simkit.cinema_new() }
     w.load(SNAIL, 1)
     w
 }
@@ -114,6 +117,7 @@ fn herd_places() -> Vec<(f32, f32)> {
 }
 
 pub fn World.load(mut w: World, stage: u32, level: u32) {
+    w.shot.stop()
     w.stage = stage
     w.level = level
     w.play = play_new(stage, level, w.seed)
@@ -243,6 +247,32 @@ fn asks_help(inp: simkit.Input) -> bool {
     false
 }
 
+const OPENING_SECONDS: f32 = 3.5
+const FINISH_SECONDS: f32 = 2.6
+
+/// The engine's heading and the side the camera sits on, both level.
+fn World.bearings(w: World) -> (simkit.V3, simkit.V3) {
+    let loco = car_pose(w.play.sim.cars[0].path, w.shown(0), 0.0)
+    let f = simkit.v3(loco.fwd.x, 0.0, loco.fwd.z).norm()
+    (f, simkit.v3(-f.z, 0.0, f.x))
+}
+
+/// Down from over the valley, round the front of the engine, and back to the driver's view.
+fn World.opening_path(w: World) -> [simkit.ShotPoint; 4] {
+    let (f, out) = w.bearings()
+    let wide = simkit.ShotPoint { eye: f.scale(30.0).add(out.scale(18.0)).add(simkit.v3(0.0, 24.0, 0.0)), aim: f.scale(6.0), zoom: 0.08 }
+    let front = simkit.ShotPoint { eye: f.scale(30.0).add(out.scale(-4.0)).add(simkit.v3(0.0, 1.0, 0.0)), aim: f.scale(0.0), zoom: 0.0 }
+    [wide, front, simkit.live_point(), simkit.live_point()]
+}
+
+/// Past the front of the arrived train, up over it, and back.
+fn World.finish_path(w: World) -> [simkit.ShotPoint; 4] {
+    let (f, out) = w.bearings()
+    let front = simkit.ShotPoint { eye: f.scale(18.0).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(1.0), zoom: 0.0 }
+    let above = simkit.ShotPoint { eye: out.scale(8.0).add(simkit.v3(0.0, 9.0, 0.0)), aim: f.scale(-3.0), zoom: 0.05 }
+    [simkit.live_point(), front, above, simkit.live_point()]
+}
+
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = inp.dt
     w.time += dt
@@ -261,6 +291,13 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
 
     // B on a controller (H) does the job the glow points at: a pad has no button
     // for Back, Drop, the points or Next.
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    if !w.shot.had_opening() {
+        w.shot.open(w.opening_path(), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
+    if w.shot.holding() { w.idle = 0.0 }
     let help = asks_help(inp)
     if help && !w.helping {
         let id = w.next_button()
@@ -334,7 +371,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         if pressed(touch.pressed, PAD_DROP) {
             w.drop_wait = 1.5
         }
-        w.steps.add(dt)
+        if !w.shot.holding() { w.steps.add(dt) }
         while w.steps.next() {
             let now = w.cmd
             now.drop = w.drop_wait > 0.0
@@ -370,6 +407,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.wheel = simkit.wrap_angle(w.wheel + v * still / WHEEL_R)
     w.smoke(still, inp.calm)
     w.follow(dt, inp)
+    if (events & EV_WIN) != 0 { w.shot.finish(w.finish_path(), 4, FINISH_SECONDS, inp) }
     w.feel(events, toot)
     w.sounds(still, events, toot, inp)
 }
@@ -503,8 +541,11 @@ fn World.follow(mut w: World, dt: f32, inp: simkit.Input) {
 pub fn World.hint(w: World, touch: bool) -> str {
     let p = w.play.sim.stopped()
     let s = ""
+    // The title card.
+    if w.shot.holding() { s.push("Mountain Train\n") }
     s.push(stage_name(w.stage))
     s.push(" · Trip ${w.level} of ${LEVELS}\n")
+    if w.shot.holding() { return s }
     if w.menu {
         s.push("Choose who drives and which trip")
         return s

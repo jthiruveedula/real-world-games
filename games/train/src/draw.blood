@@ -27,6 +27,7 @@ const MESH_PUFF: u32 = 27
 const MESH_LINK: u32 = 28
 const MESH_LEVER: u32 = 29
 const MESH_FLAG: u32 = 30
+const MESH_SHOT: u32 = 31
 
 /// This game's own uniform: the first slot after the kit's names.
 const U_ALPHA: u32 = simkit.UNIFORM_COUNT
@@ -331,7 +332,7 @@ fn World.menu_marks(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.In
 pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
     w.drawn = 0
-    let cam = simkit.Camera { eye: w.eye, target: w.target, fov: w.fov }
+    let cam = w.shot.camera(simkit.Camera { eye: w.eye, target: w.target, fov: w.fov })
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
@@ -372,11 +373,15 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
 
     simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(std.f32.abs(w.play.sim.cars[0].v), 0.0, inp.calm), MESH_SCREEN)
     simkit.hud_begin(mut d, mut out)
-    w.card(mut d, mut out, inp)
-    if w.menu {
-        w.menu_marks(mut d, mut out, inp)
+    w.shot.draw(mut d, mut out, inp, MESH_SHOT)
+    // A shot shows the picture and the buttons only.
+    if !w.shot.playing() {
+        w.card(mut d, mut out, inp)
+        if w.menu {
+            w.menu_marks(mut d, mut out, inp)
+        }
+        w.nudge_mark(mut d, mut out, inp)
     }
-    w.nudge_mark(mut d, mut out, inp)
     simkit.draw_pads(mut d, mut out, inp, w.pads(), w.lit(inp), MESH_DISC)
     w.pad_colours(mut d, mut out, inp)
     d.end(mut out)

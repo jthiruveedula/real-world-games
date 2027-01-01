@@ -32,6 +32,7 @@ pub const M_RAIN: u32 = 27
 pub const M_DUCK: u32 = 28
 pub const M_RADAR: u32 = 29
 pub const M_PUFF: u32 = 30
+pub const M_SHOT: u32 = 31
 
 pub const SEA_HALF: f32 = 80.0
 
@@ -630,5 +631,6 @@ pub fn all_meshes() -> Vec<simkit.Mesh> {
     v.push(duck_mesh())
     v.push(radar_mesh())
     v.push(puff_mesh())
+    v.push(simkit.shot_mesh())
     v
 }

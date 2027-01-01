@@ -305,6 +305,7 @@ pub fn out_of_view(cam: simkit.Camera, goal: simkit.V3, width: f32, height: f32)
 /// Screen dressing: the stage 3 wheel and lever, the way-finder and the buttons.
 fn World.overlay(w: World, inp: simkit.Input, cam: simkit.Camera, mut d: simkit.Draw, mut out: [f32]) {
     simkit.hud_begin(mut d, mut out)
+    w.shot.draw(mut d, mut out, inp, M_SHOT)
     let g = w.game
     if g.moving() {
         let goal = g.goal()
@@ -346,7 +347,7 @@ fn World.overlay(w: World, inp: simkit.Input, cam: simkit.Camera, mut d: simkit.
 
 pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
-    let cam = w.camera()
+    let cam = w.shot.camera(w.camera())
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)

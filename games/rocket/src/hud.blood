@@ -65,6 +65,13 @@ pub fn World.words(w: World, touch: bool) -> str {
     }
     let n = g.level + 1
     let goal = level_goal(g.level)
+    // The title card.
+    if w.shot.holding() {
+        line(mut s, "Rocket Day")
+        line(mut s, "$n. $goal")
+        line(mut s, g.hint())
+        return s
+    }
     line(mut s, "$n. $goal")
     let hint = if w.asking > 0.0 { "Tap Menu again to leave" } else { g.hint() }
     line(mut s, hint)
@@ -177,6 +184,12 @@ pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
             simkit.mark(mut d, mut out, inp, M_DISC, s.x, s.y, s.r, 0.0)
             if done { disc(mut d, mut out, inp, s.x + s.r * 0.72, s.y - s.r * 0.72, s.r * 0.26, 1.0, 0.84, 0.12, 1.0) }
         }
+        return
+    }
+    w.shot.draw(mut d, mut out, inp, M_QUAD)
+    // A shot shows the picture and the buttons only.
+    if w.shot.playing() {
+        simkit.draw_pads(mut d, mut out, inp, pads(g.action()), w.lit, M_DISC)
         return
     }
     // Fuel and height, down the left edge.

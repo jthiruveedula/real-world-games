@@ -389,3 +389,50 @@ test "the extra help needs Steady ON and stops after the third flight" {
     assert(!soft_enough(r, 0.0, false))
     assert(soft_enough(r, 0.0, true))
 }
+
+fn quiet(dt: f32, space: bool, up: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = dt
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    if space { inp.codes.push(KEY_SPACE) }
+    inp.keys.throttle = up
+    inp
+}
+
+test "the opening holds the countdown until it ends, and plays once" {
+    let w = world_new()
+    let pick = quiet(0.016, true, false)
+    w.update(mut pick)
+    assert(w.shot.holding() && w.g.phase == READY)
+    for _ in 0..60 {
+        let idle = quiet(0.016, false, false)
+        w.update(mut idle)
+    }
+    assert(w.shot.holding() && w.g.phase == READY && w.g.clock == 0.0)
+    for _ in 0..200 {
+        let idle = quiet(0.016, false, false)
+        w.update(mut idle)
+    }
+    assert(!w.shot.playing())
+    // Back to the menu and in again: no second opening.
+    w.close()
+    let idle = quiet(0.016, false, false)
+    w.update(mut idle)
+    let again = quiet(0.016, true, false)
+    w.update(mut again)
+    assert(w.g.phase == READY && !w.shot.playing())
+}
+
+test "the press that skips the opening is also the first move" {
+    let w = world_new()
+    let pick = quiet(0.016, true, false)
+    w.update(mut pick)
+    let idle = quiet(0.016, false, false)
+    w.update(mut idle)
+    let go = quiet(0.05, false, true)
+    w.update(mut go)
+    assert(!w.shot.playing())
+    assert(w.g.phase != READY)
+}

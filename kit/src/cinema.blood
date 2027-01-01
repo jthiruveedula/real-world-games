@@ -1,0 +1,207 @@
+namespace simkit
+
+// Short camera shots: a game's camera is moved along an eased path and handed back.
+//
+// A shot is up to four offsets from the game's own camera. The path starts and ends at rest, and
+// an opening ends on no offset at all, so the hand-over cannot jump. Any new press ends the shot
+// at once; the game then reads the same frame's input, so the press still counts.
+
+pub const SHOT_POINTS: u32 = 4
+pub const SHOT_NONE: u32 = 0
+pub const SHOT_OPENING: u32 = 1
+pub const SHOT_FINISH: u32 = 2
+
+/// How long the bars take to slide, and an opening to fade up from ink.
+const BAR_SECONDS: f32 = 0.4
+const FADE_SECONDS: f32 = 0.5
+const HELD_CODES: u32 = 8
+
+/// One point of a shot: how far the eye and the aim are from the game's camera, and how much the
+/// view widens.
+@derive(Copy)
+pub struct ShotPoint { eye: V3, aim: V3, zoom: f32 }
+
+/// No offset: the game's own view.
+pub fn live_point() -> ShotPoint { ShotPoint { eye: v3(0.0, 0.0, 0.0), aim: v3(0.0, 0.0, 0.0), zoom: 0.0 } }
+
+pub struct Cinema {
+    points: [ShotPoint; 4]
+    count: u32
+    t: f32
+    seconds: f32
+    kind: u32
+    /// The opening has had its turn this visit.
+    opened: bool
+    held_keys: u32
+    held_codes: [u32; 8]
+    held_ids: [u32; 5]
+    held_fingers: u32
+}
+
+pub fn cinema_new() -> Cinema {
+    Cinema { points: [live_point(); 4], count: 0, t: 0.0, seconds: 1.0, kind: SHOT_NONE, opened: false, held_keys: 0, held_codes: [0; 8], held_ids: [0; 5], held_fingers: 0 }
+}
+
+pub fn Cinema.playing(c: Cinema) -> bool { c.kind != SHOT_NONE }
+
+/// True while an opening plays: the game waits, so nothing starts before the child can see it.
+pub fn Cinema.holding(c: Cinema) -> bool { c.kind == SHOT_OPENING }
+
+/// Give up this visit's opening, for a game that should start on its own view.
+pub fn Cinema.spend(mut c: Cinema) {
+    c.opened = true
+}
+
+/// The flat square the bars and the fade are drawn with.
+pub fn shot_mesh() -> Mesh {
+    let m = mesh_new()
+    m.quad(v3(-1.0, -1.0, 0.0), v3(1.0, -1.0, 0.0), v3(1.0, 1.0, 0.0), v3(-1.0, 1.0, 0.0), paint(1.0, 1.0, 1.0))
+    m
+}
+
+/// True once this visit's opening has had its turn.
+pub fn Cinema.had_opening(c: Cinema) -> bool { c.opened }
+
+pub fn Cinema.stop(mut c: Cinema) {
+    c.kind = SHOT_NONE
+}
+
+fn key_bits(k: Controls) -> u32 {
+    (if k.left { 1 } else { 0 }) | (if k.right { 2 } else { 0 }) | (if k.throttle { 4 } else { 0 }) | (if k.back { 8 } else { 0 }) | (if k.handbrake { 16 } else { 0 })
+}
+
+/// Remember what is down, and say whether any of it was not down a frame ago.
+fn Cinema.fresh(mut c: Cinema, inp: Input) -> bool {
+    let keys = key_bits(inp.keys)
+    let found = (keys & (keys ^ c.held_keys)) != 0
+    c.held_keys = keys
+    let codes: [u32; 8] = [0; 8]
+    let kept: u32 = 0
+    for code in inp.codes {
+        let was = false
+        for i in 0..HELD_CODES {
+            if c.held_codes[i] == code { was = true }
+        }
+        if !was { found = true }
+        if kept < HELD_CODES {
+            codes[kept] = code
+            kept += 1
+        }
+    }
+    c.held_codes = codes
+    let ids: [u32; 5] = [0; 5]
+    let fingers: u32 = 0
+    for f in 0..inp.px.len() {
+        let id = inp.ids[f]
+        let was = false
+        for i in 0..c.held_fingers {
+            if c.held_ids[i] == id { was = true }
+        }
+        if !was { found = true }
+        ids[fingers] = id
+        fingers += 1
+    }
+    c.held_ids = ids
+    c.held_fingers = fingers
+    found
+}
+
+fn Cinema.start(mut c: Cinema, kind: u32, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
+    if inp.calm || count == 0 { return }
+    c.kind = kind
+    c.points = points
+    c.count = if count > SHOT_POINTS { SHOT_POINTS } else { count }
+    c.t = 0.0
+    c.seconds = seconds
+    // What is already held is not a press.
+    let _ = c.fresh(inp)
+}
+
+/// The opening, once a visit: later calls do nothing. With reduced motion there is no shot.
+pub fn Cinema.open(mut c: Cinema, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
+    if c.opened { return }
+    c.opened = true
+    c.start(SHOT_OPENING, points, count, seconds, inp)
+}
+
+/// The shot for a job done.
+pub fn Cinema.finish(mut c: Cinema, points: [ShotPoint; 4], count: u32, seconds: f32, inp: Input) {
+    c.start(SHOT_FINISH, points, count, seconds, inp)
+}
+
+/// ShotPoint the shot on by one frame. True while it still holds the picture; a new press, reduced
+/// motion or the end of the path gives it back in the same frame.
+pub fn Cinema.step(mut c: Cinema, inp: Input) -> bool {
+    if c.kind == SHOT_NONE { return false }
+    let pressed = c.fresh(inp)
+    c.t += inp.dt
+    if pressed || inp.calm || c.t >= c.seconds { c.stop() }
+    c.kind != SHOT_NONE
+}
+
+/// Starts and ends at rest, with no kick in between.
+fn eased(t: f32) -> f32 {
+    let s = clampf(t, 0.0, 1.0)
+    s * s * s * (s * (s * 6.0 - 15.0) + 10.0)
+}
+
+fn spline(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 {
+    b + 0.5 * u * (c - a + u * (2.0 * a - 5.0 * b + 4.0 * c - d + u * (3.0 * (b - c) + d - a)))
+}
+
+fn spline3(a: V3, b: V3, c: V3, d: V3, u: f32) -> V3 {
+    v3(spline(a.x, b.x, c.x, d.x, u), spline(a.y, b.y, c.y, d.y, u), spline(a.z, b.z, c.z, d.z, u))
+}
+
+/// Where the shot is now, as offsets from the game's camera.
+pub fn Cinema.offset(c: Cinema) -> ShotPoint {
+    if c.kind == SHOT_NONE { return live_point() }
+    if c.count < 2 { return c.points[0] }
+    let spans = c.count - 1
+    let at = eased(c.t / c.seconds) * spans.to_f32()
+    let i: u32 = 0
+    for k in 0..spans {
+        if at >= k.to_f32() { i = k }
+    }
+    let u = at - i.to_f32()
+    let a = c.points[if i == 0 { 0 } else { i - 1 }]
+    let b = c.points[i]
+    let d = c.points[i + 1]
+    let e = c.points[if i + 2 < c.count { i + 2 } else { c.count - 1 }]
+    ShotPoint { eye: spline3(a.eye, b.eye, d.eye, e.eye, u), aim: spline3(a.aim, b.aim, d.aim, e.aim, u), zoom: spline(a.zoom, b.zoom, d.zoom, e.zoom, u) }
+}
+
+/// The camera to draw with: the game's own, moved by the shot.
+pub fn Cinema.camera(c: Cinema, live: Camera) -> Camera {
+    let m = c.offset()
+    Camera { eye: live.eye.add(m.eye), target: live.target.add(m.aim), fov: live.fov + m.zoom }
+}
+
+/// How far the bars are in, 0 to 1.
+pub fn Cinema.barred(c: Cinema) -> f32 {
+    if c.kind == SHOT_NONE { return 0.0 }
+    clampf(std.f32.min(c.t, c.seconds - c.t) / BAR_SECONDS, 0.0, 1.0)
+}
+
+/// The height of one letterbox bar, fully in.
+pub fn bar_height(height: f32) -> f32 { clampf(height * 0.07, 22.0, 64.0) }
+
+fn letter_band(mut d: Draw, mut out: [f32], inp: Input, quad: u32, y: f32, high: f32, alpha: f32) {
+    d.vec4(mut out, U_TINT, 0.094, 0.055, 0.133, alpha)
+    d.vec4(mut out, U_HUD, 0.0, 1.0 - (y + high * 0.5) / inp.height * 2.0, 1.0, high / inp.height)
+    d.float(mut out, U_ROT, 0.0)
+    d.mesh(mut out, quad)
+}
+
+/// The fade and the letterbox bars, in the overlay pass: call after `hud_begin` and before the
+/// buttons, so they stay on top. `quad` is a mesh from -1 to 1.
+pub fn Cinema.draw(c: Cinema, mut d: Draw, mut out: [f32], inp: Input, quad: u32) {
+    if c.kind == SHOT_NONE { return }
+    if c.kind == SHOT_OPENING && c.t < FADE_SECONDS {
+        letter_band(mut d, mut out, inp, quad, 0.0, inp.height, 1.0 - c.t / FADE_SECONDS)
+    }
+    let high = bar_height(inp.height) * c.barred()
+    if high <= 0.0 { return }
+    letter_band(mut d, mut out, inp, quad, 0.0, high, 1.0)
+    letter_band(mut d, mut out, inp, quad, inp.height - high, high, 1.0)
+}

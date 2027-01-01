@@ -109,6 +109,15 @@ fn number(n: u32) -> str {
     s
 }
 
+/// The card over the opening shot.
+fn title_text(g: Game) -> str {
+    let s = ""
+    s.push("Harbour Pilot\nLevel ")
+    s.push(number(g.level))
+    s.push("\n")
+    s
+}
+
 pub fn hud_text(g: Game, picker: bool, touch: bool, short: bool) -> str {
     let s = ""
     if picker {
@@ -138,7 +147,7 @@ pub fn hud_text(g: Game, picker: bool, touch: bool, short: bool) -> str {
 @export("sim_hud")
 pub fn export_hud(h: u64, touch: u32, mut out: [u8]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
-    let text = hud_text(w.game, w.picker, touch > 0, w.short)
+    let text = if w.shot.holding() { title_text(w.game) } else { hud_text(w.game, w.picker, touch > 0, w.short) }
     std.hot.box_put(h, move w)
     simkit.copy_text(text, mut out)
 }
