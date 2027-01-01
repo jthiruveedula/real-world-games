@@ -12,6 +12,7 @@ fn tick(mut w: World, key: f32) {
         raw[4] = 1.0
         raw[5] = key
     }
+    w.shot.spend()
     w.update(simkit.read_input(raw))
 }
 

@@ -20,6 +20,7 @@ fn frame(mut w: World, key: f32, x: f32, y: f32) {
         raw[16] = x
         raw[17] = y
     }
+    w.shot.spend()
     w.update(simkit.read_input(raw))
 }
 
@@ -118,6 +119,7 @@ fn easy_frame(mut w: World, key: f32, x: f32, y: f32) {
         raw[16] = x
         raw[17] = y
     }
+    w.shot.spend()
     w.update(simkit.read_input(raw))
 }
 
