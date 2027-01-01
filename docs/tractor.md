@@ -9,7 +9,7 @@ Run: `./build.sh tractor`, serve `build/`, open `/tractor/`.
 
 - **Chick**: no words, no menu. A ring and a tapping hand say "touch me". Any touch sounds
   the horn and the tractor drives itself; touching to one side nudges it.
-- **Dog**: the child drives (buttons, arrows or a finger on the ground), with help lining up.
+- **Dog**: the child drives (wheel and pedals, arrows or a finger on the ground), with help lining up.
 - **Horse**: manual tool up and down, a third camera, a gold star for straight rows.
 
 Ten jobs: plough, sow with rain, harvest to the silo, big field, mud, harvest then back into
@@ -28,7 +28,7 @@ A nose against the barn with the trailer folded could once leave no way out. Now
 
 - The tractor keeps a short trail of places it has been (`games/tractor/src/rescue.blood`).
 - After about 2 seconds of pushing without getting anywhere, an arrow and a few words show
-  which way to press (`Press Back`, `Press Go`, or `Keep holding: help is coming`).
+  which way to press (`Hold Brake to go back`, `Press Go`, or `Keep holding: help is coming`).
 - After about 3.5 seconds (Horse: 4.5) the tractor is eased back along its own trail to a
   clear place, with the words `Backing you out`. No progress on the job is lost.
 - Nothing is towed unless the driver is pushing into something.
@@ -41,8 +41,10 @@ A Chick's finished job shows no words: a big drawn arrow and a tapping hand mark
 
 | Action | Keyboard | Touch |
 |---|---|---|
-| Drive and steer | arrows or W A S D | Go, Back, Left, Right, or touch the ground |
-| Tool up or down (Horse) | E | Tool |
+| Drive and steer | arrows or W A S D, or a game pad | slide to steer on the left, pedals on the right, or touch the ground |
+| Brake, then back up | down arrow or S | Brake |
+| Stop | | Stop |
+| Tool up or down (Horse) | E or Space | Tool (top right) |
 | Camera | C | View |
 | Menu | Escape | Menu |
 | Next job when done | | Next |
@@ -50,9 +52,15 @@ A Chick's finished job shows no words: a big drawn arrow and a tapping hand mark
 | Horn, restart job | H, R | |
 | Mute | M | Sound button |
 
+Driving uses the kit's shared controls (`kit/src/drive.blood`). Steering and pedals are
+proportional: a small slide turns the wheel a little, the height of the press sets the speed.
+With easy mode on, the gas holds itself once a control is touched. The controls show only when
+the child is driving (not for Chick, in a menu or after a job), and a finger held through a win
+or a menu does nothing until it is lifted.
+
 ## Size
 
-- Module 228.7 KB, page 324.7 KB (limit for the module: 300 KB). No model, texture or audio files.
+- Module 240.0 KB, page 349.2 KB (limit for the module: 300 KB). No model, texture or audio files.
 - Triangles drawn per frame are reported by `sim_stats` (`window.sim.stats.drawn` in the
   browser), counted from the draw list. `tests/tractor.test.mjs` runs 600 frames of the built
   module and holds the figure between 10,000 and 60,000. Earlier browser counts across the

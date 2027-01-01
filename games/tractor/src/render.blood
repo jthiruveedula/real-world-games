@@ -284,6 +284,9 @@ fn World.draw_overlay(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
         return
     }
     simkit.draw_pads(mut d, mut out, inp, pads_for(w.screen, g.stage, g.phase == PH_DONE), w.down, M_DISC)
+    if w.driving() {
+        w.drive.draw(mut d, mut out, inp, M_DISC)
+    }
     // At the end of a chick's job the hand shows where to tap next.
     if g.stage == CHICK && g.phase == PH_DONE {
         for b in simkit.pad_layout(pads_for(w.screen, g.stage, true), inp.width, inp.height) {

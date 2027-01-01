@@ -427,7 +427,7 @@ fn Game.wants(mut g: Game, i: Intent) -> Drive {
     }
     if g.stage == DOG {
         if d.go < 0.0 {
-            let target: f32 = if d.steer > 0.1 { -0.45 } else if d.steer < -0.1 { 0.45 } else if g.phase == PH_BARN_IN { dock_angle(g.truck, BARN_X) } else { 0.0 }
+            let target: f32 = if std.f32.abs(d.steer) > 0.05 { -0.45 * d.steer / STEER_MAX } else if g.phase == PH_BARN_IN { dock_angle(g.truck, BARN_X) } else { 0.0 }
             d.steer = assist_steer(g.truck, target)
         } else {
             d = g.row_help(d)
