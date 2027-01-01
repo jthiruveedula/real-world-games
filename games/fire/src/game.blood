@@ -56,6 +56,8 @@ pub struct Game {
     quiet: f32
     /// The menu has been touched, so it waits.
     picked: bool
+    /// A bit for each call ever finished, from bit 0 for call 1.
+    done: u32
     /// The engine is allowed to park where it is.
     armed: bool
     held_back: f32
@@ -103,7 +105,7 @@ pub fn game_new(seed: u32) -> Game {
     let start = engine_at(0.0, START_Z, 0.0)
     let lvl = level(0)
     let smoke = smoke_of(lvl)
-    Game { screen: MENU, stage: 0, call: 0, lvl: move lvl, path: route(0), solid: solids(0), smoke: move smoke, engine: start, was: start, pursuit: Pursuit { i: 0 }, ladder: ladder_new(), water: water_new(seed), puffs: move puffs, next_puff: 0, rng: simkit.rng_seed(seed + 7), clock: 0.0, quiet: 0.0, picked: false, armed: true, held_back: 0.0, waved: 0.0, offset: 0.0, dry: 0.0, burst: 0.0, aim: Aim { elev: 0.0, slew: 0.0, ext: 0.0 }, pitch: 0.2, spray: Spray { yaw: 0.0, pitch: 0.2 }, spraying: false, high: 0.0, think: 0.0, time: 0.0, horn: false, chime: false, boop: false, thump: false, hiss: false, cheer: false, touching_wall: false, around: around(0), settling: false, goal: simkit.v3(0.0, 0.0, 0.0), drift: simkit.v3(0.0, 0.0, 0.0) }
+    Game { screen: MENU, stage: 0, call: 0, lvl: move lvl, path: route(0), solid: solids(0), smoke: move smoke, engine: start, was: start, pursuit: Pursuit { i: 0 }, ladder: ladder_new(), water: water_new(seed), puffs: move puffs, next_puff: 0, rng: simkit.rng_seed(seed + 7), clock: 0.0, quiet: 0.0, picked: false, done: 0, armed: true, held_back: 0.0, waved: 0.0, offset: 0.0, dry: 0.0, burst: 0.0, aim: Aim { elev: 0.0, slew: 0.0, ext: 0.0 }, pitch: 0.2, spray: Spray { yaw: 0.0, pitch: 0.2 }, spraying: false, high: 0.0, think: 0.0, time: 0.0, horn: false, chime: false, boop: false, thump: false, hiss: false, cheer: false, touching_wall: false, around: around(0), settling: false, goal: simkit.v3(0.0, 0.0, 0.0), drift: simkit.v3(0.0, 0.0, 0.0) }
 }
 
 /// Lay out call `n`, with the engine back at the station.
@@ -497,6 +499,20 @@ fn Game.confetti(mut g: Game) {
     }
 }
 
+/// Carry on from the calls finished before: their stars, and the first one still to do.
+pub fn Game.restore(mut g: Game, saved: u32) {
+    if saved == 0 || saved >= 1 << LEVELS { return }
+    g.done = saved
+    let call: u32 = 0
+    for i in 0..LEVELS {
+        if (saved & (1 << i)) == 0 {
+            call = i
+            break
+        }
+    }
+    g.load(call)
+}
+
 /// One step of the world.
 pub fn Game.tick(mut g: Game, h: Hands) {
     g.time += TICK
@@ -552,6 +568,7 @@ pub fn Game.tick(mut g: Game, h: Hands) {
     }
     if g.screen == SPRAY && g.all_clear() {
         g.go_to(CHEER)
+        g.done |= 1 << g.call
         g.cheer = true
         g.confetti()
     }

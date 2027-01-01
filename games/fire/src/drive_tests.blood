@@ -313,3 +313,105 @@ test "a pedal pressed while the picking key is still down is not ignored" {
     }
     assert(w.game.engine.v > 0.5)
 }
+
+/// A 667 by 375 screen with fingers at these places; a negative `x` is no finger.
+fn fingers(ax: f32, bx: f32) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.016
+    raw[1] = 667.0
+    raw[2] = 375.0
+    let n: u32 = 0
+    for x in [ax, bx] {
+        if x >= 0.0 {
+            raw[(15 + n * 3).to_u64()] = n.to_f32() + 1.0
+            raw[(16 + n * 3).to_u64()] = x
+            raw[(17 + n * 3).to_u64()] = 150.0
+            n += 1
+        }
+    }
+    raw[14] = n.to_f32()
+    simkit.read_input(raw)
+}
+
+test "lifting one of two fingers does not swing the ladder" {
+    let w = world_new(3)
+    w.game.stage = 2
+    w.game.load(0)
+    w.game.raise()
+    w.update(fingers(200.0, -1.0))
+    w.update(fingers(200.0, 450.0))
+    let slew = w.game.aim.slew
+    w.update(fingers(450.0, -1.0))
+    assert(w.game.screen == SPRAY)
+    assert(std.f32.abs(simkit.wrap_angle(w.game.aim.slew - slew)) < 0.001)
+}
+
+test "a finished call earns a star that is there next visit" {
+    let w = world_new(3)
+    w.game.stage = 0
+    w.game.start()
+    for _ in 0..40000 {
+        if w.game.screen == CHEER { break }
+        w.game.tick(no_hands())
+    }
+    assert(w.game.done == 1)
+    let next = world_new(3)
+    next.game.restore(w.game.done)
+    assert(next.game.done == 1 && next.game.call == 1 && next.game.screen == MENU)
+    let pads = next.pads(375.0, 667.0)
+    let stars: u32 = 0
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_LEVEL && pads[i].label.len() > 1 {
+            stars += 1
+        }
+    }
+    assert(stars == 1)
+}
+
+test "a kept number that no game wrote changes nothing" {
+    let g = game_new(1)
+    g.restore(0)
+    g.restore(1 << LEVELS)
+    g.restore(4294967295)
+    assert(g.done == 0 && g.call == 0)
+}
+
+test "starting a call buzzes the phone once, and waiting at the menu does not" {
+    let w = world_new(3)
+    let out: [f32; 8] = [0.0; 8]
+    for _ in 0..30 {
+        w.update(pressing(0))
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    w.update(pressing(13))
+    assert(w.buzz.drain(mut out) > 0)
+    w.update(pressing(13))
+    assert(w.buzz.drain(mut out) == 0)
+}
+
+test "the engine works harder while the throttle is held, and eases off after" {
+    let w = world_new(3)
+    w.game.stage = 1
+    w.game.start()
+    for _ in 0..90 {
+        w.update(pressing(38))
+    }
+    assert(w.game.screen == DRIVE && w.load > 0.9)
+    for _ in 0..90 {
+        w.update(pressing(0))
+    }
+    assert(w.load < 0.1)
+}
+
+test "the firefighter climbs down only once the engine is parked" {
+    let w = world_new(1)
+    w.game = game_new(1)
+    let away: Vec<Item> = []
+    w.game.screen = DRIVE
+    w.crew_items(mut away, false)
+    assert(away.len() == 2)
+    let there: Vec<Item> = []
+    w.game.screen = SPRAY
+    w.crew_items(mut there, false)
+    assert(there.len() == 5)
+}
