@@ -313,3 +313,35 @@ test "a pedal pressed while the picking key is still down is not ignored" {
     }
     assert(w.game.engine.v > 0.5)
 }
+
+/// A 667 by 375 screen with fingers at these places; a negative `x` is no finger.
+fn fingers(ax: f32, bx: f32) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.016
+    raw[1] = 667.0
+    raw[2] = 375.0
+    let n: u32 = 0
+    for x in [ax, bx] {
+        if x >= 0.0 {
+            raw[(15 + n * 3).to_u64()] = n.to_f32() + 1.0
+            raw[(16 + n * 3).to_u64()] = x
+            raw[(17 + n * 3).to_u64()] = 150.0
+            n += 1
+        }
+    }
+    raw[14] = n.to_f32()
+    simkit.read_input(raw)
+}
+
+test "lifting one of two fingers does not swing the ladder" {
+    let w = world_new(3)
+    w.game.stage = 2
+    w.game.load(0)
+    w.game.raise()
+    w.update(fingers(200.0, -1.0))
+    w.update(fingers(200.0, 450.0))
+    let slew = w.game.aim.slew
+    w.update(fingers(450.0, -1.0))
+    assert(w.game.screen == SPRAY)
+    assert(std.f32.abs(simkit.wrap_angle(w.game.aim.slew - slew)) < 0.001)
+}
