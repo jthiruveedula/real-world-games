@@ -27,6 +27,10 @@ pub struct World {
     /// The stage 3 lever stays where it is put; the wheel springs back.
     lever: f32
     wheel: f32
+    /// The level picker was up and a finger is still down: it must not work the wheel or lever.
+    modal: bool
+    /// A free finger was down last frame.
+    finger: bool
     cam_yaw: f32
     cam_back: f32
     cam_up: f32
@@ -49,6 +53,8 @@ pub struct World {
     wet: f32
     /// Triangles sent to the screen and shadow map last frame.
     drawn: u64
+    /// Gentle vibrations for knocks and jobs done.
+    buzz: simkit.Haptics
 }
 
 pub fn world_new() -> World {
@@ -61,7 +67,7 @@ pub fn world_new() -> World {
     }
     let boat = game.boat
     let ship = game.ship
-    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0 }
+    let w = World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: move game, old_boat: boat, old_ship: ship, steps: simkit.steps_new(DT), mix: simkit.mixer_new(move sound_loop_list()), down: 0, picker: false, age_held: 0.0, lever: 0.0, wheel: 0.0, modal: false, finger: false, cam_yaw: boat.yaw, cam_back: 28.0, cam_up: 13.0, cam_eye: simkit.v3(0.0, 40.0, -160.0), cam_target: simkit.v3(boat.x, 0.0, boat.z), close: false, time: 0.0, wake: move wake, wake_z: move wake_z, wake_wait: 0.0, aim: simkit.v3(0.0, 0.0, 0.0), aim_left: 0.0, gull_wait: 9.0, short: false, wet: 0.0, drawn: 0, buzz: simkit.haptics_new() }
     w.aim_camera(0.0, true)
     w
 }
@@ -134,10 +140,16 @@ fn World.choose(mut w: World, stage: u32) {
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let dt = simkit.clampf(inp.dt, 0.0, simkit.MAX_STEP)
     w.time += dt
+    w.buzz.tick(dt)
     w.short = inp.height < 500.0 && inp.width > inp.height
     let all = w.pads(inp.width, inp.height)
     let touch = simkit.read_pads(all, inp, w.down)
     w.down = touch.down
+    if w.picker {
+        w.modal = true
+    } else if inp.px.len() == 0 {
+        w.modal = false
+    }
     let horn = false
     let picked: u32 = 0
     if (touch.held & (1 << PAD_AGE)) != 0 {
@@ -179,6 +191,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     if picked > 0 {
         w.picker = false
         w.game.pick_level(picked)
+        w.lever = 0.0
         w.jump()
     }
     for code in inp.codes {
@@ -193,9 +206,12 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     }
 
     let c = w.command(inp, touch.free)
-    if touch.free != simkit.NO_POINTER && (touch.pressed & 1) == 0 && w.tapped_boat(inp, touch.free) {
+    // One toot for each press, however long the finger stays.
+    let finger = touch.free != simkit.NO_POINTER
+    if finger && !w.finger && !w.modal && w.tapped_boat(inp, touch.free) {
         horn = true
     }
+    w.finger = finger
     if w.picker {
         c = no_cmd()
     }
@@ -213,6 +229,10 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             w.game.step(c)
             w.trail()
         }
+    }
+    // A lever left ahead must not drive her off from the berth.
+    if w.game.phase == CHEER {
+        w.lever = 0.0
     }
     w.wet = simkit.wetness(w.wet, w.showery(), dt)
     w.aim_left = std.f32.max(w.aim_left - dt, 0.0)
@@ -250,7 +270,7 @@ fn World.jump(mut w: World) {
 
 /// True when a press landed on the tug: it toots back.
 fn World.tapped_boat(w: World, inp: simkit.Input, at: u64) -> bool {
-    if w.down != 0 || w.aim_left > 0.0 && w.game.stage != 1 {
+    if w.down != 0 {
         return false
     }
     let cam = w.camera()
@@ -270,7 +290,7 @@ fn World.command(mut w: World, inp: simkit.Input, free: u64) -> Cmd {
     let keys = inp.keys
     c.any = free != simkit.NO_POINTER || keys.throttle || keys.left || keys.right || keys.back || w.down != 0
     let turning: f32 = 0.0
-    if w.game.stage == 3 {
+    if w.game.stage == 3 && !w.modal {
         for i in 0..inp.px.len() {
             if on_wheel(inp.px[i], inp.py[i], inp.width, inp.height) {
                 turning = wheel_from(inp.px[i], inp.width, inp.height)
@@ -421,10 +441,24 @@ fn World.sound(mut w: World, inp: simkit.Input, horn: bool) {
     if gull {
         w.gull_wait = 11.0 + 6.0 * std.f32.sin(w.time)
     }
+    // Felt as well as heard: a tap for your own toot, a knock on the fenders, a clunk as the
+    // line catches, three little pulses on arriving.
+    if horn || (ev & EV_DUCK) != 0 {
+        w.buzz.tap()
+    }
+    if (ev & EV_BOING) != 0 {
+        w.buzz.bump()
+    }
+    if (ev & EV_HOOK) != 0 {
+        w.buzz.thud()
+    }
+    if (ev & (EV_BELL | EV_HOORAY)) != 0 {
+        w.buzz.success()
+    }
     w.mix.shot(SOUND_HORN, horn || (ev & EV_HORN) != 0)
     w.mix.shot(SOUND_BELL, (ev & EV_BELL) != 0)
     w.mix.shot(SOUND_BOING, (ev & EV_BOING) != 0)
-    w.mix.shot(SOUND_JINGLE, (ev & (EV_JINGLE | EV_HOOK)) != 0)
+    w.mix.shot(SOUND_JINGLE, (ev & (EV_JINGLE | EV_HOOK | EV_DUCK)) != 0)
     w.mix.shot(SOUND_GULL, gull || (ev & EV_GULL) != 0)
     w.mix.shot(SOUND_HOORAY, (ev & EV_HOORAY) != 0)
 }

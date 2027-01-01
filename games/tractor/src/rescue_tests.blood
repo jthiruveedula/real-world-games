@@ -275,3 +275,60 @@ test "ploughed soil is softer than the lane and a lowered plough drags in play" 
     f.plot(0, 3, -10.0, 10.0, PLOUGHED)
     assert(ground_under(p2(cell_x(1), 0.0), f, 1, false).soft > ground_under(p2(BARN_X, 0.0), f, 1, false).soft)
 }
+
+test "the chick finishes a muddled job, level 2" {
+    assert(muddle(2))
+}
+
+test "the chick finishes a muddled job, level 4" {
+    assert(muddle(4))
+}
+
+test "the chick finishes a muddled job, level 6" {
+    assert(muddle(6))
+}
+
+test "the chick finishes a muddled job, level 8" {
+    assert(muddle(8))
+}
+
+/// A young driver mashes buttons and swaps helpers; the chick must still be able to finish.
+fn muddle(level: u32) -> bool needs { std.test.Asserts } {
+    for seed in 0..4 {
+        let g = game_new(HORSE, level, 1)
+        let r: u32 = seed.to_u32() * 977 + level * 131 + 7
+        for k in 0..60 {
+            r = (r * 75 + 74) % 65537
+            g.stage = if r % 5 == 0 { DOG } else { HORSE }
+            if g.stage == DOG {
+                g.lowered = field_phase(g.phase)
+            }
+            let i = intent_none()
+            i.held = true
+            i.go = if (r / 7) % 3 == 0 { -1.0 } else { 1.0 }
+            i.steer = ((r / 31) % 3).to_f32() - 1.0
+            i.tool = (r / 101) % 4 == 0
+            for _ in 0..240 {
+                if g.phase == PH_DONE {
+                    break
+                }
+                g.tick(i)
+                i.tool = false
+            }
+        }
+        g.stage = CHICK
+        g.lowered = field_phase(g.phase)
+        let i = intent_none()
+        i.wake = true
+        let t: f32 = 0.0
+        while g.phase != PH_DONE && t < 900.0 {
+            g.tick(i)
+            t += TICK
+        }
+        if g.phase != PH_DONE {
+            std.test.assert_eq("lv ${level} seed ${seed} phase ${g.phase} x ${g.truck.x} z ${g.truck.z} yaw ${g.truck.yaw} jack ${g.truck.jack()} tow ${g.help.towing} awake ${g.awake} silo ${g.silo}", "none", "stuck")
+            return false
+        }
+    }
+    true
+}
