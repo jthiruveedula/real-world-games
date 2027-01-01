@@ -167,6 +167,22 @@ fn World.nudge_mark(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.In
     }
 }
 
+/// Green to go and red to stop, for those who cannot read the word on the button.
+pub fn pad_colour(id: u32) -> simkit.V3 {
+    if id == PAD_GO { simkit.v3(0.05, 0.55, 0.12) } else if id == PAD_STOP { simkit.v3(0.75, 0.05, 0.04) } else { simkit.v3(0.0, 0.0, 0.0) }
+}
+
+/// A held button keeps the orange every game lights it with.
+fn World.pad_colours(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    for b in simkit.pad_layout(w.pads(), inp.width, inp.height) {
+        let c = pad_colour(b.id)
+        if c.len() > 0.0 && (w.down & (1 << b.id)) == 0 {
+            d.vec4(mut out, simkit.U_TINT, c.x, c.y, c.z, 0.8)
+            simkit.mark(mut d, mut out, inp, MESH_DISC, b.x, b.y, b.r * 0.86, 0.0)
+        }
+    }
+}
+
 /// People, animals, birds and balloons.
 fn World.life(mut w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     let t: f32 = if calm { 0.0 } else { w.time }
@@ -350,5 +366,6 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     }
     w.nudge_mark(mut d, mut out, inp)
     simkit.draw_pads(mut d, mut out, inp, w.pads(), w.down, MESH_DISC)
+    w.pad_colours(mut d, mut out, inp)
     d.end(mut out)
 }

@@ -313,6 +313,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let toot = pressed(touch.pressed, PAD_HORN)
     if toot {
         w.toot_at = w.time
+        w.whistle_steam(if inp.calm { 2 } else { 6 })
     }
 
     if !w.menu {
@@ -409,6 +410,18 @@ fn World.smoke(mut w: World, dt: f32, calm: bool) {
         let at = car_pose(c.path, c.s, 0.0)
         let top = at.centre.add(at.fwd.scale(2.75)).add(at.up.scale(4.1))
         w.puffs[w.next_puff] = Puff { x: top.x, y: top.y, z: top.z, age: 0.0, life: 2.6 }
+        w.next_puff = (w.next_puff + 1) % PUFFS
+    }
+}
+
+/// A ring of white steam from the whistle, so a toot is seen as well as heard.
+fn World.whistle_steam(mut w: World, count: u64) {
+    let c = w.play.sim.cars[0]
+    let at = car_pose(c.path, c.s, 0.0)
+    let top = at.centre.add(at.fwd.scale(0.4)).add(at.up.scale(3.8))
+    for i in 0..count {
+        let turn = simkit.PI * 2.0 * i.to_f32() / count.to_f32()
+        w.puffs[w.next_puff] = Puff { x: top.x + 0.9 * std.f32.cos(turn), y: top.y, z: top.z + 0.9 * std.f32.sin(turn), age: 0.15, life: 1.6 }
         w.next_puff = (w.next_puff + 1) % PUFFS
     }
 }

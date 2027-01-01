@@ -56,6 +56,9 @@ following the guide still finishes the trip.
 For a child who cannot read the hint yet, four seconds of nothing makes the
 button to press next glow (`World.nudge`). Any touch or key puts it out.
 
+The Go button is green and Stop is red, for children who cannot read yet. A toot
+also puffs a ring of steam from the engine, so it is seen as well as heard.
+
 ## Build and test
 
     ./build.sh train

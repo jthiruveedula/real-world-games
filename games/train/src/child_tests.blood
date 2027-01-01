@@ -136,3 +136,28 @@ test "the helper button does the glowing job" {
     key_frames(mut w, 72, 1)
     assert(w.play.sim.pts.p1 != before)
 }
+
+fn puffs_alive(w: World) -> u64 {
+    let n: u64 = 0
+    for p in w.puffs {
+        if p.age < p.life {
+            n += 1
+        }
+    }
+    n
+}
+
+test "a toot is seen as a ring of steam" {
+    let w = world_new(3)
+    let before = puffs_alive(w)
+    tap_key(mut w, 72)
+    assert(puffs_alive(w) == before)
+    tap_key(mut w, 32)
+    assert(puffs_alive(w) >= before + 6)
+}
+
+test "Go is green and Stop is red" {
+    assert(pad_colour(PAD_GO).y > pad_colour(PAD_GO).x)
+    assert(pad_colour(PAD_STOP).x > pad_colour(PAD_STOP).y)
+    assert(pad_colour(PAD_HORN).len() == 0.0)
+}
