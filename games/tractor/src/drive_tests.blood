@@ -281,15 +281,18 @@ test "the horn buzzes once and a parked tractor never does" {
     raw[1] = 375.0
     raw[2] = 667.0
     for _ in 0..120 {
-        w.update(simkit.read_input(raw))
+        let inp = simkit.read_input(raw)
+        w.update(mut inp)
         assert(w.buzz.drain(mut out) == 0)
     }
     // H, the horn's key.
     raw[4] = 1.0
     raw[5] = 72.0
-    w.update(simkit.read_input(raw))
+    let inp = simkit.read_input(raw)
+        w.update(mut inp)
     assert(w.buzz.drain(mut out) == 1 && out[0] == 12.0)
-    w.update(simkit.read_input(raw))
+    let inp = simkit.read_input(raw)
+        w.update(mut inp)
     assert(w.buzz.drain(mut out) == 0)
 }
 

@@ -2,10 +2,6 @@ namespace tractor
 
 // Buttons, the menu tiles and the words on screen.
 
-pub const B_LEFT: u32 = 0
-pub const B_RIGHT: u32 = 1
-pub const B_BACK: u32 = 2
-pub const B_GO: u32 = 3
 pub const B_TOOL: u32 = 4
 pub const B_VIEW: u32 = 5
 pub const B_MENU: u32 = 6
@@ -34,12 +30,8 @@ pub fn pads_for(screen: u32, stage: u32, done: bool) -> Vec<simkit.Pad> {
         return all
     }
     all.push(simkit.pad(B_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
-    all.push(simkit.pad(B_LEFT, "Left", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(B_RIGHT, "Right", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(B_GO, "Go", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(B_BACK, "Back", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
     if stage == HORSE {
-        all.push(simkit.pad(B_TOOL, "Tool", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 69))
+        all.push(simkit.pad(B_TOOL, "Tool", simkit.PAD_TOP_RIGHT, simkit.PAD_MEDIUM, false, 69))
     }
     all
 }
@@ -151,7 +143,7 @@ pub fn words(screen: u32, g: Game, touch: bool) -> str {
     }
     let stuck = g.stuck()
     if stuck != STUCK_NO {
-        out.push(if stuck == STUCK_BACK { "Stuck?\nPress Back" } else if stuck == STUCK_GO { "Stuck?\nPress Go" } else if stuck == STUCK_TOW { "Backing you out\nHold on" } else { "Stuck?\nKeep holding: help is coming" })
+        out.push(if stuck == STUCK_BACK { "Stuck?\nHold Brake to go back" } else if stuck == STUCK_GO { "Stuck?\nPress Go" } else if stuck == STUCK_TOW { "Backing you out\nHold on" } else { "Stuck?\nKeep holding: help is coming" })
         return out
     }
     if g.phase == PH_PLOUGH || g.phase == PH_SOW || g.phase == PH_HARVEST {
@@ -168,10 +160,30 @@ pub fn words(screen: u32, g: Game, touch: bool) -> str {
     } else if g.phase == PH_BARN_GO {
         out.push("Home to the barn\nStop in front of the doors")
     } else {
-        out.push("Back the trailer in\nPress Back, gently")
+        out.push("Back the trailer in\nHold Brake, gently")
     }
     if !touch && g.phase != PH_GROW {
         out.push("\nArrows drive")
+    }
+    out
+}
+
+/// The kit calls its handbrake Drift; on a farm it is Stop.
+pub fn farm_labels(text: str) -> str {
+    let out = ""
+    let word = ""
+    for c in text.chars() {
+        if c == '\t' || c == '\n' {
+            if word == "Drift" {
+                out.push("Stop")
+            } else {
+                out.push(word)
+            }
+            out.push_char(c)
+            word = ""
+        } else {
+            word.push_char(c)
+        }
     }
     out
 }
