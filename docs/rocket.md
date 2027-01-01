@@ -26,15 +26,22 @@ Finished levels and the Steady switch are kept between visits.
 
 ## Controls
 
-| Touch | Keys | Does |
-| --- | --- | --- |
-| GO (hold) | Up or W | engine |
-| Left, Right | Left, Right or A, D | tilt |
-| middle button, only when useful | Space | Launch, Legs, Drop, Let go, Next |
-| Menu | P | choose a level |
-|  | R | start the level again |
+| Touch | Keys | Controller | Does |
+| --- | --- | --- | --- |
+| GO (hold) | Up or W | right trigger | engine (Space also fires it when there is no action) |
+| Left, Right | Left, Right or A, D | stick or D-pad | tilt |
+| middle button, only when useful | Space | A | Launch, Legs, Drop, Let go, Next |
+| Menu (two taps in flight) | Escape or P | B | choose a level |
+|  | R |  | start the level again |
 
-Steady is on by default and holds the rocket upright when nobody tilts it.
+In the menu the arrows move the choice and Space starts it. A tilt also starts a
+level that begins in the air. Buttons light while their keys are held, and side
+jets puff and sound as a tilt begins. The button to press now has a yellow halo,
+and yellow dots lead to a target that is out of sight.
+
+A key or finger already down when the screen changes is ignored until lifted.
+Turning Steady off takes two taps. Steady is on by default and holds the rocket
+upright when nobody tilts it.
 
 ## What is real and what is not
 
@@ -50,17 +57,17 @@ The launch counts 3, 2, 1. It is a countdown to watch, not a time limit;
 
 ## Size and cost
 
-127.3 KB of the 300 KB budget. In the scripted flights of all eight levels the
-draw list peaks at about 2,500 floats and 1,800 triangles are drawn in a frame.
-One screen pass, no shadows or post-processing.
+153 KB of the 300 KB budget. In the scripted flights of all eight levels the draw
+list peaks at about 4,900 floats and 12,700 triangles are drawn in a frame. One
+screen pass, no shadows or post-processing.
 
 ## Not proven
 
-- Not tried on a real phone or tablet, nor in Safari or Firefox.
+- Not tried on a real phone or tablet. The last browser round was WebKit only:
+  Chromium-based browsers, including Silk, and Firefox were not tested in it.
+- Players were simulated by scripts, not people. No child has played it.
 - Sound has not been listened to by a person (sample peaks are 0.8 or lower and the
   two loops join without a jump, measured); haptics have not been felt.
-- Not play-tested with a child. Someone who flies past a star has to let go of GO
-  to come back down, and nothing says so.
 - The page's sound button sits over the top left and is placed by the shared page,
   so the game lays its buttons out around it.
 
@@ -69,5 +76,7 @@ One screen pass, no shadows or post-processing.
     blood load . && blood test rocket
     ./build.sh rocket && node --test tests/rocket.test.mjs
 
-The Blood tests cover the physics and each level's win and fail rules. The Node
-test flies all eight levels with only keys and taps, then restores the progress.
+The Blood tests cover the physics, each level's win and fail rules and the button
+layout. The Node tests fly all eight levels with only keys and taps, restore the
+progress, and check that keys and on-screen buttons give the same flight tick for
+tick with Steady on and off.

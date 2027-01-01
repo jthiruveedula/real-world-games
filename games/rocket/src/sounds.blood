@@ -11,11 +11,12 @@ pub const SOUND_CLUNK: u32 = 4
 pub const SOUND_CHIME: u32 = 5
 pub const SOUND_BOING: u32 = 6
 pub const SOUND_PING: u32 = 7
-pub const SOUNDS: u32 = 8
+pub const SOUND_JET: u32 = 8
+pub const SOUNDS: u32 = 9
 
 /// True for a voice that loops; a false one plays from the top each time it is started.
 pub fn sound_loop_list() -> Vec<bool> {
-    let loops: Vec<bool> = [true, true, false, false, false, false, false, false]
+    let loops: Vec<bool> = [true, true, false, false, false, false, false, false, false]
     loops
 }
 
@@ -58,6 +59,18 @@ fn clunk() -> Vec<f32> {
         let knock = (simkit.wave(140.0, t) + 0.6 * simkit.wave(233.0, t)) * std.f32.exp(-t * 11.0)
         let tick = if t > 0.14 { (simkit.wave(390.0, t) + 0.4 * simkit.wave(610.0, t)) * std.f32.exp(-(t - 0.14) * 24.0) } else { 0.0 }
         v.push((knock + tick * 0.5) * swell(t, 0.0, 0.6))
+    }
+    simkit.normalise(mut v)
+    v
+}
+
+/// A puff of gas from a side jet.
+fn jet() -> Vec<f32> {
+    let air = simkit.hiss(0.3, 0.5, 0.06, 37)
+    let v: Vec<f32> = []
+    for i in 0..air.len() {
+        let t = simkit.time_of(i)
+        v.push((air[i] + 0.25 * simkit.wave(520.0, t)) * std.f32.exp(-t * 9.0) * swell(t, 0.0, 0.3))
     }
     simkit.normalise(mut v)
     v
@@ -117,6 +130,7 @@ pub fn sound(id: u32) -> Vec<f32> {
         4 => clunk(),
         5 => chime(),
         6 => boing(),
-        _ => ping(),
+        7 => ping(),
+        _ => jet(),
     }
 }

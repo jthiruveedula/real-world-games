@@ -43,7 +43,7 @@ pub fn export_mesh(h: u64, id: u32, mut out: [f32]) -> u32 {
 pub fn export_frame(h: u64, raw: [f32], mut out: [f32]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
     let inp = simkit.read_input(raw)
-    w.update(inp)
+    w.update(mut inp)
     let n = w.render(inp, mut out)
     std.hot.box_put(h, move w)
     n
