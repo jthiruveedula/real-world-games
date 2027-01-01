@@ -82,10 +82,48 @@ test "the finish shot ends by itself and restarting ends it too, with no second 
     assert(!again.shot.playing())
 }
 
+/// A frame from a phone held upright.
+fn tall_frame(up: bool) -> simkit.Input {
+    let inp = idle_frame(0.016, up, false)
+    inp.width = 375.0
+    inp.height = 667.0
+    inp
+}
+
+test "on a tall screen the finish shot has the whole car in the picture while it is alongside" {
+    let w = world_new(3)
+    w.shot.spend()
+    w.place(w.gate_s[GATES - 1] + 1.0)
+    w.state = RACE_RUN
+    w.gate = GATES - 1
+    w.update(tall_frame(true))
+    for i in 0..97 {
+        let inp = tall_frame(false)
+        w.update(inp)
+        // Before this the camera is still swinging out, and after it it is on the way home.
+        if i < 65 { continue }
+        let at = w.shown()
+        let aspect = simkit.aspect_of(inp)
+        let cam = w.shot.camera(w.camera(inp, at))
+        let vp = simkit.view_proj(cam, simkit.view_fovy(cam.fov, aspect), aspect)
+        let axes = axes_of(at.yaw, at.pitch, at.roll)
+        let none = simkit.v3(0.0, 0.0, 0.0)
+        for x in [-0.93f32, 0.93] {
+            for y in [-0.48f32, 1.0] {
+                for z in [-2.02f32, 2.05] {
+                    let corner = simkit.v3(at.x, at.y, at.z).add(axes.left.scale(x)).add(axes.up.scale(y)).add(axes.ahead.scale(z))
+                    let seen = vp.mul(simkit.m4_basis(none, none, none, corner))
+                    assert(std.f32.abs(seen.d0) < seen.d3 && std.f32.abs(seen.d1) < seen.d3)
+                }
+            }
+        }
+    }
+}
+
 /// Plays the shot out, and holds every frame of it to clear air around the body.
-fn stays_clear(mut w: World) {
+fn stays_clear(mut w: World, tall: bool) {
     for _ in 0..240 {
-        let inp = idle_frame(0.016, false, false)
+        let inp = if tall { tall_frame(false) } else { idle_frame(0.016, false, false) }
         w.update(inp)
         if w.shot.playing() {
             let at = w.shown()
@@ -99,9 +137,18 @@ fn stays_clear(mut w: World) {
 
 test "neither shot passes close by the body on its way home" {
     let grid = world_new(3)
-    stays_clear(mut grid)
+    stays_clear(mut grid, false)
     let line = at_the_line()
-    stays_clear(mut line)
+    stays_clear(mut line, false)
+    // The tall path is worked out on the frame that crosses the line.
+    let upright = world_new(3)
+    upright.shot.spend()
+    upright.place(upright.gate_s[GATES - 1] + 1.0)
+    upright.state = RACE_RUN
+    upright.gate = GATES - 1
+    upright.update(tall_frame(true))
+    assert(upright.shot.playing())
+    stays_clear(mut upright, true)
 }
 
 test "from the driver's seat the finish has no shot" {

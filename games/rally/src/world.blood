@@ -634,11 +634,14 @@ fn World.opening_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
 }
 
 /// Out alongside the car, on toward its nose, and home. The front point stays just ahead of the
-/// doors, so the run home goes past the body and not over the roof.
+/// doors, so the run home goes past the body and not over the roof. A tall screen is narrow, so
+/// it stands further back to keep the whole car in.
 fn World.finish_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
     let side = w.open_side()
-    let flank = w.viewpoint(inp, -1.0, 4.6 * side, 1.1)
-    let front = w.viewpoint(inp, 1.8, 4.8 * side, 0.9)
+    let aspect = simkit.aspect_of(inp)
+    let back = if aspect < 1.0 { 0.8 / simkit.clampf(aspect, 0.46, 0.6) } else { 1.0 }
+    let flank = w.viewpoint(inp, -1.0 * back, 4.6 * side * back, 1.1)
+    let front = w.viewpoint(inp, 1.8 * back, 4.8 * side * back, 0.9)
     [simkit.live_point(), flank, front, simkit.live_point()]
 }
 
