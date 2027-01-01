@@ -1,0 +1,159 @@
+namespace rocket
+
+// Words for the top of the screen, and the flat things drawn over the picture: gauges,
+// progress and the buttons.
+
+fn line(mut s: str, text: str) {
+    s.push(text)
+    s.push("\n")
+}
+
+fn whole(x: f32) -> u32 { x.to_u32_sat() }
+
+/// What to do right now, in a few words.
+fn Game.hint(g: Game) -> str {
+    if g.phase == COUNT { return "Here we go..." }
+    if g.phase == BOUNCE { return "Boing! Try again" }
+    if g.phase == WIN { return if g.level + 1 == LEVELS { "You did it all! Great flying!" } else { "Hooray! Press Next" } }
+    if g.phase == READY { return if g.from_pad() { "Press Launch" } else { "Hold GO to start" } }
+    if g.missed && g.r.ground { return "So close! Hop onto the pad" }
+    if g.released > 0.0 { return "The satellite is free!" }
+    if g.done_goal {
+        if g.level == L_WIND { return "Hold GO. Tilt into the wind" }
+        if g.level == L_SHIP { return "Hold GO. Steer to the ship" }
+        if g.level == L_PAD { return "Hold GO. Steer to the pad" }
+        return "Now hold GO to land softly"
+    }
+    match g.level {
+        0 => "Hold GO to climb to the star",
+        1 => "Tap GO to stay in the ring",
+        3 => "Steer into the stars",
+        4 => if g.dropped { "Keep going to space!" } else if g.r.y >= DROP_FROM { "Empty stage: press Drop" } else { "Hold GO to climb" },
+        5 => if g.action() == "Let go" { "Fast enough! Press Let go" } else if g.r.y < ORBIT_HEIGHT { "Hold GO to climb" } else { "Hold GO and Right" },
+        _ => "Hold GO",
+    }
+}
+
+/// Height and speed, or the count, or stars caught.
+fn Game.gauge_words(g: Game) -> str {
+    if g.phase == COUNT {
+        let left = 3 - std.num.min(whole(g.clock), 2)
+        return "$left"
+    }
+    let high = whole(std.f32.max(g.r.y - PAD_TOP, 0.0))
+    if g.level == L_SATELLITE {
+        let fast = whole(std.f32.min(std.f32.abs(g.r.vx) / ORBIT_ENOUGH, 1.0) * 100.0)
+        return "Height $high m · Speed for orbit $fast%"
+    }
+    let (floor, floor_vy, _) = g.under()
+    if g.phase == FLY && g.done_goal && g.r.vy - floor_vy < -0.5 {
+        let speed = whole(floor_vy - g.r.vy)
+        let word = if g.r.vy - floor_vy >= -6.5 { "gentle" } else { "too fast" }
+        return "Height $high m · Down $speed m/s, $word"
+    }
+    "Height $high m"
+}
+
+pub fn World.words(w: World, touch: bool) -> str {
+    let g = w.g
+    let s = ""
+    if g.phase == MENU {
+        line(mut s, "Rocket Day")
+        line(mut s, "Pick a flight")
+        if !touch { line(mut s, "Arrows choose · Space starts") }
+        return s
+    }
+    let n = g.level + 1
+    let goal = level_goal(g.level)
+    line(mut s, "$n. $goal")
+    let hint = g.hint()
+    line(mut s, hint)
+    let gauge = g.gauge_words()
+    line(mut s, gauge)
+    if !touch { line(mut s, "Up GO · Left/Right tilt · Space act") }
+    s
+}
+
+/// Button names; in the menu, the level discs' names.
+pub fn World.labels(w: World, width: f32, height: f32) -> str {
+    if w.g.phase != MENU { return simkit.label_lines(pads(w.g.action()), width, height) }
+    let spots = menu_spots(width, height)
+    let s = ""
+    for i in 0..spots.len() {
+        let name = if i.to_u32() == LEVELS {
+            if w.g.assist { "Steady ON" } else { "Steady OFF" }
+        } else {
+            level_name(i.to_u32())
+        }
+        let x = spots[i].x
+        let y = spots[i].y
+        let r = spots[i].r
+        s.push("$x\t$y\t$r\t$name\n")
+    }
+    s
+}
+
+/// A flat box from its left, top, width and height in screen points.
+fn bar(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, wide: f32, high: f32, r: f32, g: f32, b: f32, a: f32) {
+    d.vec4(mut out, simkit.U_TINT, r, g, b, a)
+    d.vec4(mut out, simkit.U_HUD, (x + wide * 0.5) / inp.width * 2.0 - 1.0, 1.0 - (y + high * 0.5) / inp.height * 2.0, wide / inp.width, high / inp.height)
+    d.float(mut out, simkit.U_ROT, 0.0)
+    d.mesh(mut out, M_QUAD)
+}
+
+fn disc(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, radius: f32, r: f32, g: f32, b: f32, a: f32) {
+    d.vec4(mut out, simkit.U_TINT, r, g, b, a)
+    simkit.mark(mut d, mut out, inp, M_DISC, x, y, radius, 0.0)
+}
+
+/// An upright gauge: `part` full from the bottom.
+fn gauge(mut d: simkit.Draw, mut out: [f32], inp: simkit.Input, x: f32, y: f32, high: f32, part: f32, r: f32, g: f32, b: f32) {
+    let full = simkit.clampf(part, 0.0, 1.0) * high
+    bar(mut d, mut out, inp, x - 2.0, y - 2.0, 14.0, high + 4.0, 0.06, 0.08, 0.16, 0.55)
+    bar(mut d, mut out, inp, x, y + high - full, 10.0, full, r, g, b, 0.95)
+}
+
+pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    let g = w.g
+    if g.phase == MENU {
+        let spots = menu_spots(inp.width, inp.height)
+        bar(mut d, mut out, inp, 0.0, 0.0, inp.width, inp.height, 0.03, 0.06, 0.16, 0.45)
+        for i in 0..spots.len() {
+            let k = i.to_u32()
+            let s = spots[i]
+            let done = k < LEVELS && (g.finished & (1 << k)) != 0
+            if k == w.picked && !inp.touch { disc(mut d, mut out, inp, s.x, s.y, s.r + 5.0, 1.0, 1.0, 1.0, 0.95) }
+            if done {
+                disc(mut d, mut out, inp, s.x, s.y, s.r, 0.12, 0.62, 0.32, 0.95)
+                disc(mut d, mut out, inp, s.x + s.r * 0.72, s.y - s.r * 0.72, s.r * 0.26, 1.0, 0.84, 0.12, 1.0)
+            } else if k == LEVELS {
+                if g.assist { disc(mut d, mut out, inp, s.x, s.y, s.r, 0.12, 0.62, 0.32, 0.95) } else { disc(mut d, mut out, inp, s.x, s.y, s.r, 0.35, 0.36, 0.42, 0.95) }
+            } else {
+                disc(mut d, mut out, inp, s.x, s.y, s.r, 0.84, 0.30, 0.12, 0.95)
+            }
+        }
+        return
+    }
+    // Fuel and height, down the left edge.
+    let high = simkit.clampf(inp.height * 0.24, 70.0, 180.0)
+    let top = simkit.clampf(inp.height * 0.26, 100.0, 220.0)
+    gauge(mut d, mut out, inp, 10.0, top, high, g.r.fuel, 1.0, 0.62, 0.10)
+    let reach: f32 = if g.level == L_SATELLITE { ORBIT_HEIGHT + 100.0 } else if g.level == L_STAGES { STAGE_GOAL } else { 240.0 }
+    gauge(mut d, mut out, inp, 30.0, top, high, g.r.y / reach, 0.35, 0.80, 1.0)
+    let (floor, floor_vy, _) = g.under()
+    // A big green or red lamp while coming down: is this gentle enough?
+    if g.phase == FLY && g.done_goal && !g.r.ground && g.r.y - floor < 80.0 {
+        let soft = g.r.vy - floor_vy >= -6.5 && std.f32.abs(g.r.th) < 0.22 && std.f32.abs(g.r.vx) <= 4.5
+        if soft { disc(mut d, mut out, inp, 24.0, top + high + 26.0, 14.0, 0.15, 0.85, 0.30, 0.95) } else { disc(mut d, mut out, inp, 24.0, top + high + 26.0, 14.0, 0.95, 0.22, 0.15, 0.95) }
+    }
+    // Progress bars for the goals that fill up.
+    if g.phase == FLY && g.level == L_HOVER && !g.done_goal {
+        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5, 10.0, 0.06, 0.08, 0.16, 0.55)
+        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5 * g.hover / HOVER_SECONDS, 10.0, 1.0, 0.86, 0.20, 0.95)
+    }
+    if g.phase == FLY && g.level == L_SATELLITE && g.released == 0.0 {
+        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5, 10.0, 0.06, 0.08, 0.16, 0.55)
+        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5 * simkit.clampf(std.f32.abs(g.r.vx) / ORBIT_ENOUGH, 0.0, 1.0), 10.0, 0.40, 1.0, 0.55, 0.95)
+    }
+    simkit.draw_pads(mut d, mut out, inp, pads(g.action()), w.down, M_DISC)
+}

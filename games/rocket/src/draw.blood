@@ -1,0 +1,209 @@
+namespace rocket
+
+// The picture: solid things, then the sky behind them, then soft things in front, then the buttons.
+
+
+/// A turn in the picture plane (positive leans right), with sizes along each axis.
+pub fn place(x: f32, y: f32, z: f32, th: f32, sx: f32, sy: f32, sz: f32) -> simkit.M4 {
+    let s = std.f32.sin(th)
+    let c = std.f32.cos(th)
+    simkit.m4_basis(v(c * sx, -s * sx, 0.0), v(s * sy, c * sy, 0.0), v(0.0, 0.0, sz), v(x, y, z))
+}
+
+/// A point `along` up the rocket's axis and `aside` to its right.
+fn on(x: f32, y: f32, th: f32, aside: f32, along: f32) -> (f32, f32) {
+    let s = std.f32.sin(th)
+    let c = std.f32.cos(th)
+    (x + c * aside + s * along, y - s * aside + c * along)
+}
+
+fn put(mut d: simkit.Draw, mut out: [f32], m: simkit.M4, mesh: u32) {
+    d.matrix(mut out, simkit.U_MODEL, m)
+    d.mesh(mut out, mesh)
+}
+
+fn still(mut d: simkit.Draw, mut out: [f32], x: f32, y: f32, z: f32, mesh: u32) {
+    put(mut d, mut out, place(x, y, z, 0.0, 1.0, 1.0, 1.0), mesh)
+}
+
+/// A soft round patch. Colour goes in as four numbers, so it may be see-through.
+fn patch(mut d: simkit.Draw, mut out: [f32], x: f32, y: f32, z: f32, rx: f32, ry: f32, r: f32, g: f32, b: f32, a: f32) {
+    d.vec4(mut out, simkit.U_TINT, r, g, b, a)
+    put(mut d, mut out, place(x, y, z, 0.0, rx, ry, 1.0), M_QUAD)
+}
+
+fn draw_legs(mut d: simkit.Draw, mut out: [f32], x: f32, y: f32, th: f32, out_by: f32) {
+    // Folded the legs lie along the body; out, they reach down past the engine.
+    let swing = 3.14159 - out_by * 2.62
+    for i in 0..2 {
+        let s: f32 = if i == 0 { -1.0 } else { 1.0 }
+        let (hx, hy) = on(x, y, th, s * 1.45, 3.9)
+        put(mut d, mut out, place(hx, hy, 0.4, th - s * swing, 1.0, 1.0, 1.0), M_LEG)
+    }
+}
+
+fn draw_flame(mut d: simkit.Draw, mut out: [f32], x: f32, y: f32, th: f32, thr: f32, gimbal: f32, wide: f32, flick: f32) {
+    if thr < 0.03 { return }
+    let long = (2.5 + 6.0 * thr) * flick
+    put(mut d, mut out, place(x, y, 0.3, th + gimbal * 0.28, wide * (0.7 + 0.3 * thr), long, 1.0), M_FLAME)
+}
+
+fn World.draw_rocket(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
+    let g = w.g
+    let t = w.steps.blend()
+    let x = simkit.lerpf(g.before.x, g.r.x, t)
+    let y = simkit.lerpf(g.before.y, g.r.y, t)
+    let th = simkit.lerpf(g.before.th, g.r.th, t)
+    let sx: f32 = 1.0
+    let sy: f32 = 1.0
+    let up: f32 = 0.0
+    let lean = th
+    if g.phase == BOUNCE {
+        // A comic hop: squash, spring up, wobble, settle.
+        let k = g.clock / BOUNCE_SECONDS
+        let hop = std.f32.abs(std.f32.sin(k * 3.14159 * 2.0))
+        up = hop * 7.0 * (1.0 - k)
+        sy = 0.75 + 0.3 * hop
+        sx = 1.25 - 0.3 * hop
+        lean = std.f32.sin(k * 14.0) * 0.25 * (1.0 - k)
+    }
+    let (floor, _, _) = g.under()
+    let base = std.f32.max(y, floor) + up
+    let body = place(x, base, 0.0, lean, sx, sy, sx)
+    if g.r.kind == UPPER {
+        put(mut d, mut out, body, M_UPPER)
+        draw_flame(mut d, mut out, x, base, lean, g.r.thr, g.r.gimbal, 0.8, flick)
+        return
+    }
+    put(mut d, mut out, body, M_BOOSTER)
+    if g.r.kind == HOPPER {
+        put(mut d, mut out, body, M_NOSE)
+    } else {
+        let (ux, uy) = on(x, base, lean, 0.0, 12.6)
+        put(mut d, mut out, place(ux, uy, 0.0, lean, sx, sy, sx), M_UPPER)
+    }
+    draw_legs(mut d, mut out, x, base, lean, g.legs)
+    draw_flame(mut d, mut out, x, base + 0.6, lean, g.r.thr, g.r.gimbal, 1.1, flick)
+}
+
+fn World.draw_solids(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32) {
+    let g = w.g
+    let ship = g.level == L_SHIP && g.phase != MENU
+    let low = w.cam_y - w.cam_d < 60.0
+    if !ship && low {
+        still(mut d, mut out, 0.0, 0.0, 0.0, M_ISLAND)
+        still(mut d, mut out, 0.0, 0.0, 0.0, M_PAD)
+        still(mut d, mut out, 0.0, 0.0, 0.0, M_TOWER)
+    }
+    if ship {
+        still(mut d, mut out, ship_x(g.time), ship_deck(g.time), 0.0, M_SHIP)
+    }
+    if g.level == L_WIND && g.phase != MENU {
+        still(mut d, mut out, 11.0, 0.0, 2.0, M_POLE)
+        let droop = simkit.clampf(wind_at(g.level, g.time) / 12.0, 0.0, 1.0)
+        put(mut d, mut out, place(11.2, 11.6, 2.0, 1.35 * (1.0 - droop), 7.0, 5.0, 1.0), M_SOCK)
+    }
+    w.draw_rocket(mut d, mut out, flick)
+    if g.spent.on {
+        put(mut d, mut out, place(g.spent.x, g.spent.y, -0.5, g.spent.th, 1.0, 1.0, 1.0), M_BOOSTER)
+    }
+    if g.phase == MENU { return }
+    for i in 0..star_count(g.level) {
+        if (g.stars & (1 << i)) == 0 {
+            let s = star_at(g.level, i)
+            let beat: f32 = 3.4 + (flick - 1.0) * 2.0
+            put(mut d, mut out, place(s.x, s.y, 0.0, std.f32.sin(w.shown * 1.5) * (flick - 1.0) * 3.0, beat, beat, beat), M_STAR)
+        }
+    }
+    if g.level == L_HOVER && !g.done_goal {
+        put(mut d, mut out, place(0.0, HOVER_AT, -1.0, 0.0, HOVER_BAND, HOVER_BAND, 1.0), M_HOOP)
+        let part = g.hover / HOVER_SECONDS
+        if part > 0.02 {
+            put(mut d, mut out, place(0.0, HOVER_AT, -0.8, 0.0, HOVER_BAND * 0.86 * part, HOVER_BAND * 0.86 * part, 1.0), M_HOOP)
+        }
+    }
+    if g.released > 0.0 {
+        let k = simkit.clampf(g.released / 2.0, 0.0, 1.0)
+        let sx = g.r.x + k * 9.0
+        let sy = g.r.y + 8.0 + k * 3.0
+        put(mut d, mut out, place(sx, sy, 0.0, -0.1 * k, 1.3, 1.3, 1.3), M_SATELLITE)
+        let open = simkit.clampf((g.released - 0.5) / 1.4, 0.02, 1.0)
+        put(mut d, mut out, place(sx + 1.3, sy, 0.0, 0.0, 1.3 * open, 1.3, 1.0), M_PANEL)
+        put(mut d, mut out, place(sx - 1.3, sy, 0.0, 0.0, -1.3 * open, 1.3, -1.0), M_PANEL)
+    }
+}
+
+/// Clouds to climb through: a scatter that is the same every time.
+fn World.draw_clouds(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
+    let drift: f32 = if calm { 0.0 } else { w.shown * 0.7 }
+    for i in 0..14 {
+        let k = i
+        let y = 62.0 + k.to_f32() * 15.0 + (k * 7 % 5).to_f32() * 3.0
+        if std.f32.abs(y - w.cam_y) > w.cam_d * 0.9 + 20.0 { continue }
+        let spread = ((k * 53 + 11) % 100).to_f32() - 50.0
+        let x = w.cam_x * 0.3 + std.f32.rem_euclid(spread + drift + 60.0, 120.0) - 60.0
+        // Every third one drifts in front of the rocket, thinly, to fly through.
+        let near = k % 3 == 0
+        let z: f32 = if near { 6.0 } else { -22.0 }
+        let a: f32 = if near { 0.45 } else { 0.85 }
+        patch(mut d, mut out, x, y, z, 9.0, 3.6, 1.0, 1.0, 1.0, a)
+        patch(mut d, mut out, x - 5.0, y - 1.0, z + 0.1, 5.5, 3.0, 0.96, 0.98, 1.0, a)
+        patch(mut d, mut out, x + 5.5, y - 0.6, z + 0.2, 6.5, 3.2, 0.93, 0.96, 1.0, a)
+    }
+}
+
+fn World.draw_soft(w: World, mut d: simkit.Draw, mut out: [f32], flick: f32, calm: bool) {
+    let g = w.g
+    d.state(mut out, true, false, 1, 0)
+    w.draw_clouds(mut d, mut out, calm)
+    for p in g.puffs {
+        let k = p.age / 1.4
+        let size = 1.2 + k * 3.6
+        patch(mut d, mut out, p.x, p.y, 0.8, size, size, 0.95, 0.94, 0.93, 0.75 * (1.0 - k))
+    }
+    // The engine's glow lights up the smoke.
+    if g.r.thr > 0.03 && g.phase == FLY {
+        d.state(mut out, true, false, 2, 0)
+        let (fx, fy) = on(g.r.x, g.r.y, g.r.th, 0.0, -2.0)
+        let size = (3.0 + 4.0 * g.r.thr) * flick
+        patch(mut d, mut out, fx, fy, 1.0, size, size, 1.0, 0.55, 0.15, 0.55)
+    }
+}
+
+pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let aspect = simkit.aspect_of(inp)
+    let cam = w.camera(aspect)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let flick: f32 = if inp.calm { 1.0 } else { 1.0 + 0.09 * std.f32.sin(w.shown * 37.0) + 0.05 * std.f32.sin(w.shown * 23.0) }
+    let d = simkit.draw_new()
+    d.pass(mut out, 0, inp.pixels_wide.to_u32_sat(), inp.pixels_high.to_u32_sat(), 0)
+
+    d.state(mut out, true, true, 0, 0)
+    d.program(mut out, PROG_SOLID)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    d.vec3(mut out, simkit.U_SUN, v(0.45, 0.60, 0.66))
+    w.draw_solids(mut d, mut out, flick)
+
+    let back = cam.eye.sub(cam.target).norm()
+    let right = v(0.0, 1.0, 0.0).cross(back).norm()
+    let up = back.cross(right)
+    let tan = std.f32.tan(fovy * 0.5)
+    d.state(mut out, true, false, 0, 0)
+    d.program(mut out, PROG_SKY)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    d.vec3(mut out, simkit.U_RIGHT, right.scale(tan * aspect))
+    d.vec3(mut out, simkit.U_UP, up.scale(tan))
+    d.vec3(mut out, simkit.U_FWD, back.scale(-1.0))
+    d.float(mut out, simkit.U_TIME, if inp.calm { 0.0 } else { std.f32.rem_euclid(w.shown, 600.0) })
+    d.mesh(mut out, M_QUAD)
+
+    d.program(mut out, PROG_SOFT)
+    d.matrix(mut out, simkit.U_VP, vp)
+    w.draw_soft(mut d, mut out, flick, inp.calm)
+
+    simkit.hud_begin(mut d, mut out)
+    w.draw_hud(mut d, mut out, inp)
+    d.end(mut out)
+}
