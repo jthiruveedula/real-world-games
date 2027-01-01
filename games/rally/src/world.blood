@@ -159,7 +159,7 @@ pub fn world_new(seed: u32) -> World {
     meshes.push(mark_mesh())
     meshes.push(simkit.screen_mesh())
     meshes.push(simkit.disc_mesh())
-    meshes.push(simkit.arrow_mesh())
+    meshes.push(pace_arrow())
     let centre: Vec<simkit.V3> = []
     let radius: Vec<f32> = []
     for i in 0..scene.meshes.len() {
