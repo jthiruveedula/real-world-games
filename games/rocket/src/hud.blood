@@ -69,6 +69,7 @@ pub fn World.words(w: World, touch: bool) -> str {
     if w.shot.holding() {
         line(mut s, "Rocket Day")
         line(mut s, "$n. $goal")
+        line(mut s, g.hint())
         return s
     }
     line(mut s, "$n. $goal")
