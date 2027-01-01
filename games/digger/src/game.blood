@@ -1,0 +1,413 @@
+namespace digger
+
+// One job being played: the machine, the ground, the truck, the rocks and the
+// loose grains in the air. Everything lives in pools made once.
+
+pub const TICK: f32 = 1.0 / 60.0
+
+pub const EV_SCRAPE: u32 = 1
+pub const EV_POUR: u32 = 2
+pub const EV_CLUNK: u32 = 4
+pub const EV_FULL: u32 = 8
+pub const EV_WIN: u32 = 16
+pub const EV_TRUCK: u32 = 32
+pub const EV_ROCK: u32 = 64
+pub const EV_DUMPED: u32 = 128
+
+pub const TRUCK_X: f32 = -3.9
+pub const TRUCK_Z: f32 = 0.4
+pub const GRAINS: u64 = 48
+pub const NO_ROCK: u32 = 9
+
+const POUR_RATE: i32 = 45
+const BITE: i32 = 12
+
+/// What the player is asking for this tick. Sticks run from -1 to 1.
+@derive(Copy)
+pub struct Orders {
+    sx: f32
+    sy: f32
+    dig: bool
+    /// TIP was pressed since the last tick.
+    tip: bool
+    boom: f32
+    curl: f32
+    drive: bool
+    expert: bool
+    calm: bool
+}
+
+pub fn no_orders() -> Orders { Orders { sx: 0.0, sy: 0.0, dig: false, tip: false, boom: 0.0, curl: 0.0, drive: false, expert: false, calm: false } }
+
+@derive(Copy)
+pub struct Truck {
+    /// 0 waiting to be filled, 1 driving away, 2 coming back.
+    phase: u32
+    z: f32
+    load: i32
+    rocks: u32
+}
+
+@derive(Copy)
+pub struct Rock { x: f32, z: f32, there: bool, trucked: bool }
+
+@derive(Copy)
+pub struct Grain { x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, life: f32, dust: bool }
+
+pub struct Game {
+    level: u32
+    rig: Rig
+    soil: Soil
+    truck: Truck
+    rocks: Vec<Rock>
+    held: u32
+    load: i32
+    /// Soil driven off the site.
+    hauled: i32
+    pouring: bool
+    tip_time: f32
+    time: f32
+    /// Seconds since the job was done, or -1 while it is not.
+    won: f32
+    stars: u32
+    /// Best stars for each job, two bits each.
+    best: u32
+    bumps: u32
+    on_pipe: bool
+    trucks_gone: u32
+    rocks_trucked: u32
+    dumped: i32
+    share: f32
+    water: f32
+    events: u32
+    grains: Vec<Grain>
+    next_grain: u64
+    rolls: u32
+}
+
+pub fn game_new() -> Game {
+    let rocks: Vec<Rock> = []
+    for _i in 0..4 { rocks.push(Rock { x: 0.0, z: 0.0, there: false, trucked: false }) }
+    let grains: Vec<Grain> = []
+    for _i in 0..GRAINS { grains.push(Grain { x: 0.0, y: -9.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, life: 0.0, dust: false }) }
+    let g = Game { level: 0, rig: rig_new(0.0, 0.0, 0.0), soil: soil_new(), truck: Truck { phase: 0, z: TRUCK_Z, load: 0, rocks: 0 }, rocks: rocks, held: NO_ROCK, load: 0, hauled: 0, pouring: false, tip_time: 0.0, time: 0.0, won: -1.0, stars: 0, best: 0, bumps: 0, on_pipe: false, trucks_gone: 0, rocks_trucked: 0, dumped: 0, share: 0.0, water: 0.0, events: 0, grains: grains, next_grain: 0, rolls: 1 }
+    g.start(0)
+    g
+}
+
+pub fn Game.start(mut g: Game, level: u32) {
+    g.level = std.num.min(level, LEVELS - 1)
+    g.rig = rig_new(0.0, 0.0, 0.0)
+    lay(g.level, mut g.soil)
+    g.truck = Truck { phase: 0, z: TRUCK_Z, load: 0, rocks: 0 }
+    for i in 0..4 {
+        g.rocks[i] = Rock { x: 0.0, z: 0.0, there: false, trucked: false }
+    }
+    if g.level == L_ROCKS || g.level == L_FREE {
+        g.rocks[0] = Rock { x: 0.0, z: 3.8, there: true, trucked: false }
+        g.rocks[1] = Rock { x: 2.6, z: 2.6, there: true, trucked: false }
+        g.rocks[2] = Rock { x: 3.6, z: 0.2, there: true, trucked: false }
+    }
+    g.held = NO_ROCK
+    g.load = 0
+    g.hauled = 0
+    g.pouring = false
+    g.tip_time = 0.0
+    g.time = 0.0
+    g.won = -1.0
+    g.stars = 0
+    g.bumps = 0
+    g.on_pipe = false
+    g.trucks_gone = 0
+    g.rocks_trucked = 0
+    g.dumped = 0
+    g.share = 0.0
+    g.water = 0.0
+    g.events = 0
+    for i in 0..GRAINS {
+        let p = g.grains[i]
+        p.life = 0.0
+        g.grains[i] = p
+    }
+}
+
+pub fn Game.truck_here(g: Game) -> bool { has_truck(g.level) && g.truck.phase == 0 }
+
+/// All the soil there is, wherever it has got to. It never changes.
+pub fn Game.soil_anywhere(g: Game) -> i32 { g.soil.total() + g.load + g.truck.load + g.hauled }
+
+fn Game.roll(mut g: Game) -> f32 {
+    let x = g.rolls
+    x = x ^ (x << 13)
+    x = x ^ (x >> 17)
+    x = x ^ (x << 5)
+    g.rolls = x
+    (x % 1000).to_f32() * 0.002 - 1.0
+}
+
+fn Game.grain(mut g: Game, at: simkit.V3, dust: bool) {
+    let i = g.next_grain
+    g.next_grain = (i + 1) % GRAINS
+    let vx = g.roll() * 0.7
+    let vz = g.roll() * 0.7
+    let up = if dust { 0.5 + g.roll() * 0.3 } else { -0.5 }
+    g.grains[i] = Grain { x: at.x + vx * 0.3, y: at.y, z: at.z + vz * 0.3, vx: vx, vy: up, vz: vz, life: if dust { 0.8 } else { 0.9 }, dust: dust }
+}
+
+fn Game.fly(mut g: Game, dt: f32) {
+    for i in 0..GRAINS {
+        let p = g.grains[i]
+        if p.life > 0.0 {
+            p.life = p.life - dt
+            if !p.dust { p.vy = p.vy - 9.0 * dt }
+            p.x = p.x + p.vx * dt
+            p.y = p.y + p.vy * dt
+            p.z = p.z + p.vz * dt
+            if !p.dust && p.y < g.soil.height(p.x, p.z) { p.life = 0.0 }
+            g.grains[i] = p
+        }
+    }
+}
+
+fn near_truck(at: simkit.V3) -> bool {
+    std.f32.abs(at.x - TRUCK_X) < 1.9 && std.f32.abs(at.z - TRUCK_Z) < 2.2
+}
+
+pub fn Game.tick(mut g: Game, o: Orders, dt: f32) {
+    g.time = g.time + dt
+    if o.drive {
+        g.tracks(o, dt)
+    } else {
+        g.rig.drive(0.0, 0.0, dt)
+    }
+    g.arm(o, dt)
+    g.settle_rig(o, dt)
+    g.bucket(o, dt)
+    g.run_truck(dt)
+    g.soil.settle()
+    g.fly(dt)
+    g.judge(dt)
+}
+
+fn Game.tracks(mut g: Game, o: Orders, dt: f32) {
+    let x = g.rig.x
+    let z = g.rig.z
+    g.rig.drive(o.sy, o.sx, dt)
+    let hit = has_truck(g.level) && std.f32.abs(g.rig.x - TRUCK_X) < 2.2 && std.f32.abs(g.rig.z - TRUCK_Z) < 3.0
+    if hit || std.f32.abs(g.rig.x) > 9.5 || std.f32.abs(g.rig.z) > 9.5 {
+        g.rig.x = x
+        g.rig.z = z
+        g.rig.left = 0.0
+        g.rig.right = 0.0
+    }
+}
+
+fn Game.full(g: Game) -> bool { g.load >= BUCKET_FULL || g.held != NO_ROCK }
+
+fn Game.arm(mut g: Game, o: Orders, dt: f32) {
+    let teeth = g.rig.teeth()
+    let ground = g.soil.height(teeth.x, teeth.z)
+    let cutting = teeth.y < ground - 0.01
+    let slow: f32 = if cutting { 0.65 } else { 1.0 }
+    if o.tip && g.won < 0.0 {
+        g.pouring = g.load > 0 || g.held != NO_ROCK
+        g.tip_time = 0.7
+    }
+    g.tip_time = std.f32.max(g.tip_time - dt, 0.0)
+    let tipping = g.pouring || g.tip_time > 0.0
+    if o.drive {
+        g.rig.slew(0.0, dt)
+        g.rig.reach(0.0, 2.2, if tipping { POINT_TIP } else { POINT_CARRY }, 1.0, dt)
+        return
+    }
+    g.rig.slew(o.sx, dt)
+    if o.expert {
+        let before = g.rig
+        g.rig.joints(o.boom, o.sy, o.curl, slow, dt)
+        let after = g.rig.teeth()
+        let deepest = g.soil.height(after.x, after.z) - 0.55
+        // The ground holds the bucket: it cannot be driven far under in one go.
+        if after.y < deepest && after.y < teeth.y {
+            g.rig.boom = before.boom
+            g.rig.stick = before.stick
+            g.rig.bucket = before.bucket
+        }
+        if tipping { g.rig.reach(0.0, g.rig.want_h, POINT_TIP, 0.0, dt) }
+        return
+    }
+    let over_truck = g.truck_here() && near_truck(teeth)
+    let height: f32 = 2.3
+    let point = POINT_CARRY
+    if tipping {
+        height = g.rig.want_h
+        if height < 2.0 { height = 2.0 }
+        point = POINT_TIP
+    } else if o.dig && !g.full() && !over_truck && g.won < 0.0 {
+        height = ground - g.rig.y + 0.3
+        point = POINT_DIG
+    } else if o.dig && over_truck {
+        height = 1.9
+        point = POINT_DIG
+    }
+    g.rig.reach(o.sy, height, point, slow, dt)
+}
+
+fn Game.settle_rig(mut g: Game, o: Orders, dt: f32) {
+    let s = std.f32.sin(g.rig.yaw)
+    let c = std.f32.cos(g.rig.yaw)
+    let sum: f32 = 0.0
+    for k in 0..4 {
+        let side: f32 = if k % 2 == 0 { -TRACK_HALF } else { TRACK_HALF }
+        let end: f32 = if k < 2 { -1.1 } else { 1.1 }
+        sum = sum + g.soil.height(g.rig.x + c * side + s * end, g.rig.z - s * side + c * end)
+    }
+    g.rig.y = simkit.smooth_to(g.rig.y, sum * 0.25, 6.0, dt)
+    let weight = (g.load.to_f32() / BUCKET_FULL.to_f32()) + (if g.held != NO_ROCK { 0.8 } else { 0.0 })
+    g.rig.rock(simkit.clampf(weight, 0.0, 1.0), o.calm, dt)
+}
+
+fn Game.bucket(mut g: Game, o: Orders, dt: f32) {
+    let t = g.rig.teeth()
+    let point = g.rig.point()
+    if g.held != NO_ROCK {
+        let r = g.rocks[g.held.to_u64()]
+        r.x = t.x
+        r.z = t.z
+        g.rocks[g.held.to_u64()] = r
+    }
+    if point > -1.3 {
+        g.spill(t)
+        return
+    }
+    g.on_pipe = g.on_pipe && t.y < PIPE_TOP.to_f32() * 0.001 + 0.15
+    if o.drive || g.pouring || g.won >= 0.0 || (!o.expert && !o.dig) { return }
+    if g.held == NO_ROCK {
+        for i in 0..4 {
+            let r = g.rocks[i]
+            if r.there && !r.trucked {
+                let dx = r.x - t.x
+                let dz = r.z - t.z
+                if dx * dx + dz * dz < 0.9 {
+                    // The bucket closes round the rock and leaves the soil be.
+                    if t.y < g.soil.height(r.x, r.z) + 0.55 {
+                        g.held = i.to_u32()
+                        g.events = g.events | EV_ROCK
+                    }
+                    return
+                }
+            }
+        }
+    }
+    if g.full() || point < -2.6 { return }
+    let low = floor_at(g.level, t.x, t.z)
+    let tip_mm = (t.y * 1000.0).to_i32_sat()
+    if g.level == L_PIPE && zone(g.level).holds(t.x, t.z) && tip_mm <= PIPE_TOP + 20 && !g.on_pipe {
+        g.on_pipe = true
+        g.bumps = g.bumps + 1
+        g.events = g.events | EV_CLUNK
+    }
+    if t.y >= g.soil.height(t.x, t.z) - 0.01 { return }
+    let got = g.soil.cut(t.x, t.z, 0.65, std.num.max(tip_mm, low), BITE, BUCKET_FULL - g.load)
+    if got == 0 { return }
+    g.load = g.load + got
+    g.events = g.events | EV_SCRAPE
+    if g.load >= BUCKET_FULL { g.events = g.events | EV_FULL }
+    if g.load % 96 < got { g.grain(simkit.v3(t.x, g.soil.height(t.x, t.z) + 0.15, t.z), true) }
+}
+
+/// The bucket is open: soil and any rock fall out of it.
+fn Game.spill(mut g: Game, t: simkit.V3) {
+    let into_truck = g.truck_here() && near_truck(t)
+    if g.held != NO_ROCK {
+        let i = g.held.to_u64()
+        let r = g.rocks[i]
+        if into_truck {
+            r.trucked = true
+            g.truck.rocks = g.truck.rocks + 1
+            g.rocks_trucked = g.rocks_trucked + 1
+        } else {
+            r.x = simkit.clampf(t.x, -10.0, 10.0)
+            r.z = simkit.clampf(t.z, -10.0, 10.0)
+        }
+        g.rocks[i] = r
+        g.held = NO_ROCK
+        g.events = g.events | EV_ROCK
+    }
+    if g.load > 0 {
+        let n = std.num.min(g.load, POUR_RATE)
+        g.load = g.load - n
+        g.dumped = g.dumped + n
+        g.events = g.events | EV_POUR
+        if into_truck { g.truck.load = g.truck.load + n } else { g.soil.pour(t.x, t.z, n) }
+        g.grain(simkit.v3(t.x, t.y, t.z), false)
+        if g.load == 0 {
+            g.events = g.events | EV_DUMPED
+            g.pouring = false
+            g.tip_time = 0.25
+        }
+    } else if g.pouring && g.held == NO_ROCK {
+        g.pouring = false
+        g.tip_time = 0.25
+    }
+}
+
+fn Game.run_truck(mut g: Game, dt: f32) {
+    if !has_truck(g.level) { return }
+    let t = g.truck
+    if t.phase == 0 {
+        if (t.load >= TRUCK_FULL || (g.level != L_TRUCK && t.rocks >= ROCKS_WANTED)) && !g.pouring {
+            t.phase = 1
+            g.events = g.events | EV_TRUCK
+        }
+    } else if t.phase == 1 {
+        t.z = t.z + (1.0 + std.f32.max(t.z, 0.0) * 0.6) * dt
+        if t.z > 14.0 {
+            g.hauled = g.hauled + t.load
+            g.trucks_gone = g.trucks_gone + 1
+            t.load = 0
+            t.rocks = 0
+            t.phase = 2
+            t.z = -14.0
+        }
+    } else {
+        t.z = t.z + std.f32.max((TRUCK_Z - t.z) * 1.2, 0.6) * dt
+        if t.z >= TRUCK_Z {
+            t.z = TRUCK_Z
+            t.phase = 0
+            g.events = g.events | EV_TRUCK
+        }
+    }
+    g.truck = t
+}
+
+fn Game.judge(mut g: Game, dt: f32) {
+    if g.won >= 0.0 {
+        g.won = g.won + dt
+        g.water = std.f32.min(g.water + dt * 0.3, 1.0)
+        return
+    }
+    let done = false
+    if g.level == L_SCOOP {
+        g.share = simkit.clampf(g.dumped.to_f32() / 900.0, 0.0, 1.0)
+        done = g.dumped >= 900 && g.load == 0
+    } else if g.level == L_TRUCK {
+        g.share = simkit.clampf(g.truck.load.to_f32() / TRUCK_FULL.to_f32(), 0.0, 1.0)
+        done = g.truck.phase != 0
+    } else if g.level == L_ROCKS {
+        g.share = g.rocks_trucked.to_f32() / ROCKS_WANTED.to_f32()
+        done = g.rocks_trucked >= ROCKS_WANTED
+    } else if g.level != L_FREE {
+        // Looking over the ground costs a little, so not every tick.
+        if (g.time * 60.0).to_u32_sat() % 6 == 0 { g.share = share_done(g.level, g.soil) }
+        done = g.share >= 0.84 && g.load == 0 && g.soil.quiet()
+    }
+    if !done { return }
+    g.won = 0.0
+    g.share = 1.0
+    g.events = g.events | EV_WIN
+    let late = g.time / par(g.level)
+    g.stars = if late <= 1.0 { 3 } else if late <= 2.0 { 2 } else { 1 }
+    if g.level == L_PIPE { g.stars = if g.bumps <= 1 { 3 } else if g.bumps <= 4 { 2 } else { 1 } }
+    let at = g.level * 2
+    if g.stars > ((g.best >> at) & 3) { g.best = (g.best ^ (g.best & (3 << at))) | (g.stars << at) }
+}

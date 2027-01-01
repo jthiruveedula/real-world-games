@@ -1,0 +1,170 @@
+namespace digger
+
+// The ground: a height at every node of a square grid, in whole millimetres.
+// Soil only ever moves between nodes, the bucket and the truck, so because the
+// sums are whole numbers none of it can appear or vanish.
+
+/// Nodes along each side; the ground runs from -SPAN/2 to SPAN/2 both ways.
+pub const NODES: u64 = 49
+pub const CELLS: u64 = 2401
+pub const STEP: f32 = 0.5
+pub const SPAN: f32 = 24.0
+/// Nothing is dug deeper than this.
+pub const DEEPEST: i32 = -1800
+
+/// How much higher a node may stand than its neighbour before soil slides:
+/// loose soil heaped above the old ground lies at about 35 degrees, and a cut
+/// face in firm ground stands much steeper.
+pub const LOOSE_SLIP: i32 = 350
+pub const FIRM_SLIP: i32 = 800
+
+/// Nodes looked at for sliding in one tick.
+const SLIDES: u32 = 500
+
+pub struct Soil {
+    h: Vec<i32>
+    /// A ring of nodes that may slide, and whether each node is already in it.
+    queue: Vec<u64>
+    queued: Vec<bool>
+    head: u64
+    waiting: u64
+}
+
+pub fn soil_new() -> Soil {
+    let h: Vec<i32> = []
+    let queue: Vec<u64> = []
+    let queued: Vec<bool> = []
+    for _i in 0..CELLS {
+        h.push(0)
+        queue.push(0)
+        queued.push(false)
+    }
+    Soil { h: h, queue: queue, queued: queued, head: 0, waiting: 0 }
+}
+
+pub fn node_x(i: u64) -> f32 { (i % NODES).to_f32() * STEP - SPAN * 0.5 }
+pub fn node_z(i: u64) -> f32 { (i / NODES).to_f32() * STEP - SPAN * 0.5 }
+
+/// The column or row nearest a coordinate, kept on the grid.
+pub fn nearest(x: f32) -> u64 {
+    let k = simkit.clampf((x + SPAN * 0.5) / STEP + 0.5, 0.0, (NODES - 1).to_f32() + 0.5)
+    k.to_u32_sat().to_u64()
+}
+
+pub fn Soil.at(s: Soil, x: f32, z: f32) -> i32 { s.h[nearest(z) * NODES + nearest(x)] }
+
+/// The smooth height in metres anywhere on the site.
+pub fn Soil.height(s: Soil, x: f32, z: f32) -> f32 {
+    let fx = simkit.clampf((x + SPAN * 0.5) / STEP, 0.0, (NODES - 1).to_f32() - 0.001)
+    let fz = simkit.clampf((z + SPAN * 0.5) / STEP, 0.0, (NODES - 1).to_f32() - 0.001)
+    let ix = fx.to_u32_sat().to_u64()
+    let iz = fz.to_u32_sat().to_u64()
+    let tx = fx - ix.to_f32()
+    let tz = fz - iz.to_f32()
+    let i = iz * NODES + ix
+    let a = simkit.lerpf(s.h[i].to_f32(), s.h[i + 1].to_f32(), tx)
+    let b = simkit.lerpf(s.h[i + NODES].to_f32(), s.h[i + NODES + 1].to_f32(), tx)
+    simkit.lerpf(a, b, tz) * 0.001
+}
+
+pub fn Soil.total(s: Soil) -> i32 {
+    let sum: i32 = 0
+    for i in 0..CELLS {
+        sum = sum + s.h[i]
+    }
+    sum
+}
+
+pub fn Soil.wake(mut s: Soil, i: u64) {
+    if s.queued[i] { return }
+    s.queued[i] = true
+    s.queue[(s.head + s.waiting) % CELLS] = i
+    s.waiting = s.waiting + 1
+}
+
+pub fn Soil.quiet(s: Soil) -> bool { s.waiting == 0 }
+
+/// Put a node where a job wants it, before play starts.
+pub fn Soil.set(mut s: Soil, i: u64, h: i32) { s.h[i] = h }
+
+pub fn Soil.clear(mut s: Soil) {
+    for i in 0..CELLS {
+        s.h[i] = 0
+        s.queued[i] = false
+    }
+    s.head = 0
+    s.waiting = 0
+}
+
+/// Dig at a point: lower nodes within `radius` towards `floor`, no more than
+/// `bite` each and no more than `room` in all. Returns the soil taken.
+pub fn Soil.cut(mut s: Soil, x: f32, z: f32, radius: f32, floor: i32, bite: i32, room: i32) -> i32 {
+    let taken: i32 = 0
+    let low = std.num.max(floor, DEEPEST)
+    for iz in nearest(z - radius)..nearest(z + radius) + 1 {
+        for ix in nearest(x - radius)..nearest(x + radius) + 1 {
+            let i = iz * NODES + ix
+            let dx = node_x(i) - x
+            let dz = node_z(i) - z
+            if dx * dx + dz * dz <= radius * radius {
+                let n = std.num.min(std.num.min(s.h[i] - low, bite), room - taken)
+                if n > 0 {
+                    s.h[i] = s.h[i] - n
+                    taken = taken + n
+                    s.wake(i)
+                }
+            }
+        }
+    }
+    taken
+}
+
+/// Drop soil at a point, spread over the node there and the four round it.
+pub fn Soil.pour(mut s: Soil, x: f32, z: f32, amount: i32) {
+    let ix = std.num.min(std.num.max(nearest(x), 1), NODES - 2)
+    let iz = std.num.min(std.num.max(nearest(z), 1), NODES - 2)
+    let i = iz * NODES + ix
+    let side = amount / 6
+    s.add(i - 1, side)
+    s.add(i + 1, side)
+    s.add(i - NODES, side)
+    s.add(i + NODES, side)
+    s.add(i, amount - side * 4)
+}
+
+fn Soil.add(mut s: Soil, i: u64, amount: i32) {
+    if amount == 0 { return }
+    s.h[i] = s.h[i] + amount
+    s.wake(i)
+}
+
+fn Soil.slide(mut s: Soil, from: u64, to: u64) -> bool {
+    let limit = if s.h[from] > 0 { LOOSE_SLIP } else { FIRM_SLIP }
+    let over = s.h[from] - s.h[to] - limit
+    if over <= 0 { return false }
+    let n = (over + 1) / 2
+    s.h[from] = s.h[from] - n
+    s.h[to] = s.h[to] + n
+    s.wake(to)
+    true
+}
+
+/// Let waiting nodes slide. The work in one tick is bounded.
+pub fn Soil.settle(mut s: Soil) {
+    let n = std.num.min(s.waiting, SLIDES.to_u64())
+    for _k in 0..n {
+        let i = s.queue[s.head]
+        s.head = (s.head + 1) % CELLS
+        s.waiting = s.waiting - 1
+        s.queued[i] = false
+        let x = i % NODES
+        let z = i / NODES
+        let moved = false
+        // Soil slides off this node, or onto it from a neighbour left standing.
+        if x > 0 { moved = s.slide(i, i - 1) || moved; moved = s.slide(i - 1, i) || moved }
+        if x < NODES - 1 { moved = s.slide(i, i + 1) || moved; moved = s.slide(i + 1, i) || moved }
+        if z > 0 { moved = s.slide(i, i - NODES) || moved; moved = s.slide(i - NODES, i) || moved }
+        if z < NODES - 1 { moved = s.slide(i, i + NODES) || moved; moved = s.slide(i + NODES, i) || moved }
+        if moved { s.wake(i) }
+    }
+}

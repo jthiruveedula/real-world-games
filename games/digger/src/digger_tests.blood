@@ -1,0 +1,117 @@
+namespace digger
+
+fn run(mut g: Game, o: Orders, seconds: f32) {
+    let n = (seconds * 60.0).to_u32_sat()
+    for _i in 0..n { g.tick(o, TICK) }
+}
+
+fn dig_orders() -> Orders {
+    let o = no_orders()
+    o.dig = true
+    o
+}
+
+test "cutting and pouring move soil without making or losing any" {
+    let s = soil_new()
+    let got = s.cut(0.0, 0.0, 0.65, -500, 300, 1000)
+    assert(got == 1000)
+    assert(s.total() == -1000)
+    s.pour(3.0, 3.0, got)
+    assert(s.total() == 0)
+}
+
+test "a cut never takes more than there is room for or goes below its floor" {
+    let s = soil_new()
+    for _i in 0..50 {
+        let _got = s.cut(0.0, 0.0, 0.65, -200, 100, 100000)
+    }
+    assert(s.at(0.0, 0.0) == -200)
+    assert(s.cut(0.0, 0.0, 0.65, -200, 100, 100) == 0)
+}
+
+test "a tall heap slides down to its natural angle and keeps its volume" {
+    let s = soil_new()
+    s.pour(0.0, 0.0, 12000)
+    for _i in 0..600 { s.settle() }
+    assert(s.quiet())
+    assert(s.total() == 12000)
+    for i in 0..CELLS {
+        if i % NODES < NODES - 1 {
+            let over = s.h[i] - s.h[i + 1]
+            assert(over <= LOOSE_SLIP && over >= -LOOSE_SLIP)
+        }
+    }
+    assert(s.at(0.0, 0.0) > 300)
+    assert(s.at(1.0, 0.0) > 0)
+}
+
+test "the inverse kinematics puts the bucket hinge where it was asked" {
+    let g = rig_new(0.0, 0.0, 0.0)
+    let (r, h) = g.hinge()
+    assert(std.f32.abs(r - 3.6) < 0.05)
+    assert(std.f32.abs(h - 2.2) < 0.05)
+    for _i in 0..300 { g.reach(0.0, 0.4, POINT_DIG, 1.0, TICK) }
+    let (_r2, h2) = g.hinge()
+    assert(std.f32.abs(h2 - 0.4) < 0.05)
+}
+
+test "no joint moves faster than its hydraulics" {
+    let g = rig_new(0.0, 0.0, 0.0)
+    let before = g.boom
+    g.reach(0.0, -1.0, POINT_DIG, 1.0, TICK)
+    assert(std.f32.abs(g.boom - before) <= 0.0126)
+}
+
+test "spinning the tracks turns the machine where it stands" {
+    let g = rig_new(0.0, 0.0, 0.0)
+    for _i in 0..120 { g.drive(0.0, 1.0, TICK) }
+    assert(std.f32.abs(g.x) < 0.05 && std.f32.abs(g.z) < 0.05)
+    assert(g.yaw < -0.5)
+}
+
+test "holding DIG fills the bucket and TIP empties it, losing nothing" {
+    let g = game_new()
+    run(mut g, dig_orders(), 5.0)
+    assert(g.load == BUCKET_FULL)
+    assert(g.soil_anywhere() == 0)
+    run(mut g, no_orders(), 2.0)
+    assert(g.rig.teeth().y > 0.8)
+    let o = no_orders()
+    o.tip = true
+    g.tick(o, TICK)
+    run(mut g, no_orders(), 4.0)
+    assert(g.load == 0)
+    assert(g.soil_anywhere() == 0)
+    assert(g.won >= 0.0 && g.stars >= 1)
+}
+
+test "four buckets fill the truck, which drives the soil away" {
+    let g = game_new()
+    g.start(L_TRUCK)
+    for _load in 0..4 {
+        if g.won < 0.0 {
+            run(mut g, dig_orders(), 5.0)
+            run(mut g, no_orders(), 2.0)
+            // Swing right until the bucket is over the truck.
+            let right = no_orders()
+            right.sx = 1.0
+            for _i in 0..600 {
+                if !near_truck(g.rig.teeth()) { g.tick(right, TICK) }
+            }
+            let tip = no_orders()
+            tip.tip = true
+            g.tick(tip, TICK)
+            run(mut g, no_orders(), 4.0)
+            let left = no_orders()
+            left.sx = -1.0
+            for _i in 0..600 {
+                if g.rig.swing < 0.0 { g.tick(left, TICK) }
+            }
+            assert(g.soil_anywhere() == 0)
+        }
+    }
+    assert(g.won >= 0.0)
+    run(mut g, no_orders(), 20.0)
+    assert(g.trucks_gone >= 1 && g.hauled >= TRUCK_FULL)
+    assert(g.soil_anywhere() == 0)
+}

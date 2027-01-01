@@ -1,0 +1,188 @@
+namespace digger
+
+// The excavator: two tracks, a cab that slews, and an arm of boom, stick and
+// bucket. Each part moves no faster than its hydraulics allow. The easy control
+// aims the bucket's hinge and two-bone inverse kinematics finds the boom and
+// stick angles that put it there.
+
+/// The boom pivot, ahead of the slew centre and above the ground.
+pub const PIVOT_FWD: f32 = 0.35
+pub const PIVOT_UP: f32 = 1.35
+pub const BOOM: f32 = 2.8
+pub const STICK: f32 = 2.2
+pub const BUCKET: f32 = 0.85
+
+pub const REACH_NEAR: f32 = 2.2
+pub const REACH_FAR: f32 = 4.9
+
+/// Where the bucket points, as an angle above level: shut for carrying, open for
+/// digging, and tipped out to empty.
+pub const POINT_CARRY: f32 = -3.0
+pub const POINT_DIG: f32 = -1.75
+pub const POINT_TIP: f32 = -0.45
+
+const BOOM_RATE: f32 = 0.75
+const STICK_RATE: f32 = 1.1
+const BUCKET_RATE: f32 = 2.6
+const SWING_RATE: f32 = 0.85
+const TRACK_SPEED: f32 = 2.0
+pub const TRACK_HALF: f32 = 0.95
+
+pub fn atan2(y: f32, x: f32) -> f32 {
+    let ax = std.f32.abs(x)
+    let ay = std.f32.abs(y)
+    if ax < 0.000001 && ay < 0.000001 { return 0.0 }
+    let z = std.f32.min(ax, ay) / std.f32.max(ax, ay)
+    let a = z * (simkit.PI * 0.25) + z * (1.0 - z) * (0.2447 + 0.0663 * z)
+    if ay > ax { a = simkit.PI * 0.5 - a }
+    if x < 0.0 { a = simkit.PI - a }
+    if y < 0.0 { -a } else { a }
+}
+
+fn acos(c: f32) -> f32 {
+    let k = simkit.clampf(c, -1.0, 1.0)
+    atan2(std.f32.sqrt(1.0 - k * k), k)
+}
+
+/// Boom elevation and stick angle (below the boom) that put the bucket hinge
+/// `r` ahead of and `h` above the pivot, elbow up.
+pub fn solve(r: f32, h: f32) -> (f32, f32) {
+    let d = simkit.clampf(std.f32.sqrt(r * r + h * h), BOOM - STICK + 0.15, BOOM + STICK - 0.02)
+    let lift = acos((BOOM * BOOM + d * d - STICK * STICK) / (2.0 * BOOM * d))
+    let bend = acos((d * d - BOOM * BOOM - STICK * STICK) / (2.0 * BOOM * STICK))
+    (atan2(h, r) + lift, -bend)
+}
+
+@derive(Copy)
+pub struct Rig {
+    x: f32
+    z: f32
+    /// Height of the ground under the tracks.
+    y: f32
+    yaw: f32
+    swing: f32
+    boom: f32
+    stick: f32
+    bucket: f32
+    left: f32
+    right: f32
+    swing_speed: f32
+    /// Metres each track has run, for drawing its pads.
+    left_run: f32
+    right_run: f32
+    /// The body's rocking on its tracks.
+    nose: f32
+    lean: f32
+    nose_speed: f32
+    lean_speed: f32
+    /// Where the easy control wants the bucket hinge: reach from the slew centre
+    /// and height above the ground under the tracks.
+    want_r: f32
+    want_h: f32
+    /// How hard the hydraulics are working, 0 to 1.
+    working: f32
+}
+
+pub fn rig_new(x: f32, z: f32, yaw: f32) -> Rig {
+    let r = 3.6
+    let h = 2.2
+    let (boom, stick) = solve(r - PIVOT_FWD, h - PIVOT_UP)
+    Rig { x: x, z: z, y: 0.0, yaw: yaw, swing: 0.0, boom: boom, stick: stick, bucket: POINT_CARRY - boom - stick, left: 0.0, right: 0.0, swing_speed: 0.0, left_run: 0.0, right_run: 0.0, nose: 0.0, lean: 0.0, nose_speed: 0.0, lean_speed: 0.0, want_r: r, want_h: h, working: 0.0 }
+}
+
+pub fn Rig.facing(g: Rig) -> f32 { g.yaw + g.swing }
+
+/// Where the bucket points, above level.
+pub fn Rig.point(g: Rig) -> f32 { g.boom + g.stick + g.bucket }
+
+/// The bucket hinge: reach from the slew centre and height above the tracks.
+pub fn Rig.hinge(g: Rig) -> (f32, f32) {
+    let a = g.boom + g.stick
+    (PIVOT_FWD + BOOM * std.f32.cos(g.boom) + STICK * std.f32.cos(a), PIVOT_UP + BOOM * std.f32.sin(g.boom) + STICK * std.f32.sin(a))
+}
+
+pub fn Rig.world(g: Rig, r: f32, h: f32) -> simkit.V3 {
+    let f = g.facing()
+    simkit.v3(g.x + std.f32.sin(f) * r, g.y + h, g.z + std.f32.cos(f) * r)
+}
+
+/// The middle of the bucket's cutting edge.
+pub fn Rig.teeth(g: Rig) -> simkit.V3 {
+    let (r, h) = g.hinge()
+    let p = g.point()
+    g.world(r + BUCKET * std.f32.cos(p), h + BUCKET * std.f32.sin(p))
+}
+
+fn toward(x: f32, want: f32, most: f32) -> f32 { x + simkit.clampf(want - x, -most, most) }
+
+/// Slew. `turn` is +1 for a full push to the right.
+pub fn Rig.slew(mut g: Rig, turn: f32, dt: f32) {
+    g.swing_speed = toward(g.swing_speed, -turn * SWING_RATE, 2.4 * dt)
+    g.swing = simkit.wrap_angle(g.swing + g.swing_speed * dt)
+}
+
+/// Move the easy target and drive the joints towards it.
+pub fn Rig.reach(mut g: Rig, out: f32, height: f32, point: f32, slow: f32, dt: f32) {
+    g.want_r = simkit.clampf(g.want_r + out * 1.5 * dt, REACH_NEAR, REACH_FAR)
+    g.want_h = toward(g.want_h, height, 1.5 * dt)
+    let (boom, stick) = solve(g.want_r - PIVOT_FWD, g.want_h - PIVOT_UP)
+    let b = toward(g.boom, boom, BOOM_RATE * slow * dt)
+    let s = toward(g.stick, stick, STICK_RATE * slow * dt)
+    g.work(b - g.boom, s - g.stick, dt)
+    g.boom = b
+    g.stick = s
+    g.bucket = toward(g.bucket, point - b - s, BUCKET_RATE * dt)
+}
+
+/// Move each joint by hand; each input is -1 to 1.
+pub fn Rig.joints(mut g: Rig, boom: f32, stick: f32, curl: f32, slow: f32, dt: f32) {
+    let b = simkit.clampf(g.boom + boom * BOOM_RATE * slow * dt, -0.45, 1.3)
+    let s = simkit.clampf(g.stick + stick * STICK_RATE * slow * dt, -2.65, -0.35)
+    g.work(b - g.boom, s - g.stick, dt)
+    g.boom = b
+    g.stick = s
+    let p = simkit.clampf(g.bucket - curl * BUCKET_RATE * 0.7 * dt + b + s, POINT_CARRY - 0.25, POINT_TIP)
+    g.bucket = p - b - s
+    // The easy target follows, so changing mode does not make the arm jump.
+    let (r, h) = g.hinge()
+    g.want_r = simkit.clampf(r, REACH_NEAR, REACH_FAR)
+    g.want_h = h
+}
+
+fn Rig.work(mut g: Rig, boom: f32, stick: f32, dt: f32) {
+    let w = (std.f32.abs(boom) / BOOM_RATE + std.f32.abs(stick) / STICK_RATE + std.f32.abs(g.swing_speed) * dt) / dt
+    g.working = simkit.smooth_to(g.working, std.f32.min(w, 1.0), 8.0, dt)
+}
+
+/// Tracks: `go` forwards and `turn` to the right, each -1 to 1. With no `go` the
+/// tracks run opposite ways and the machine spins where it stands.
+pub fn Rig.drive(mut g: Rig, go: f32, turn: f32, dt: f32) {
+    let l = simkit.clampf(go + turn, -1.0, 1.0) * TRACK_SPEED
+    let r = simkit.clampf(go - turn, -1.0, 1.0) * TRACK_SPEED
+    g.left = toward(g.left, l, 3.5 * dt)
+    g.right = toward(g.right, r, 3.5 * dt)
+    g.yaw = simkit.wrap_angle(g.yaw + (g.right - g.left) * 0.5 / TRACK_HALF * 0.8 * dt)
+    let v = (g.left + g.right) * 0.5
+    g.x = g.x + std.f32.sin(g.yaw) * v * dt
+    g.z = g.z + std.f32.cos(g.yaw) * v * dt
+    g.left_run = g.left_run + g.left * dt
+    g.right_run = g.right_run + g.right * dt
+}
+
+/// Rock the body: a long, heavy reach tips it forwards and a sudden start or stop
+/// of the slew leans it over. `weight` is the bucket's load, 0 to 1.
+pub fn Rig.rock(mut g: Rig, weight: f32, calm: bool, dt: f32) {
+    if calm {
+        g.nose = 0.0
+        g.lean = 0.0
+        g.nose_speed = 0.0
+        g.lean_speed = 0.0
+        return
+    }
+    let (r, _h) = g.hinge()
+    let pull = (r - 3.0) * (0.008 + 0.012 * weight)
+    g.nose_speed = g.nose_speed + ((pull - g.nose) * 40.0 - g.nose_speed * 5.0) * dt
+    g.nose = g.nose + g.nose_speed * dt
+    g.lean_speed = g.lean_speed + ((g.swing_speed * 0.02 * (1.0 + weight) - g.lean) * 40.0 - g.lean_speed * 5.0) * dt
+    g.lean = g.lean + g.lean_speed * dt
+}

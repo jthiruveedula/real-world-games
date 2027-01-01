@@ -1,0 +1,135 @@
+namespace digger
+
+// The jobs: where each one is on the site, how far along it is, and its stars.
+
+pub const LEVELS: u32 = 8
+pub const L_SCOOP: u32 = 0
+pub const L_TRUCK: u32 = 1
+pub const L_TRENCH: u32 = 2
+pub const L_PIPE: u32 = 3
+pub const L_ROCKS: u32 = 4
+pub const L_PAD: u32 = 5
+pub const L_POND: u32 = 6
+pub const L_FREE: u32 = 7
+
+pub const BUCKET_FULL: i32 = 1800
+pub const TRUCK_FULL: i32 = 5000
+pub const PIPE_TOP: i32 = -800
+pub const ROCKS_WANTED: u32 = 3
+
+/// The marked ground of a job, in metres, and the height wanted inside it.
+@derive(Copy)
+pub struct Zone { x0: f32, z0: f32, x1: f32, z1: f32, round: bool, target: i32 }
+
+pub fn zone(level: u32) -> Zone {
+    match level {
+        0 => Zone { x0: -1.5, z0: 2.5, x1: 1.5, z1: 5.0, round: false, target: -200 },
+        2 => Zone { x0: -0.5, z0: 2.5, x1: 0.5, z1: 5.0, round: false, target: -600 },
+        3 => Zone { x0: -0.5, z0: 2.5, x1: 0.5, z1: 5.0, round: false, target: -700 },
+        5 => Zone { x0: -1.5, z0: 2.5, x1: 1.5, z1: 5.0, round: false, target: 0 },
+        6 => Zone { x0: -1.75, z0: 2.25, x1: 1.75, z1: 5.25, round: true, target: -700 },
+        _ => Zone { x0: 0.0, z0: 0.0, x1: 0.0, z1: 0.0, round: false, target: 0 },
+    }
+}
+
+pub fn Zone.any(z: Zone) -> bool { z.x1 > z.x0 }
+
+pub fn Zone.holds(z: Zone, x: f32, y: f32) -> bool {
+    if !z.any() { return false }
+    if z.round {
+        let dx = (x - (z.x0 + z.x1) * 0.5) / ((z.x1 - z.x0) * 0.5 + 0.01)
+        let dz = (y - (z.z0 + z.z1) * 0.5) / ((z.z1 - z.z0) * 0.5 + 0.01)
+        return dx * dx + dz * dz <= 1.0
+    }
+    x >= z.x0 - 0.01 && x <= z.x1 + 0.01 && y >= z.z0 - 0.01 && y <= z.z1 + 0.01
+}
+
+pub fn has_truck(level: u32) -> bool { level == L_TRUCK || level == L_ROCKS || level == L_FREE }
+
+/// The lowest the bucket cuts at a point: marked ground stops at the wanted
+/// depth, as a machine's depth guide would, and the pipe stops it dead.
+pub fn floor_at(level: u32, x: f32, z: f32) -> i32 {
+    let k = zone(level)
+    if !k.holds(x, z) || level == L_SCOOP { return DEEPEST }
+    match level {
+        3 => PIPE_TOP,
+        5 => 0,
+        _ => k.target - 100,
+    }
+}
+
+/// Whether one node of marked ground has reached what the job asks.
+fn node_done(level: u32, h: i32, target: i32) -> bool {
+    match level {
+        5 => magnitude(h - target) <= 150,
+        3 => h <= target,
+        _ => h <= target + 120,
+    }
+}
+
+/// The share of the marked ground that is finished, 0 to 1.
+pub fn share_done(level: u32, s: Soil) -> f32 {
+    let k = zone(level)
+    if !k.any() { return 0.0 }
+    let all: u32 = 0
+    let done: u32 = 0
+    for i in 0..CELLS {
+        if k.holds(node_x(i), node_z(i)) {
+            all = all + 1
+            if node_done(level, s.h[i], k.target) { done = done + 1 }
+        }
+    }
+    done.to_f32() / std.num.max(all, 1).to_f32()
+}
+
+/// The marked node furthest from finished, for the arrow to hang over.
+pub fn worst_node(level: u32, s: Soil) -> (f32, f32) {
+    let k = zone(level)
+    let best: i32 = -1
+    let x = (k.x0 + k.x1) * 0.5
+    let z = (k.z0 + k.z1) * 0.5
+    let at_x = x
+    let at_z = z
+    for i in 0..CELLS {
+        if k.holds(node_x(i), node_z(i)) && !node_done(level, s.h[i], k.target) {
+            let off = magnitude(s.h[i] - k.target)
+            if off > best {
+                best = off
+                at_x = node_x(i)
+                at_z = node_z(i)
+            }
+        }
+    }
+    (at_x, at_z)
+}
+
+/// Shape the ground for a job. The land is level except for the pad's lumps.
+pub fn lay(level: u32, mut s: Soil) {
+    s.clear()
+    if level != L_PAD { return }
+    let k = zone(level)
+    for i in 0..CELLS {
+        let x = node_x(i)
+        let z = node_z(i)
+        if k.holds(x, z) {
+            let lump = std.f32.sin(x * 2.1 + 0.6) * std.f32.cos((z - 2.5) * 2.3)
+            s.set(i, (lump * 420.0).to_i32_sat())
+        }
+    }
+}
+
+/// Seconds a job takes a steady driver, for three stars.
+pub fn par(level: u32) -> f32 {
+    match level {
+        0 => 25.0,
+        1 => 70.0,
+        2 => 60.0,
+        3 => 70.0,
+        4 => 60.0,
+        5 => 90.0,
+        6 => 120.0,
+        _ => 0.0,
+    }
+}
+
+fn magnitude(x: i32) -> i32 { if x < 0 { -x } else { x } }
