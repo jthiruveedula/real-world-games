@@ -70,3 +70,69 @@ test "Go brings back a goat that ran past the mark" {
     }
     assert(w.play.at > start)
 }
+
+fn key_frames(mut w: World, key: u32, frames: u32) {
+    for _ in 0..frames {
+        let raw: Vec<f32> = []
+        for _ in 0..40 {
+            raw.push(0.0)
+        }
+        raw[0] = 0.05
+        raw[1] = 1280.0
+        raw[2] = 800.0
+        if key != 0 {
+            raw[4] = 1.0
+            raw[5] = key.to_f32()
+        }
+        w.update(simkit.read_input(raw))
+    }
+}
+
+fn tap_key(mut w: World, key: u32) {
+    key_frames(mut w, key, 2)
+    key_frames(mut w, 0, 2)
+}
+
+// Picking who drives and then closing the picker used to leave the old journey
+// running under the new driver's buttons, and saved progress named the wrong one.
+test "closing the picker starts the chosen driver's trip" {
+    let w = world_new(5)
+    w.load(GOAT, 3)
+    tap_key(mut w, 27)
+    tap_key(mut w, 90)
+    tap_key(mut w, 27)
+    assert(!w.menu && w.stage == SNAIL && w.play.stage == SNAIL && w.level == 3)
+}
+
+test "closing the picker without choosing keeps the trip going" {
+    let w = world_new(5)
+    w.load(GOAT, 3)
+    w.play.delivered = 1
+    tap_key(mut w, 27)
+    tap_key(mut w, 27)
+    assert(w.play.delivered == 1)
+}
+
+// A controller has no Enter: Go moves on after a win.
+test "Go goes on to the next trip once the win has settled" {
+    let w = world_new(5)
+    w.play.won = true
+    w.won_at = w.time
+    tap_key(mut w, 87)
+    assert(w.level == 1)
+    key_frames(mut w, 0, 30)
+    tap_key(mut w, 87)
+    assert(w.level == 2)
+}
+
+// B on a controller (H on a keyboard) presses whatever the glow would point at.
+test "the helper button does the glowing job" {
+    let w = world_new(5)
+    w.load(EAGLE, 1)
+    w.play.guide.what = WAY_POINTS
+    w.play.guide.point = 1
+    let before = w.play.sim.pts.p1
+    assert(w.next_button() == PAD_P1)
+    key_frames(mut w, 72, 1)
+    assert(w.play.sim.pts.p1 != before)
+}
