@@ -9,7 +9,7 @@ pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new()) }
 pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Pilot", mut out) }
 
 @export("sim_help")
-pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Pilot: ferry friends across the bay, then tow the ship home. Up and Down work the engine, Left and Right steer, Space sounds the horn, C changes the view, R goes back to the pier, 1 2 3 choose the age", mut out) }
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Pilot: ferry friends across the bay, then tow the ship home. Up and Down work the engine, Left and Right steer, Space sounds the horn, C changes the view, R goes back to the pier, P opens the menu, 1 2 3 choose the age", mut out) }
 
 @export("sim_program_count")
 pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
@@ -121,7 +121,10 @@ fn title_text(g: Game) -> str {
 pub fn hud_text(g: Game, picker: bool, touch: bool, short: bool) -> str {
     let s = ""
     if picker {
-        s.push("Choose a level")
+        s.push("Paused\nChoose a level")
+        if !touch {
+            s.push("\nArrows choose, Space starts")
+        }
         return s
     }
     let title = if g.phase == BOARD { "All aboard!" } else if g.phase == FERRY { if g.to == PIER_ISLET { "Sail to Gull Islet" } else if g.to == PIER_PALM { "Sail to Palm Island" } else if g.to == PIER_CARGO { "Sail to the Cargo Dock" } else { "Sail home" } } else if g.phase == CHEER { if g.towed { "Ship delivered. Hooray!" } else { "Everyone made it. Hooray!" } } else if g.phase == DEPART { "Off we go again" } else if g.phase == HOOK { "Pick up the ship's rope" } else { "Tow the ship to the Cargo Dock" }
