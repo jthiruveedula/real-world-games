@@ -17,19 +17,19 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **162.9 KB** (budget 300 KB). The page measures and
+Module size: **166.0 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Other games on the same kit
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
-| Mountain Train | `games/train/` | 209.9 KB | [docs/train.md](docs/train.md) |
-| Harbour Pilot | `games/boat/` | 209.1 KB | [docs/boat.md](docs/boat.md) |
-| Farm Day | `games/tractor/` | 240.3 KB | [docs/tractor.md](docs/tractor.md) |
-| Little Airfield | `games/plane/` | 199.8 KB | [docs/plane.md](docs/plane.md) |
-| Rescue Day | `games/fire/` | 221.0 KB | [docs/fire.md](docs/fire.md) |
-| Rocket Day | `games/rocket/` | 128.3 KB | [docs/rocket.md](docs/rocket.md) |
+| Mountain Train | `games/train/` | 213.5 KB | [docs/train.md](docs/train.md) |
+| Harbour Pilot | `games/boat/` | 214.1 KB | [docs/boat.md](docs/boat.md) |
+| Farm Day | `games/tractor/` | 246.3 KB | [docs/tractor.md](docs/tractor.md) |
+| Little Airfield | `games/plane/` | 203.5 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 224.6 KB | [docs/fire.md](docs/fire.md) |
+| Rocket Day | `games/rocket/` | 131.9 KB | [docs/rocket.md](docs/rocket.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
