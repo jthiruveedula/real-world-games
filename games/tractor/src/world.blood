@@ -34,14 +34,16 @@ pub struct World {
     /// Where a finger last pressed the ground.
     spot: P2
     spot_t: f32
+    /// Go or reverse is held, and the smoothed strain on the engine that follows.
+    pedal: bool
+    load: f32
 }
 
 pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World {
-        meshes: meshes()
+    World { pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
@@ -299,6 +301,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, touch: sim
         w.nudge = 0.0
     } else {
         wanted.held = left || right || go || back
+        w.pedal = go || back
         wanted.go = if go { 1.0 } else if back { -1.0 } else { 0.0 }
         // Steering on its own keeps the wheels turned without moving.
         wanted.steer = if right { 1.0 } else if left { -1.0 } else { 0.0 }
@@ -387,7 +390,12 @@ fn World.voices(mut w: World, dt: f32) {
     let pace = simkit.clampf(std.f32.abs(t.v) / 4.0, 0.0, 1.0)
     let playing = w.screen == SCREEN_PLAY
     let digging = playing && w.game.worked > 0.0
-    w.mix.voice(S_ENGINE, if playing { 0.16 + 0.14 * pace } else { 0.05 }, 0.9 + 1.2 * pace)
+    // The engine works harder under the pedal, and harder still pulling through the soil.
+    let driven = if w.game.stage == CHICK { w.game.awake > 0.0 && w.game.phase != PH_DONE } else { w.pedal }
+    let want: f32 = if !playing || !driven { 0.0 } else if digging { 1.0 } else { 0.6 }
+    w.load += (want - w.load) * simkit.clampf(dt * 4.0, 0.0, 1.0)
+    let gain: f32 = if playing { 0.18 + 0.2 * pace + 0.08 * w.load } else { 0.05 }
+    w.mix.voice(S_ENGINE, gain, 0.9 + 1.2 * pace + 0.12 * w.load)
     w.mix.voice(S_SOIL, if digging && w.game.phase == PH_PLOUGH { 0.22 } else { 0.0 }, 1.0)
     w.mix.voice(S_SEED, if digging && w.game.phase == PH_SOW { 0.2 } else { 0.0 }, 1.0)
     let raining = playing && (w.game.level == 9 || w.game.phase == PH_GROW)

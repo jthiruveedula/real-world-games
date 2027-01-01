@@ -251,3 +251,23 @@ test "a driver who pushes into the hedge can always get out" {
     }
     assert(g.truck.rear().sub(at).len() > 0.5)
 }
+
+test "the engine strains under the pedal and settles when it is let go" {
+    let w = world_new(7)
+    w.screen = SCREEN_PLAY
+    w.game.stage = HORSE
+    w.pedal = true
+    for _ in 0..60 {
+        w.voices(1.0 / 60.0)
+    }
+    let held = w.mix.levels[S_ENGINE.to_u64() * 2]
+    let revs = w.mix.levels[S_ENGINE.to_u64() * 2 + 1]
+    assert(w.load > 0.5)
+    w.pedal = false
+    for _ in 0..120 {
+        w.voices(1.0 / 60.0)
+    }
+    assert(w.load < 0.05)
+    assert(w.mix.levels[S_ENGINE.to_u64() * 2] < held)
+    assert(w.mix.levels[S_ENGINE.to_u64() * 2 + 1] < revs)
+}
