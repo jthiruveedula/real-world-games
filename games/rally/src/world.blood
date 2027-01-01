@@ -14,6 +14,9 @@ const RACE_RUN: u32 = 2
 const RACE_DONE: u32 = 3
 
 const GATES: u64 = 6
+/// The camera shots at the start of a visit and over the finish line.
+const OPENING_SECONDS: f32 = 3.5
+const FINISH_SECONDS: f32 = 2.6
 const MEDAL_GOLD: f32 = 140.0
 const MEDAL_SILVER: f32 = 160.0
 const MEDAL_BRONZE: f32 = 210.0
@@ -149,6 +152,7 @@ pub struct World {
     dirt: f32
     pace_dt: f32
     plain: bool
+    shot: simkit.Cinema
 }
 
 const MESH_BODY_AT: u32 = 0
@@ -161,8 +165,9 @@ const MESH_DISC_AT: u32 = 6
 const MESH_ARROW_AT: u32 = 7
 const MESH_SHAPE_AT: u32 = 8
 const MESH_CONTACT_AT: u32 = 9
+const MESH_SHOT_AT: u32 = 10
 /// The stage's own meshes follow these.
-const MESH_STAGE_AT: u32 = 10
+const MESH_STAGE_AT: u32 = 11
 
 fn quiet_sound() -> CarSound {
     CarSound { rpm: 1100.0, throttle: 0.0, speed: 0.0, slip: 0.0, gravel: 0.0, wet: 0.0, shift: false, landing: 0.0, crash: 0.0, tunnel: 0.0, countdown: false, go: false, checkpoint: false, finish: false }
@@ -190,6 +195,7 @@ pub fn world_new(seed: u32) -> World {
     meshes.push(pace_arrow())
     meshes.push(wheel_shape_mesh())
     meshes.push(contact_mesh())
+    meshes.push(simkit.shot_mesh())
     let centre: Vec<simkit.V3> = []
     let radius: Vec<f32> = []
     for i in 0..scene.meshes.len() {
@@ -214,7 +220,7 @@ pub fn world_new(seed: u32) -> World {
     }
     let first = track.nodes[start.to_u64()]
     let car = car_at(first.x, first.y, first.z, first.heading)
-    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, lean_long: 0.0, lean_side: 0.0, swing: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7), dirt: 0.0, pace_dt: 0.0166, plain: false }
+    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, lean_long: 0.0, lean_side: 0.0, swing: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7), dirt: 0.0, pace_dt: 0.0166, plain: false, shot: simkit.cinema_new() }
     w.restart()
     w
 }
@@ -254,6 +260,7 @@ fn World.place(mut w: World, along: f32) {
 }
 
 fn World.restart(mut w: World) {
+    w.shot.stop()
     w.dirt = 0.0
     w.place(START_AT)
     w.state = RACE_READY
@@ -595,6 +602,45 @@ fn World.leave_traces(mut w: World, dt: f32) {
     }
 }
 
+/// A place to look at the car from, as offsets from the game's camera: metres ahead of the
+/// car, to its left and above it. Kept on the road side of the barriers and off the ground.
+fn World.viewpoint(w: World, inp: simkit.Input, ahead: f32, aside: f32, up: f32) -> simkit.ShotPoint {
+    let at = w.shown()
+    let live = w.camera(inp, at)
+    let fx = std.f32.sin(at.yaw)
+    let fz = std.f32.cos(at.yaw)
+    let x = at.x + fx * ahead + fz * aside
+    let z = at.z + fz * ahead - fx * aside
+    let spot = w.track.locate(x, z, w.node)
+    let n = w.track.nodes[spot.index.to_u64()]
+    let shift = simkit.clampf(spot.d, 0.6 - n.right, n.left - 0.6) - spot.d
+    let eye = simkit.v3(x + std.f32.cos(n.heading) * shift, std.f32.max(at.y + up, n.y + n.grade * spot.s + 0.6), z - std.f32.sin(n.heading) * shift)
+    let aim = simkit.v3(at.x, at.y + 0.2, at.z)
+    simkit.ShotPoint { eye: eye.sub(live.eye), aim: aim.sub(live.target), zoom: 1.0 - live.fov }
+}
+
+/// 1 for the left of the car, -1 for the right: whichever has more road to stand on.
+fn World.open_side(w: World) -> f32 {
+    let n = w.track.nodes[w.node.to_u64()]
+    if n.left >= n.right { 1.0 } else { -1.0 }
+}
+
+/// Low off the nose, round the flank, and home behind the car.
+fn World.opening_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
+    let side = w.open_side()
+    let nose = w.viewpoint(inp, 5.6, 3.2 * side, 0.7)
+    let flank = w.viewpoint(inp, 0.6, 5.2 * side, 1.1)
+    [nose, flank, simkit.live_point(), simkit.live_point()]
+}
+
+/// Out alongside the car, on to its nose, and back.
+fn World.finish_path(w: World, inp: simkit.Input) -> [simkit.ShotPoint; 4] {
+    let side = w.open_side()
+    let flank = w.viewpoint(inp, -0.8, 4.6 * side, 1.1)
+    let nose = w.viewpoint(inp, 5.2, 3.0 * side, 0.9)
+    [simkit.live_point(), flank, nose, simkit.live_point()]
+}
+
 /// True when a finger is down that was not there last frame.
 fn World.fresh_finger(mut w: World, inp: simkit.Input) -> bool {
     let fresh = false
@@ -622,6 +668,13 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.dirt = std.f32.min(w.dirt + dt * w.sound.gravel * std.f32.abs(w.car.speed()) * 0.002, 1.0)
     w.sound = quiet_sound()
     w.buzz.tick(dt)
+    // A new press ends a shot before the game reads it, so the same press is the first move.
+    if w.state == RACE_READY && !w.shot.had_opening() {
+        w.shot.open(w.opening_path(inp), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
+    let was = w.state
     let all = pads()
     // First, so that a finger on a driving control is not also one on a button.
     w.asked = w.drive.read(inp, dt, w.car.speed())
@@ -701,6 +754,13 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.rescued_for = std.f32.max(w.rescued_for - dt, 0.0)
     w.feel(inp, dt)
     w.follow(inp, dt)
+    // A key already down on the very first frame starts the count: do not film over the lamps.
+    if w.state != RACE_READY && w.shot.holding() {
+        w.shot.stop()
+    }
+    if was == RACE_RUN && w.state == RACE_DONE {
+        w.shot.finish(w.finish_path(inp), 4, FINISH_SECONDS, inp)
+    }
 }
 
 /// Sound and vibration from what the car did this frame.
@@ -959,7 +1019,8 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let l = look()
     let at = w.shown()
     let pos = simkit.v3(at.x, at.y, at.z)
-    let cam = w.camera(inp, at)
+    let live = w.camera(inp, at)
+    let cam = w.shot.camera(live)
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
@@ -967,7 +1028,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let d = simkit.draw_new()
     w.drawn = 0
 
-    let light = simkit.shadow_matrix_with(l, pos.add(simkit.flat_ahead(cam).scale(24.0)))
+    let light = simkit.shadow_matrix_with(l, pos.add(simkit.flat_ahead(live).scale(24.0)))
     simkit.shadow_pass(mut d, mut out, light)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
     for i in w.chunks..w.chunks * 2 {
@@ -1019,7 +1080,11 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
 
     simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(w.car.speed(), 0.0, inp.calm), MESH_SCREEN_AT)
     simkit.hud_begin(mut d, mut out)
-    w.dials(mut d, mut out, inp)
+    w.shot.draw(mut d, mut out, inp, MESH_SHOT_AT)
+    // A shot shows the picture and the buttons only.
+    if !w.shot.playing() {
+        w.dials(mut d, mut out, inp)
+    }
     simkit.draw_pads(mut d, mut out, inp, pads(), w.down, MESH_DISC_AT)
     w.drive.draw(mut d, mut out, inp, MESH_DISC_AT)
     d.end(mut out)
