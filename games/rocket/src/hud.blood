@@ -48,7 +48,7 @@ fn Game.gauge_words(g: Game) -> str {
     let (floor, floor_vy, _) = g.under()
     if g.phase == FLY && g.done_goal && g.r.vy - floor_vy < -0.5 {
         let speed = whole(floor_vy - g.r.vy)
-        let word = if g.r.vy - floor_vy >= -6.5 { "gentle" } else { "too fast" }
+        let word = if g.r.vy - floor_vy >= (if g.gentle() { -9.0 } else { -6.5 }) { "gentle" } else { "too fast" }
         return "Height $high m · Down $speed m/s, $word"
     }
     "Height $high m"
@@ -191,17 +191,21 @@ pub fn World.draw_hud(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.
     let (floor, floor_vy, _) = g.under()
     // A big green or red lamp while coming down: is this gentle enough?
     if g.phase == FLY && g.done_goal && !g.r.ground && g.r.y - floor < 80.0 {
-        let soft = g.r.vy - floor_vy >= -6.5 && std.f32.abs(g.r.th) < 0.22 && std.f32.abs(g.r.vx) <= 4.5
+        let soft = soft_enough(g.r, floor_vy, g.gentle())
         if soft { disc(mut d, mut out, inp, left + 14.0, top + high + 20.0, 13.0, 0.15, 0.85, 0.30, 0.95) } else { disc(mut d, mut out, inp, left + 14.0, top + high + 20.0, 13.0, 0.95, 0.22, 0.15, 0.95) }
     }
     // Progress bars for the goals that fill up.
+    // The words cover the top left: on a wide screen the bar sits to their right.
+    let bar_x = inp.width * (if wide { 0.45 } else { 0.25 })
+    let bar_y = if wide { 22.0 } else { top - 14.0 }
+    let bar_w = inp.width * (if wide { 0.36 } else { 0.5 })
     if g.phase == FLY && g.level == L_HOVER && !g.done_goal {
-        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5, 10.0, 0.06, 0.08, 0.16, 0.55)
-        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5 * g.hover / HOVER_SECONDS, 10.0, 1.0, 0.86, 0.20, 0.95)
+        bar(mut d, mut out, inp, bar_x, bar_y, bar_w, 10.0, 0.06, 0.08, 0.16, 0.55)
+        bar(mut d, mut out, inp, bar_x, bar_y, bar_w * g.hover / HOVER_SECONDS, 10.0, 1.0, 0.86, 0.20, 0.95)
     }
     if g.phase == FLY && g.level == L_SATELLITE && g.released == 0.0 {
-        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5, 10.0, 0.06, 0.08, 0.16, 0.55)
-        bar(mut d, mut out, inp, inp.width * 0.25, top - 14.0, inp.width * 0.5 * simkit.clampf(std.f32.abs(g.r.vx) / ORBIT_ENOUGH, 0.0, 1.0), 10.0, 0.40, 1.0, 0.55, 0.95)
+        bar(mut d, mut out, inp, bar_x, bar_y, bar_w, 10.0, 0.06, 0.08, 0.16, 0.55)
+        bar(mut d, mut out, inp, bar_x, bar_y, bar_w * simkit.clampf(std.f32.abs(g.r.vx) / ORBIT_ENOUGH, 0.0, 1.0), 10.0, 0.40, 1.0, 0.55, 0.95)
     }
     // A pulsing halo on the button to press now.
     let cue = g.cue()

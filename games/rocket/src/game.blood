@@ -119,6 +119,9 @@ pub fn Game.restore(mut g: Game, saved: u32) {
     g.assist = (saved & (1 << 16)) == 0
 }
 
+/// Steady ON gives the first three flights extra help. Later ones stay a real challenge.
+pub fn Game.gentle(g: Game) -> bool { g.assist && g.level <= L_PAD }
+
 /// Whether the level starts standing on the pad.
 pub fn Game.from_pad(g: Game) -> bool { level_start(g.level).ground }
 
@@ -284,7 +287,7 @@ fn Game.fly(mut g: Game, go: bool, tilt: f32, floor: f32, floor_vy: f32) {
         if g.released >= 2.6 { g.win() }
         return
     }
-    let c = Cmd { go: go || lifting, tilt: tilt, assist: g.assist, landing: g.done_goal }
+    let c = Cmd { go: go || lifting, tilt: tilt, assist: g.assist, landing: g.done_goal, gentle: g.gentle() }
     let a = Air { floor: floor, floor_vy: floor_vy, wind: wind_at(g.level, g.time), hover: if g.level == L_HOVER && !g.done_goal { HOVER_AT } else { 0.0 }, mark: g.mark_x(), orbit: g.level == L_SATELLITE }
     g.r.step(c, a)
     if g.level != L_SATELLITE {
@@ -351,7 +354,7 @@ fn Game.touchdown(mut g: Game) {
     let (floor, floor_vy, solid) = g.under()
     if g.r.y > floor || g.r.vy - floor_vy > 0.0 { return }
     // A deck's side is not a landing: coming in well below it means the sea beside it.
-    if !solid || !soft_enough(g.r, floor_vy) {
+    if !solid || !soft_enough(g.r, floor_vy, g.gentle()) {
         g.r.y = floor
         g.bounce()
         return

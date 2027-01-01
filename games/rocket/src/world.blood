@@ -233,7 +233,11 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
             w.g.act()
             // A new level starts afresh, camera and all.
             if w.g.level != level || w.g.phase == MENU { w.snap = true }
-            if w.g.level != level { w.hold_off() }
+            if w.g.level != level {
+                // Nor does the press that got here light anything on the new screen.
+                w.hold_off()
+                lit = 0
+            }
         }
     }
     w.lit = lit
@@ -255,6 +259,11 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.sounds(events)
     w.feel(events, inp.dt, inp.calm)
     w.follow(inp)
+    // The drawing reads keys too: a key still held from the last screen must not light a button.
+    if (w.stale_keys & 1) != 0 { inp.keys.left = false }
+    if (w.stale_keys & 2) != 0 { inp.keys.right = false }
+    if (w.stale_keys & 4) != 0 { inp.keys.throttle = false }
+    if (w.stale_keys & 16) != 0 { inp.keys.handbrake = false }
 }
 
 /// A long burn shakes only for this long.
@@ -328,6 +337,22 @@ pub fn World.frame_for(w: World) -> (f32, f32, f32, f32) {
     (r.x + r.vx * 0.2, r.mid_y() + simkit.clampf(r.vy * 0.4, -10.0, 12.0), 27.0, 16.0)
 }
 
+/// A star this far above the rocket, or nearer, is worth making room for.
+const STAR_NEAR: f32 = 45.0
+
+/// How far up the next star to catch is, and its height; no gap when there is none to show.
+fn World.star_ahead(w: World) -> (f32, f32) {
+    let g = w.g
+    if !(g.phase == READY || g.phase == COUNT || g.phase == FLY) { return (0.0, 0.0) }
+    for i in 0..star_count(g.level) {
+        if (g.stars & (1 << i)) == 0 {
+            let s = star_at(g.level, i)
+            return (s.y - g.r.mid_y(), s.y)
+        }
+    }
+    (0.0, 0.0)
+}
+
 fn World.follow(mut w: World, inp: simkit.Input) {
     let (x, want_y, half_h, half_w) = w.frame_for()
     let y = want_y
@@ -335,6 +360,13 @@ fn World.follow(mut w: World, inp: simkit.Input) {
     let tan = std.f32.tan(simkit.view_fovy(FOV, aspect) * 0.5)
     // The buttons cover the bottom of the screen, so leave room under the picture.
     let d = simkit.clampf(std.f32.max(half_h * 1.22 / tan, half_w / (tan * aspect)), 30.0, 320.0)
+    // Tall screens: draw back and look up, so a star just ahead shows under the words.
+    let (gap, star) = w.star_ahead()
+    if aspect < 0.8 && gap > 0.0 && gap < STAR_NEAR {
+        let reach = simkit.clampf(gap / 0.76, d * tan, d * tan * 1.7)
+        d = reach / tan
+        y = simkit.clampf(star - reach * 0.26, y, w.g.r.mid_y() + reach * 0.5)
+    }
     // Tall screens: leave the sky under the words empty, so they hide no tower.
     if aspect < 0.8 && (w.g.phase == READY || w.g.phase == COUNT) { y += d * tan * 0.2 }
     if w.snap {
