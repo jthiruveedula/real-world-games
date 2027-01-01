@@ -90,6 +90,9 @@ pub struct World {
     ring: simkit.V3
     time: f32
     mix: simkit.Mixer
+    buzz: simkit.Haptics
+    /// Whether the toy was against the fence last frame.
+    fenced: bool
 }
 
 fn ground_mesh() -> simkit.Mesh {
@@ -132,7 +135,7 @@ pub fn world_new() -> World {
     meshes.push(simkit.arrow_mesh())
     meshes.push(ring_mesh())
     let start = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), down: 0, touching: false, ring: simkit.v3(6.0, 0.0, 14.0), time: 0.0, mix: simkit.mixer_new(move sound_loop_list()) }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), down: 0, touching: false, ring: simkit.v3(6.0, 0.0, 14.0), time: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), fenced: false }
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
@@ -170,6 +173,18 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.mix.voice(SOUND_ENGINE, 0.12 + 0.2 * pace, 0.7 + pace)
     w.mix.voice(SOUND_HORN, 0.5, 1.0)
     w.mix.shot(SOUND_HORN, (touch.pressed & (1 << PAD_HORN)) != 0)
+    // Vibration: a tap for the horn, a bump on reaching the fence, a rumble while pushing at it.
+    w.buzz.tick(inp.dt)
+    if (touch.pressed & (1 << PAD_HORN)) != 0 {
+        w.buzz.tap()
+    }
+    let fenced = std.f32.abs(body.x) >= HALF_GROUND || std.f32.abs(body.z) >= HALF_GROUND
+    if fenced && !w.fenced {
+        w.buzz.bump()
+    } else if fenced && (c.throttle || c.back) {
+        w.buzz.rumble()
+    }
+    w.fenced = fenced
 }
 
 /// Where to draw the toy: between the two newest ticks.

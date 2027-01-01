@@ -28,3 +28,24 @@ test "the toy stays on the ground" {
     }
     assert(b.z == HALF_GROUND)
 }
+
+test "the horn taps and the fence bumps, once each" {
+    let w = world_new()
+    let out: [f32; 16] = [0.0; 16]
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.016666667
+    raw[1] = 1280.0
+    raw[2] = 720.0
+    // H, the horn's key.
+    raw[4] = 1.0
+    raw[5] = 72.0
+    w.update(simkit.read_input(raw))
+    assert(w.buzz.drain(mut out) == 1 && out[0] == 12.0)
+    raw[4] = 0.0
+    w.now.z = HALF_GROUND
+    w.before = w.now
+    w.update(simkit.read_input(raw))
+    assert(w.buzz.drain(mut out) == 1 && out[0] == 22.0)
+    w.update(simkit.read_input(raw))
+    assert(w.buzz.drain(mut out) == 0)
+}
