@@ -17,21 +17,21 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **167.2 KB** (budget 300 KB). The page measures and
+Module size: **224.0 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Other games on the same kit
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
-| Coast Rally | `games/rally/` | 221.4 KB | [docs/rally.md](docs/rally.md) |
-| Mountain Train | `games/train/` | 214.8 KB | [docs/train.md](docs/train.md) |
-| Harbour Pilot | `games/boat/` | 214.1 KB | [docs/boat.md](docs/boat.md) |
-| Farm Day | `games/tractor/` | 246.3 KB | [docs/tractor.md](docs/tractor.md) |
-| Little Airfield | `games/plane/` | 204.1 KB | [docs/plane.md](docs/plane.md) |
-| Rescue Day | `games/fire/` | 238.3 KB | [docs/fire.md](docs/fire.md) |
-| Rocket Day | `games/rocket/` | 154.5 KB | [docs/rocket.md](docs/rocket.md) |
-| Digger Site | `games/digger/` | 145.4 KB | [docs/digger.md](docs/digger.md) |
+| Coast Rally | `games/rally/` | 253.8 KB | [docs/rally.md](docs/rally.md) |
+| Mountain Train | `games/train/` | 219.4 KB | [docs/train.md](docs/train.md) |
+| Harbour Pilot | `games/boat/` | 218.5 KB | [docs/boat.md](docs/boat.md) |
+| Farm Day | `games/tractor/` | 249.1 KB | [docs/tractor.md](docs/tractor.md) |
+| Little Airfield | `games/plane/` | 207.0 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 241.1 KB | [docs/fire.md](docs/fire.md) |
+| Rocket Day | `games/rocket/` | 158.3 KB | [docs/rocket.md](docs/rocket.md) |
+| Digger Site | `games/digger/` | 149.2 KB | [docs/digger.md](docs/digger.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
@@ -70,7 +70,7 @@ node --test tests/wasm.test.mjs        # the built module, after ./build.sh
 
 | Action | Keyboard | Touch |
 | --- | --- | --- |
-| Steer (also rolls a parked truck gently) | A / D or left / right | slide a thumb on the left side |
+| Steer (also rolls a parked truck gently) | A / D or left / right | slide a thumb on the left side, or switch to an on-screen wheel or tilt with the Steer button |
 | Accelerate, brake and reverse | W / S or up / down | gas and brake pedals on the right, farther up is harder |
 | Drift | Space | drift button |
 | Camera: chase or orbit | C | camera button, top right |
