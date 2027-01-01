@@ -1,0 +1,277 @@
+namespace rocket
+
+fn run(mut g: Game, ticks: u32, go: bool, tilt: f32) {
+    for _ in 0..ticks {
+        g.tick(go, tilt)
+    }
+}
+
+/// A level already in the air, just over what it should land on.
+fn coming_down(level: u32, x: f32, above: f32, vy: f32) -> Game {
+    let g = game_new()
+    g.begin(level)
+    g.enter(FLY)
+    g.clock = 5.0
+    g.r.x = x
+    let (floor, _, _) = g.under()
+    g.r.y = floor + above
+    g.r.vy = vy
+    g.r.vx = 0.0
+    g.r.ground = false
+    g.done_goal = true
+    g.before = g.r
+    g
+}
+
+fn hopper() -> Rocket { rocket_at(HOPPER, 0.0, 100.0, false) }
+
+test "burning fuel makes the rocket lighter and quicker" {
+    let r = hopper()
+    let c = no_cmd()
+    c.go = true
+    let heavy = r.mass()
+    let first: f32 = 0.0
+    let last: f32 = 0.0
+    for i in 0..1200 {
+        let before = r.vy
+        r.step(c, still_air())
+        // Thrust over mass, less gravity; drag is tiny this slow.
+        if i == 0 { first = r.max_thrust() / r.mass() }
+        if i == 1199 { last = r.max_thrust() / r.mass() }
+        assert(r.vy - before < 100.0)
+    }
+    assert(r.mass() < heavy)
+    assert(last > first)
+}
+
+test "the air thins with height" {
+    let low = rocket_at(HOPPER, 0.0, 10.0, false)
+    let high = rocket_at(HOPPER, 0.0, 800.0, false)
+    low.vy = -40.0
+    high.vy = -40.0
+    for _ in 0..12 {
+        low.step(no_cmd(), still_air())
+        high.step(no_cmd(), still_air())
+    }
+    assert(high.vy < low.vy)
+}
+
+test "frame rate does not change the flight" {
+    let a = steps_run(1.0 / 60.0, 120)
+    let b = steps_run(1.0 / 30.0, 60)
+    assert(std.f32.abs(a - b) < 0.5)
+}
+
+fn steps_run(dt: f32, frames: u32) -> f32 {
+    let w = simkit.steps_new(TICK)
+    let g = game_new()
+    g.begin(L_HOP)
+    g.enter(FLY)
+    g.clock = 5.0
+    for _ in 0..frames {
+        w.add(dt)
+        while w.next() {
+            g.tick(true, 0.0)
+        }
+    }
+    g.r.y
+}
+
+test "the pad counts down before it lifts" {
+    let g = game_new()
+    g.begin(L_HOP)
+    assert(g.action() == "Launch")
+    g.act()
+    run(mut g, 120, false, 0.0)
+    assert(g.phase == COUNT && g.r.ground)
+    run(mut g, 300, false, 0.0)
+    assert(g.phase == FLY && !g.r.ground)
+}
+
+test "the hop level wins on a soft landing after its star" {
+    let g = coming_down(L_HOP, 0.0, 0.3, -2.0)
+    g.stars = 1
+    run(mut g, 120, false, 0.0)
+    assert(g.phase == WIN && (g.finished & (1 << L_HOP)) != 0)
+}
+
+test "a hard landing bounces and starts the level again, on every landing level" {
+    for level in 0..LEVELS {
+        let g = coming_down(level, 0.0, 0.3, -20.0)
+        if level == L_SHIP { g.r.x = ship_x(g.time) }
+        run(mut g, 30, false, 0.0)
+        assert(g.phase == BOUNCE)
+        run(mut g, 300, false, 0.0)
+        assert(g.phase == READY && g.finished == 0)
+    }
+}
+
+test "the pad, ship and wind levels win only on their mark" {
+    for level in [L_PAD, L_SHIP, L_WIND] {
+        let good = coming_down(level, 0.0, 0.3, -2.0)
+        if level == L_SHIP {
+            good.r.x = ship_x(good.time)
+            let (floor, vy, _) = good.under()
+            good.r.y = floor + 0.2
+            good.r.vy = vy - 2.0
+        }
+        run(mut good, 60, false, 0.0)
+        assert(good.phase == WIN)
+    }
+    let beside = coming_down(L_PAD, 15.0, 0.3, -2.0)
+    run(mut beside, 120, false, 0.0)
+    assert(beside.phase == FLY && beside.missed)
+    let sea = coming_down(L_SHIP, 40.0, 0.3, -2.0)
+    run(mut sea, 120, false, 0.0)
+    assert(sea.phase == BOUNCE)
+}
+
+test "holding steady in the ring finishes the hover goal" {
+    let g = game_new()
+    g.begin(L_HOVER)
+    g.enter(FLY)
+    g.clock = 5.0
+    g.r.ground = false
+    g.r.y = HOVER_AT - g.r.tall() * 0.5
+    for _ in 0..600 {
+        g.tick(true, 0.0)
+    }
+    assert(g.done_goal && g.phase == FLY)
+}
+
+test "three stars finish the star level" {
+    let g = game_new()
+    g.begin(L_STARS)
+    g.enter(FLY)
+    g.clock = 5.0
+    g.r.ground = false
+    for i in 0..3 {
+        let s = star_at(L_STARS, i.to_u32())
+        g.r.x = s.x
+        g.r.y = s.y - g.r.tall() * 0.5
+        g.r.vy = 0.0
+        g.r.vx = 0.0
+        g.tick(true, 0.0)
+    }
+    assert(g.phase == WIN)
+}
+
+test "the empty stage drops, then the upper stage reaches its height" {
+    let g = game_new()
+    g.begin(L_STAGES)
+    g.enter(FLY)
+    g.clock = 5.0
+    g.r.ground = false
+    g.r.y = DROP_FROM + 5.0
+    g.r.vy = 20.0
+    assert(g.action() == "Drop")
+    g.act()
+    assert(g.r.kind == UPPER && g.spent.on && (g.events & EV_SEPARATE) != 0)
+    g.r.y = STAGE_GOAL + 1.0
+    g.tick(true, 0.0)
+    assert(g.phase == WIN)
+}
+
+test "the satellite is let go only when high and fast" {
+    let g = game_new()
+    g.begin(L_SATELLITE)
+    g.enter(FLY)
+    g.r.y = ORBIT_HEIGHT + 20.0
+    g.r.vx = 10.0
+    assert(g.action() == "")
+    g.r.vx = ORBIT_ENOUGH + 1.0
+    assert(g.action() == "Let go")
+    g.act()
+    run(mut g, 400, false, 0.0)
+    assert(g.phase == WIN)
+    let low = game_new()
+    low.begin(L_SATELLITE)
+    low.enter(FLY)
+    low.r.y = 240.0
+    low.tick(false, 0.0)
+    assert(low.phase == BOUNCE)
+}
+
+test "progress comes back" {
+    let g = game_new()
+    g.finished = 5
+    g.level = 3
+    g.assist = false
+    let h = game_new()
+    h.restore(g.progress())
+    assert(h.finished == 5 && h.level == 3 && !h.assist)
+}
+
+test "the buttons fit phones, a tablet and desktops" {
+    for act in ["", "Let go"] {
+        let all = pads(act)
+        assert(simkit.pads_fit(all, 320.0, 568.0))
+        assert(simkit.pads_fit(all, 375.0, 667.0))
+        assert(simkit.pads_fit(all, 667.0, 375.0))
+        assert(simkit.pads_fit(all, 768.0, 1024.0))
+        assert(simkit.pads_fit(all, 1280.0, 720.0))
+    }
+}
+
+fn apart(width: f32, height: f32) -> bool {
+    let s = menu_spots(width, height)
+    for i in 0..s.len() {
+        if s[i].x - s[i].r < 0.0 || s[i].x + s[i].r > width || s[i].y + s[i].r > height { return false }
+        for j in i + 1..s.len() {
+            let dx = s[i].x - s[j].x
+            let dy = s[i].y - s[j].y
+            if dx * dx + dy * dy < (s[i].r + s[j].r) * (s[i].r + s[j].r) { return false }
+        }
+    }
+    true
+}
+
+test "the level discs do not overlap" {
+    assert(apart(320.0, 568.0))
+    assert(apart(375.0, 667.0))
+    assert(apart(667.0, 375.0))
+    assert(apart(568.0, 320.0))
+    assert(apart(768.0, 1024.0))
+    assert(apart(1280.0, 720.0))
+}
+
+fn buzzed(mut w: World, e: u32) -> f32 {
+    w.buzz.tick(1.0)
+    w.feel(e, 0.0, false)
+    let out: [f32; 16] = [0.0; 16]
+    if w.buzz.drain(mut out) == 0 { return 0.0 }
+    out[0]
+}
+
+test "key moments buzz once and waiting on the pad is still" {
+    let w = world_new()
+    w.g.begin(L_HOP)
+    for _ in 0..120 {
+        assert(buzzed(mut w, 0) == 0.0)
+    }
+    assert(buzzed(mut w, EV_BEEP) == 12.0)
+    assert(buzzed(mut w, EV_SEPARATE) == 40.0)
+    assert(buzzed(mut w, EV_BOUNCE) == 40.0)
+    assert(buzzed(mut w, EV_TOUCH) == 22.0)
+    assert(buzzed(mut w, EV_WIN | EV_TOUCH) == 18.0)
+    assert(buzzed(mut w, 0) == 0.0)
+}
+
+test "a long burn stops shaking" {
+    let w = world_new()
+    w.g.begin(L_HOP)
+    w.g.enter(FLY)
+    w.g.r.ground = false
+    w.g.r.thr = 1.0
+    let out: [f32; 16] = [0.0; 16]
+    let shakes: u32 = 0
+    let late: u32 = 0
+    for i in 0..600 {
+        w.feel(0, 1.0 / 60.0, false)
+        if w.buzz.drain(mut out) > 0 {
+            shakes += 1
+            if i > 100 { late += 1 }
+        }
+    }
+    assert(shakes > 2 && late == 0)
+}

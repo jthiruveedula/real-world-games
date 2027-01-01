@@ -200,7 +200,26 @@ fn gentle(t: f32) -> f32 { t * (0.5 + 0.5 * std.f32.abs(t)) }
 fn approach(v: f32, target: f32, step: f32) -> f32 { v + clampf(target - v, -step, step) }
 
 /// Fingers, keys and pad together. `speed` is metres a second; keys steer more slowly at speed.
+/// Let go of everything. Automatic gas then waits for a finger on a control again (one still
+/// held counts). `read` does this by itself when the player has been away; a game can call it
+/// when it puts the car back.
+pub fn DriveControls.reset(mut c: DriveControls) {
+    c.fingers = 0
+    c.meant = false
+    c.started = false
+    c.held = false
+    c.hand = false
+    c.steer = 0.0
+    c.key_gas = 0.0
+    c.key_brake = 0.0
+    c.gas = 0.0
+    c.brake = 0.0
+}
+
 pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32) -> DriveInput {
+    if inp.away {
+        c.reset()
+    }
     c.showing = inp.finger_last
     c.easy = inp.easy
     let s = drive_spots(inp.width, inp.height, c.easy)
@@ -332,7 +351,10 @@ pub fn DriveControls.label_lines(c: DriveControls, width: f32, height: f32) -> s
         return out
     }
     let s = drive_spots(width, height, c.easy)
-    label_line(mut out, s.rest_x, s.rest_y, 34.0, "Steer")
+    // The ring goes where the thumb is, so the word waits for it to lift.
+    if !c.held {
+        label_line(mut out, s.rest_x, s.rest_y, 34.0, "Steer")
+    }
     label_line(mut out, s.brake_x, s.brake_y, s.brake_rx, "Brake")
     if !c.easy {
         label_line(mut out, s.gas_x, s.gas_y, s.gas_rx, "Go")

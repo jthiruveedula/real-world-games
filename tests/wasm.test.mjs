@@ -84,11 +84,10 @@ test('the truck drives, brakes and reverses on key input', async () => {
   assert.match(g.hud(), /km\/h {2}R/);
 });
 
-test('a finger on the accelerator button drives the truck', async () => {
+test('a finger on the gas pedal drives the truck', async () => {
   const g = await boot();
   const phone = { width: 375, height: 667, touch: 1 };
-  const r = Math.min(375, 667) * 0.11;
-  const gas = [375 - 12 - r, 667 - 46 - r - r * 0.4];
+  const gas = [315, 480];
   g.play(120, { ...phone, pointers: [gas] });
   assert.ok(g.kmh() > 30, g.hud());
 });

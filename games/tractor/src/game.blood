@@ -16,6 +16,7 @@ pub const PH_BARN_IN: u32 = 6
 pub const PH_DONE: u32 = 7
 
 pub const LEVELS: u32 = 10
+const HAND_AFTER: f32 = 60.0
 pub const SILO_STOP_X: f32 = -22.0
 pub const SILO_STOP_Z: f32 = -11.0
 
@@ -82,6 +83,8 @@ pub struct Game {
     star: bool
     worked: f32
     help: Rescue
+    /// Seconds a chick has driven without working any new ground.
+    idle_work: f32
 }
 
 pub fn job_step(level: u32, k: u32) -> u32 {
@@ -166,6 +169,7 @@ pub fn game_new(stage: u32, level: u32, seed: u32) -> Game {
         star: false
         worked: 0.0
         help: rescue_new()
+        idle_work: 0.0
     }
     g.open(level)
     g
@@ -226,6 +230,7 @@ pub fn Game.open(mut g: Game, level: u32) {
     g.strayed_n = 0.0
     g.star = false
     g.worked = 0.0
+    g.silo = 0.0
     g.enter(job_step(level, 0))
 }
 
@@ -235,7 +240,19 @@ pub fn tool_of(phase: u32) -> u32 { if phase == PH_SOW || phase == PH_GROW { TOO
 pub fn field_phase(phase: u32) -> bool { phase == PH_PLOUGH || phase == PH_SOW || phase == PH_HARVEST }
 
 fn Game.plan_rows(mut g: Game) {
-    let order = job_order(g.lane0, g.lane1)
+    // Only rows with work left, so a new plan does not tour the finished ones.
+    let all = job_order(g.lane0, g.lane1)
+    let order: Vec<u32> = []
+    for lane in all {
+        if !g.row_done(lane) {
+            order.push(lane)
+        }
+    }
+    if order.len() == 0 {
+        for lane in all {
+            order.push(lane)
+        }
+    }
     row_path(mut g.path, g.truck.rear(), order, g.z0, g.z1)
     if g.level == 8 {
         bend_round_oak(mut g.path)
@@ -266,6 +283,7 @@ fn Game.route(mut g: Game, points: Vec<P2>) {
 pub fn Game.enter(mut g: Game, phase: u32) {
     g.phase = phase
     g.phase_t = 0.0
+    g.idle_work = 0.0
     g.path.clear()
     g.lowered = field_phase(phase) && g.stage != HORSE
     if phase == PH_PLOUGH && g.level == 10 {
@@ -305,25 +323,31 @@ pub fn Game.next_level(mut g: Game) {
 pub fn result_state(phase: u32) -> u32 { if phase == PH_PLOUGH { PLOUGHED } else if phase == PH_SOW { SOWN } else { CUT } }
 fn source_state(phase: u32) -> u32 { if phase == PH_PLOUGH { STUBBLE } else if phase == PH_SOW { PLOUGHED } else { RIPE } }
 
+/// Nine tenths of a lane worked counts as the whole row.
+fn Game.row_done(g: Game, lane: u32) -> bool {
+    let want = result_state(g.phase)
+    let all: u32 = 0
+    let got: u32 = 0
+    for j in 0..ROWS {
+        for i in 0..3 {
+            let c = (j * COLS + lane * 3 + i.to_u32()).to_u64()
+            if g.field.target[c] {
+                all += 1
+                if g.field.state[c] == want {
+                    got += 1
+                }
+            }
+        }
+    }
+    all > 0 && got * 10 >= all * 9
+}
+
 /// Rows of this job that are finished, and how many there are.
 pub fn Game.rows_done(g: Game) -> (u32, u32) {
     let want = result_state(g.phase)
     let done: u32 = 0
     for lane in g.lane0..g.lane1 + 1 {
-        let all: u32 = 0
-        let got: u32 = 0
-        for j in 0..ROWS {
-            for i in 0..3 {
-                let c = (j * COLS + lane * 3 + i.to_u32()).to_u64()
-                if g.field.target[c] {
-                    all += 1
-                    if g.field.state[c] == want {
-                        got += 1
-                    }
-                }
-            }
-        }
-        if all > 0 && got * 10 >= all * 9 {
+        if g.row_done(lane) {
             done += 1
         }
     }
@@ -403,7 +427,7 @@ fn Game.wants(mut g: Game, i: Intent) -> Drive {
     }
     if g.stage == DOG {
         if d.go < 0.0 {
-            let target: f32 = if d.steer > 0.1 { -0.45 } else if d.steer < -0.1 { 0.45 } else if g.phase == PH_BARN_IN { dock_angle(g.truck, BARN_X) } else { 0.0 }
+            let target: f32 = if std.f32.abs(d.steer) > 0.05 { -0.45 * d.steer / STEER_MAX } else if g.phase == PH_BARN_IN { dock_angle(g.truck, BARN_X) } else { 0.0 }
             d.steer = assist_steer(g.truck, target)
         } else {
             d = g.row_help(d)
@@ -493,7 +517,34 @@ pub fn Game.tick(mut g: Game, i: Intent) {
         }
     }
     g.work()
+    g.lend_a_hand()
     g.advance(d)
+}
+
+/// A chick cannot steer out of a muddle, so after a long spell of getting nowhere the
+/// tractor is set down at the start of the job again. The work done stays done.
+fn Game.lend_a_hand(mut g: Game) {
+    if g.stage != CHICK || g.awake <= 0.0 || !field_phase(g.phase) {
+        g.idle_work = 0.0
+        return
+    }
+    g.idle_work += TICK
+    if g.idle_work < HAND_AFTER {
+        return
+    }
+    g.idle_work = 0.0
+    let load = g.truck.load
+    let order = job_order(g.lane0, g.lane1)
+    g.truck = truck_at(lane_x(order[0]), g.z0 - 3.0, 0.0)
+    g.truck.load = load
+    g.before = g.truck
+    g.help.reset(g.truck)
+    g.blocked = 0.0
+    g.unstick = 0.0
+    g.folded = false
+    g.plan_rows()
+    g.life.puff(SPECK_GLINT, v(g.truck.x, 1.5, g.truck.z), 1.0, 2.0, 0.2, 1.0)
+    g.events = g.events | EV_HORN
 }
 
 /// The tow out of a tight corner: the driver rests until it is over.
@@ -504,8 +555,13 @@ fn Game.pull(mut g: Game) {
         g.blocked = 0.0
         g.unstick = 0.0
         g.folded = false
-        // Pick the autopilot's line up again from a little way back.
-        g.path.at = if g.path.at > 8 { g.path.at - 8 } else { 0 }
+        // A line that led into the corner would lead there again: plan afresh in the
+        // field, and elsewhere pick the route up from a little way back.
+        if field_phase(g.phase) {
+            g.plan_rows()
+        } else {
+            g.path.at = if g.path.at > 8 { g.path.at - 8 } else { 0 }
+        }
     }
     g.advance(drive_none())
 }
@@ -527,6 +583,7 @@ fn Game.work(mut g: Game) {
         return
     }
     g.worked = 0.3
+    g.idle_work = 0.0
     g.tracks.wipe(g.field.fresh)
     for c in g.field.fresh {
         let at = v(cell_x(c), 0.2, cell_z(c))

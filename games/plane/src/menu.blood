@@ -70,13 +70,22 @@ fn push_line(mut s: str, x: f32, y: f32, r: f32, text: str) {
 }
 
 /// The words the host writes over the menu.
-pub fn menu_labels(w: f32, h: f32) -> str {
+/// `done` has a bit for each level already landed: those wear a star.
+pub fn menu_labels(w: f32, h: f32, done: u32) -> str {
     let s = ""
     for spot in menu_layout(w, h) {
         if spot.id < SPOT_LEVEL {
             push_line(mut s, spot.x, spot.y, spot.r, age_name(spot.id))
         } else {
-            push_line(mut s, spot.x, spot.y + spot.r + 11.0, spot.r, level_name(spot.id - SPOT_LEVEL + 1))
+            let i = spot.id - SPOT_LEVEL
+            let name = level_name(i + 1)
+            if (done & (1 << i)) != 0 {
+                let starred = "★ "
+                starred.push(name)
+                push_line(mut s, spot.x, spot.y + spot.r + 11.0, spot.r, starred)
+            } else {
+                push_line(mut s, spot.x, spot.y + spot.r + 11.0, spot.r, name)
+            }
         }
     }
     s

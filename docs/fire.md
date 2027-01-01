@@ -13,6 +13,11 @@ is no clock and there is no way to lose.
 | 5-8 | Hold Go; steering is helped and the engine is kept on the road, so holding Go always arrives | Press Up, nudge Left and Right, hold Water |
 | 9+ | Steer, brake and reverse, park in the box facing either way (hints say which way) | Turn, lift, extend and aim by hand; a ring shows where water will fall |
 
+## Stars
+
+Every finished call gets a ★ on its button in the menu. The stars are kept for the next
+visit, which picks the first call still without one.
+
 ## Controls
 
 Every button is on screen. Keys:
@@ -32,12 +37,18 @@ Every button is on screen. Keys:
 
 A finger can also tap the open picture to start or splash, and drag to aim.
 
+## The station crew
+
+The station dog sits by the parking bay and wags, so the place to stop has a
+friend in it. Once the engine is parked a firefighter stands beside it, watches
+the smoke, then turns round and waves on the cheer. Reduced motion stops the wag.
+
 ## Size
 
-- Module: 213.1 KB. Whole page: 303.4 KB.
-- Scene: 111,788 triangles; 231,000 to 250,000 drawn a frame including the
-  shadow pass (`window.sim.stats` in headless Chrome on a Mac, 60 frames a
-  second there).
+- Module: 220.3 KB.
+- Scene: 112,880 triangles held; up to about 255,000 drawn a frame including the
+  shadow pass; the draw list peaks near 6,500 floats of 32,768 (a scripted run
+  of all ten calls through the module in Node).
 - No model, texture or audio files.
 
 ## Where it differs from the design

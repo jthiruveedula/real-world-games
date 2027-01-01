@@ -109,3 +109,17 @@ test "a frame stays under sixty thousand triangles" {
     let spare = all[M_PLOUGH.to_u64()].triangles() + all[M_SEEDER.to_u64()].triangles()
     assert(held + shadowed + (first + second) * 30 - spare * 2 <= 60000)
 }
+
+test "starting a level again empties the silo" {
+    let g = game_new(CHICK, 3, 1)
+    let i = intent_none()
+    i.wake = true
+    let n: u32 = 0
+    while g.silo <= 0.0 && n < 100000 {
+        g.tick(i)
+        n += 1
+    }
+    assert(g.silo > 0.0)
+    g.open(3)
+    assert(g.silo == 0.0)
+}

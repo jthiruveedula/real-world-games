@@ -1,0 +1,361 @@
+namespace rocket
+
+// The play: phases, goals, touchdowns and what each moment sets off.
+// Everything that matters runs in fixed ticks, so frame rate never changes it.
+
+pub const MENU: u32 = 0
+pub const READY: u32 = 1
+pub const COUNT: u32 = 2
+pub const FLY: u32 = 3
+pub const BOUNCE: u32 = 4
+pub const WIN: u32 = 5
+
+// Moments, as bits gathered over a frame's ticks: each drives a sound and, later, a buzz.
+pub const EV_BEEP: u32 = 1
+pub const EV_LAUNCH: u32 = 2
+pub const EV_SEPARATE: u32 = 4
+pub const EV_STAR: u32 = 8
+pub const EV_LEGS: u32 = 16
+pub const EV_TOUCH: u32 = 32
+pub const EV_BOUNCE: u32 = 64
+pub const EV_RELEASE: u32 = 128
+pub const EV_WIN: u32 = 256
+
+const COUNT_SECONDS: f32 = 3.0
+/// How long the engine holds itself open after a launch.
+const LIFT_SECONDS: f32 = 1.6
+const BOUNCE_SECONDS: f32 = 1.9
+const WALL: f32 = 150.0
+const CEILING: f32 = 320.0
+const PUFFS: u64 = 30
+
+@derive(Copy)
+pub struct Puff { x: f32, y: f32, vx: f32, vy: f32, age: f32 }
+
+/// A dropped stage on its way down.
+@derive(Copy)
+pub struct Spent { x: f32, y: f32, vx: f32, vy: f32, th: f32, on: bool }
+
+pub struct Game {
+    level: u32
+    phase: u32
+    /// Seconds in this phase.
+    clock: f32
+    /// Seconds since the level began, for the swell and the wind.
+    time: f32
+    r: Rocket
+    before: Rocket
+    assist: bool
+    /// The climbing part of the level is done; what is left is to come down.
+    done_goal: bool
+    stars: u32
+    hover: f32
+    dropped: bool
+    spent: Spent
+    released: f32
+    legs_out: bool
+    legs: f32
+    /// Levels finished, one bit each.
+    finished: u32
+    events: u32
+    puffs: Vec<Puff>
+    puff_clock: f32
+    /// Set down somewhere that does not count.
+    missed: bool
+}
+
+pub fn game_new() -> Game {
+    let r = level_start(0)
+    Game { level: 0, phase: MENU, clock: 0.0, time: 0.0, r: r, before: r, assist: true, done_goal: false, stars: 0, hover: 0.0, dropped: false, spent: Spent { x: 0.0, y: 0.0, vx: 0.0, vy: 0.0, th: 0.0, on: false }, released: 0.0, legs_out: false, legs: 0.0, finished: 0, events: 0, puffs: [], puff_clock: 0.0, missed: false }
+}
+
+pub fn Game.begin(mut g: Game, level: u32) {
+    g.level = std.num.min(level, LEVELS - 1)
+    g.phase = READY
+    g.clock = 0.0
+    g.time = 0.0
+    g.r = level_start(g.level)
+    g.before = g.r
+    g.done_goal = level_is_landing(g.level)
+    g.stars = 0
+    g.hover = 0.0
+    g.dropped = false
+    g.spent.on = false
+    g.released = 0.0
+    g.legs_out = false
+    g.legs = if g.r.ground { 1.0 } else { 0.0 }
+    g.missed = false
+    g.puffs.clear()
+}
+
+fn Game.enter(mut g: Game, phase: u32) {
+    g.phase = phase
+    g.clock = 0.0
+}
+
+pub fn Game.progress(g: Game) -> u32 {
+    g.finished | (g.level << 8) | (if g.assist { 0 } else { 1 << 16 })
+}
+
+pub fn Game.restore(mut g: Game, saved: u32) {
+    g.finished = saved & 255
+    let level = (saved >> 8) & 255
+    if level < LEVELS { g.level = level }
+    g.assist = (saved & (1 << 16)) == 0
+}
+
+/// Whether the level starts standing on the pad.
+pub fn Game.from_pad(g: Game) -> bool { level_start(g.level).ground }
+
+/// What is under the rocket: its height, how fast it moves, and whether it is something to stand on.
+pub fn Game.under(g: Game) -> (f32, f32, bool) {
+    let x = g.r.x
+    if g.level == L_SHIP {
+        if std.f32.abs(x - ship_x(g.time)) <= DECK_HALF {
+            let v = (ship_deck(g.time) - ship_deck(g.time - TICK)) / TICK
+            return (ship_deck(g.time), v, true)
+        }
+        return (0.0, 0.0, false)
+    }
+    if std.f32.abs(x) <= PAD_HALF { return (PAD_TOP, 0.0, true) }
+    (0.0, 0.0, x >= SHORE_LEFT && x <= SHORE_RIGHT)
+}
+
+/// Where the help and the camera think the landing is.
+pub fn Game.mark_x(g: Game) -> f32 { if g.level == L_SHIP { ship_x(g.time) } else { 0.0 } }
+
+fn Game.on_mark(g: Game) -> bool {
+    let half = if g.level == L_SHIP { DECK_HALF } else { PAD_HALF }
+    std.f32.abs(g.r.x - g.mark_x()) <= half
+}
+
+/// The one thing the action button does right now, or nothing.
+pub fn Game.action(g: Game) -> str {
+    if g.phase == READY && g.from_pad() { return "Launch" }
+    if g.phase == WIN { return if g.clock > 0.8 { "Next" } else { "" } }
+    if g.phase != FLY { return "" }
+    if g.level == L_STAGES && !g.dropped && g.r.y >= DROP_FROM { return "Drop" }
+    if g.level == L_SATELLITE && g.released == 0.0 && g.r.y >= ORBIT_HEIGHT && std.f32.abs(g.r.vx) >= ORBIT_ENOUGH { return "Let go" }
+    let (floor, _, _) = g.under()
+    if g.done_goal && !g.legs_out && !g.r.ground && g.r.vy < -1.0 && g.r.y - floor < 90.0 { return "Legs" }
+    ""
+}
+
+/// The action button, once a press.
+pub fn Game.act(mut g: Game) {
+    let what = g.action()
+    if what == "Launch" {
+        g.enter(COUNT)
+        g.events |= EV_BEEP
+    } else if what == "Next" {
+        if g.level + 1 < LEVELS {
+            let next = g.level + 1
+            g.begin(next)
+        } else {
+            g.enter(MENU)
+        }
+    } else if what == "Drop" {
+        g.spent = Spent { x: g.r.x, y: g.r.y, vx: g.r.vx, vy: g.r.vy - 6.0, th: g.r.th, on: true }
+        g.r.y += 13.0
+        g.r.vy += 2.0
+        g.r.kind = UPPER
+        g.r.fuel = 1.0
+        g.before = g.r
+        g.dropped = true
+        g.events |= EV_SEPARATE
+    } else if what == "Let go" {
+        g.released = TICK
+        g.events |= EV_RELEASE
+    } else if what == "Legs" {
+        g.legs_out = true
+        g.events |= EV_LEGS
+    }
+}
+
+fn Game.win(mut g: Game) {
+    g.finished |= 1 << g.level
+    g.enter(WIN)
+    g.events |= EV_WIN
+}
+
+fn Game.bounce(mut g: Game) {
+    g.enter(BOUNCE)
+    g.r.thr = 0.0
+    g.events |= EV_BOUNCE
+}
+
+/// One tick. `go` and `tilt` are what the pilot holds.
+pub fn Game.tick(mut g: Game, go: bool, tilt: f32) {
+    if g.phase == MENU { return }
+    g.clock += TICK
+    g.time += TICK
+    g.before = g.r
+    g.smoke()
+    let (floor, floor_vy, _) = g.under()
+    let deck_moved = if g.level == L_SHIP { ship_x(g.time) - ship_x(g.time - TICK) } else { 0.0 }
+    if g.r.ground {
+        g.r.y = floor
+        if g.on_mark() { g.r.x += deck_moved }
+    }
+    if g.phase == READY {
+        // A flight that starts in the air waits, frozen, until the pilot is ready.
+        if g.from_pad() {
+            if go { g.act() }
+        } else if go || tilt != 0.0 {
+            g.enter(FLY)
+        } else {
+            g.time -= TICK
+        }
+        return
+    }
+    if g.phase == COUNT {
+        let was = (g.clock - TICK).to_u32_sat()
+        let now = g.clock.to_u32_sat()
+        if now != was && g.clock < COUNT_SECONDS { g.events |= EV_BEEP }
+        if g.clock >= COUNT_SECONDS {
+            g.enter(FLY)
+            g.events |= EV_LAUNCH
+        }
+        return
+    }
+    if g.phase == BOUNCE {
+        if g.clock >= BOUNCE_SECONDS {
+            let level = g.level
+            g.begin(level)
+        }
+        return
+    }
+    if g.phase == WIN { return }
+    g.fly(go, tilt, floor, floor_vy)
+}
+
+fn Game.fly(mut g: Game, go: bool, tilt: f32, floor: f32, floor_vy: f32) {
+    let lifting = g.from_pad() && g.clock < LIFT_SECONDS
+    if g.released > 0.0 {
+        // The satellite is away: coast beside it while its wings open.
+        g.released += TICK
+        g.r.thr = 0.0
+        g.r.x += g.r.vx * TICK
+        g.r.vy = simkit.smooth_to(g.r.vy, 0.0, 2.0, TICK)
+        g.r.y += g.r.vy * TICK
+        g.r.th = simkit.smooth_to(g.r.th, 0.0, 1.0, TICK)
+        if g.released >= 2.6 { g.win() }
+        return
+    }
+    let c = Cmd { go: go || lifting, tilt: tilt, assist: g.assist, landing: g.done_goal }
+    let a = Air { floor: floor, floor_vy: floor_vy, wind: wind_at(g.level, g.time), hover: if g.level == L_HOVER && !g.done_goal { HOVER_AT } else { 0.0 }, mark: g.mark_x(), orbit: g.level == L_SATELLITE }
+    g.r.step(c, a)
+    if g.level != L_SATELLITE {
+        if g.r.x < -WALL || g.r.x > WALL {
+            g.r.x = simkit.clampf(g.r.x, -WALL, WALL)
+            g.r.vx = 0.0
+        }
+        if g.level != L_STAGES && g.r.y > CEILING { g.r.vy = std.f32.min(g.r.vy, 0.0) }
+    }
+    g.drop_spent()
+    g.chase_goal()
+    if g.phase != FLY { return }
+    g.touchdown()
+    if g.phase != FLY { return }
+    let (under, _, _) = g.under()
+    if g.done_goal && !g.r.ground && g.r.vy < 0.0 && g.r.y - under < 25.0 && !g.legs_out {
+        g.legs_out = true
+        g.events |= EV_LEGS
+    }
+    g.legs = simkit.smooth_to(g.legs, if g.legs_out || g.r.ground { 1.0 } else { 0.0 }, 5.0, TICK)
+    let dry = g.r.fuel <= 0.0 && !g.r.ground && !g.done_goal && g.r.vy < -8.0
+    let lost = g.level == L_SATELLITE && g.r.y < 250.0
+    if dry || lost { g.bounce() }
+}
+
+fn Game.drop_spent(mut g: Game) {
+    if !g.spent.on { return }
+    g.spent.vy -= (GRAV + g.spent.vy * std.f32.abs(g.spent.vy) * 0.004) * TICK
+    g.spent.x += g.spent.vx * TICK
+    g.spent.y += g.spent.vy * TICK
+    g.spent.th += 0.5 * TICK
+    if g.spent.y < 0.0 { g.spent.on = false }
+}
+
+fn Game.chase_goal(mut g: Game) {
+    let mid = g.r.mid_y()
+    for i in 0..star_count(g.level) {
+        let s = star_at(g.level, i)
+        let dx = s.x - g.r.x
+        let dy = s.y - mid
+        if (g.stars & (1 << i)) == 0 && dx * dx + dy * dy < STAR_RADIUS * STAR_RADIUS {
+            g.stars |= 1 << i
+            g.events |= EV_STAR
+        }
+    }
+    if g.level == L_HOP && g.stars == 1 && !g.done_goal { g.done_goal = true }
+    if g.level == L_STARS && g.stars == 7 { g.win() }
+    if g.level == L_HOVER && !g.done_goal {
+        if std.f32.abs(mid - HOVER_AT) < HOVER_BAND && std.f32.abs(g.r.x) < HOVER_BAND {
+            g.hover += TICK
+        } else {
+            g.hover = std.f32.max(g.hover - TICK * 0.3, 0.0)
+        }
+        if g.hover >= HOVER_SECONDS {
+            g.done_goal = true
+            g.events |= EV_STAR
+        }
+    }
+    if g.level == L_STAGES && g.dropped && g.r.y >= STAGE_GOAL { g.win() }
+}
+
+fn Game.touchdown(mut g: Game) {
+    if g.r.ground { return }
+    let (floor, floor_vy, solid) = g.under()
+    if g.r.y > floor || g.r.vy - floor_vy > 0.0 { return }
+    // A deck's side is not a landing: coming in well below it means the sea beside it.
+    if !solid || !soft_enough(g.r, floor_vy) {
+        g.r.y = floor
+        g.bounce()
+        return
+    }
+    g.r.y = floor
+    g.r.vy = floor_vy
+    g.r.vx = 0.0
+    g.r.om = 0.0
+    g.r.ground = true
+    g.legs = 1.0
+    g.events |= EV_TOUCH
+    g.missed = level_needs_mark(g.level) && !g.on_mark()
+    if g.done_goal && !g.missed {
+        g.win()
+    } else {
+        g.legs_out = false
+    }
+}
+
+/// Exhaust smoke, and steam spreading off the pad at launch.
+fn Game.smoke(mut g: Game) {
+    let keep: Vec<Puff> = []
+    for p in g.puffs {
+        let q = p
+        q.age += TICK
+        q.x += q.vx * TICK
+        q.y += q.vy * TICK
+        q.vx -= q.vx * 0.8 * TICK
+        q.vy -= q.vy * 0.8 * TICK
+        if q.age < 1.4 { keep.push(q) }
+    }
+    g.puffs = move keep
+    let thr = if g.phase == COUNT { g.clock / COUNT_SECONDS * 0.5 } else if g.phase == FLY { g.r.thr } else { 0.0 }
+    g.puff_clock += TICK
+    if thr < 0.15 || g.puff_clock < 0.08 || g.puffs.len() >= PUFFS { return }
+    g.puff_clock = 0.0
+    let (floor, _, solid) = g.under()
+    // A cheap scatter that needs no random numbers.
+    let n = (g.time * 12.5).to_u32_sat()
+    let side: f32 = if n % 2 == 0 { 1.0 } else { -1.0 }
+    let wobble = (n % 5).to_f32() * 0.25
+    let s = std.f32.sin(g.r.th)
+    let c = std.f32.cos(g.r.th)
+    if solid && g.r.y - floor < 9.0 && g.r.y < 20.0 {
+        g.puffs.push(Puff { x: g.r.x + side * 2.0, y: floor + 1.0, vx: side * (9.0 + wobble * 6.0), vy: 1.0 + wobble * 2.0, age: 0.0 })
+    } else {
+        g.puffs.push(Puff { x: g.r.x - s * 3.0 + side * wobble, y: g.r.y - c * 3.0, vx: -s * 14.0 + side * wobble * 2.0 + g.r.vx * 0.5, vy: -c * 14.0 + g.r.vy * 0.5, age: 0.0 })
+    }
+}

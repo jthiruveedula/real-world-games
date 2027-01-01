@@ -155,3 +155,73 @@ test "a kept trip is picked up again, and nonsense is ignored" {
         assert(next.stage == GOAT && next.level == 6)
     }
 }
+
+/// One frame on a 390x844 phone with a finger on the button `id`, or none (`id` 0).
+fn frame(mut w: World, id: u32) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 390.0
+    raw[2] = 844.0
+    raw[3] = 1.0
+    raw[14] = 0.0
+    for b in simkit.pad_layout(w.pads(), 390.0, 844.0) {
+        if b.id == id {
+            raw[14] = 1.0
+            raw[15] = 1.0
+            raw[16] = b.x
+            raw[17] = b.y
+        }
+    }
+    w.update(simkit.read_input(raw))
+}
+
+test "the button a child was pressing at the win does not skip the celebration" {
+    let w = world_new(7)
+    w.load(GOAT, 1)
+    frame(mut w, PAD_GO)
+    w.play.won = true
+    w.won_at = w.time
+    frame(mut w, PAD_NEXT)
+    assert(w.level == 1)
+    frame(mut w, 0)
+    frame(mut w, PAD_NEXT)
+    assert(w.level == 1)
+    for _ in 0..30 {
+        frame(mut w, 0)
+    }
+    frame(mut w, PAD_NEXT)
+    assert(w.level == 2)
+}
+
+test "nothing turns or puffs while the picker is open" {
+    let w = world_new(7)
+    w.load(GOAT, 1)
+    w.play.sim.cars[0].v = 5.0
+    w.menu = true
+    let wheel = w.wheel
+    let puff = w.next_puff
+    for _ in 0..20 {
+        frame(mut w, 0)
+    }
+    assert(w.wheel == wheel && w.next_puff == puff)
+}
+
+test "a finished trip buzzes once and a waiting train not at all" {
+    let w = world_new(7)
+    w.load(GOAT, 1)
+    let out = [0.0f32; 8]
+    for _ in 0..60 {
+        frame(mut w, 0)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    w.play.events = EV_WIN
+    frame(mut w, 0)
+    assert(w.buzz.drain(mut out) == 5)
+    for _ in 0..60 {
+        frame(mut w, 0)
+        assert(w.buzz.drain(mut out) == 0)
+    }
+}

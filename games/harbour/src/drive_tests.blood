@@ -1,0 +1,84 @@
+namespace harbour
+
+/// A touch screen with an optional finger, and an optional key held.
+fn frame(mut w: World, key: f32, x: f32, y: f32) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    raw[3] = 1.0
+    if key > 0.0 {
+        raw[4] = 1.0
+        raw[5] = key
+    }
+    if x > 0.0 {
+        raw[14] = 1.0
+        raw[15] = 1.0
+        raw[16] = x
+        raw[17] = y
+    }
+    w.update(simkit.read_input(raw))
+}
+
+/// Finish the round by visiting every drop, then go back to the start.
+fn finish_round(mut w: World, key: f32, x: f32, y: f32) {
+    for _ in 0..w.drops.stops.len() {
+        let t = w.drops.target()
+        w.now = vehicle_at(t.x, t.z, 0.0)
+        frame(mut w, key, x, y)
+    }
+    w.now = start_vehicle()
+}
+
+test "the Go pedal drives the truck and letting go stops the push" {
+    let w = world_new(7)
+    for _ in 0..30 {
+        frame(mut w, 0.0, 958.0, 520.0)
+    }
+    assert(w.now.u > 2.0)
+}
+
+test "a finger held through a finished round does not keep driving" {
+    let w = world_new(7)
+    finish_round(mut w, 0.0, 958.0, 520.0)
+    assert(w.halt)
+    for _ in 0..40 {
+        frame(mut w, 0.0, 958.0, 520.0)
+    }
+    assert(std.f32.abs(w.now.u) < 0.1)
+    // Lift, press again, and off it goes.
+    frame(mut w, 0.0, 0.0, 0.0)
+    assert(!w.halt)
+    for _ in 0..30 {
+        frame(mut w, 0.0, 958.0, 520.0)
+    }
+    assert(w.now.u > 2.0)
+}
+
+test "a key held through a finished round does not keep driving" {
+    let w = world_new(7)
+    finish_round(mut w, 38.0, 0.0, 0.0)
+    for _ in 0..40 {
+        frame(mut w, 38.0, 0.0, 0.0)
+    }
+    assert(std.f32.abs(w.now.u) < 0.1)
+    frame(mut w, 0.0, 0.0, 0.0)
+    for _ in 0..30 {
+        frame(mut w, 38.0, 0.0, 0.0)
+    }
+    assert(w.now.u > 2.0)
+}
+
+test "a truck at speed when the round ends brakes to a stand without reversing" {
+    let w = world_new(7)
+    finish_round(mut w, 0.0, 958.0, 520.0)
+    w.now.u = 8.0
+    for _ in 0..200 {
+        frame(mut w, 0.0, 958.0, 520.0)
+        assert(w.now.u > -0.1)
+    }
+    assert(w.now.u < 0.2)
+}

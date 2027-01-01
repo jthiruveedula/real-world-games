@@ -1,0 +1,124 @@
+namespace tractor
+
+// The shared driving controls, as the tractor uses them. Fingers are (id, x, y).
+
+fn screen(w: f32, h: f32) -> [f32; 40] {
+    let raw: [f32; 40] = [0.0; 40]
+    raw[0] = 0.016666667
+    raw[1] = w
+    raw[2] = h
+    raw[3] = 1.0
+    raw[38] = 1.0
+    raw
+}
+
+fn press(mut raw: [f32], id: u32, x: f32, y: f32) {
+    let n = raw[14].to_u32_sat().to_u64()
+    raw[15 + n * 3] = id.to_f32()
+    raw[16 + n * 3] = x
+    raw[17 + n * 3] = y
+    raw[14] += 1.0
+}
+
+fn frames(mut w: World, raw: [f32], n: u32) {
+    for _ in 0..n {
+        let inp = simkit.read_input(raw)
+        w.update(mut inp)
+    }
+}
+
+fn dog() -> World {
+    let w = world_new(7)
+    w.game.stage = DOG
+    w.start(1)
+    w
+}
+
+// Landscape tablet: gas in the lower right corner.
+const W: f32 = 1024.0
+const H: f32 = 600.0
+
+fn gas_speed(y: f32) -> f32 {
+    let w = dog()
+    let raw = screen(W, H)
+    press(mut raw, 1, W - 63.0, y)
+    frames(mut w, raw, 90)
+    w.game.truck.v
+}
+
+test "pressing higher on the gas pedal drives faster" {
+    let soft = gas_speed(H - 48.0)
+    let hard = gas_speed(H - 150.0)
+    assert(soft > 0.3)
+    assert(hard > soft * 1.5)
+}
+
+fn wheels(slide: f32) -> f32 {
+    let w = dog()
+    w.game.stage = HORSE
+    let raw = screen(W, H)
+    press(mut raw, 1, 150.0, 450.0)
+    frames(mut w, raw, 2)
+    raw[16] = 150.0 + slide
+    frames(mut w, raw, 40)
+    w.game.truck.steer
+}
+
+test "a small slide turns the wheels a little, a long one to full lock, each its own way" {
+    let little = wheels(30.0)
+    let full = wheels(90.0)
+    assert(little > 0.03 && little < STEER_MAX * 0.5)
+    assert(std.f32.abs(full - STEER_MAX) < 0.02)
+    assert(wheels(-90.0) < -STEER_MAX + 0.02)
+}
+
+test "a finger held through a win does not drive the next job until it is lifted" {
+    let w = dog()
+    let raw = screen(W, H)
+    press(mut raw, 1, W - 63.0, H - 150.0)
+    frames(mut w, raw, 30)
+    w.game.phase = PH_DONE
+    frames(mut w, raw, 5)
+    w.start(2)
+    let at = w.game.truck.rear()
+    frames(mut w, raw, 60)
+    assert(w.game.truck.rear().sub(at).len() < 0.01)
+    let up = screen(W, H)
+    frames(mut w, up, 1)
+    frames(mut w, raw, 60)
+    assert(w.game.truck.rear().sub(at).len() > 0.5)
+}
+
+test "a finger held through the menu does not drive, and easy gas waits to be touched again" {
+    let w = dog()
+    let raw = screen(W, H)
+    raw[37] = 1.0
+    press(mut raw, 1, 150.0, 450.0)
+    frames(mut w, raw, 30)
+    assert(w.game.truck.v > 0.5)
+    w.screen = SCREEN_MENU
+    frames(mut w, raw, 3)
+    w.screen = SCREEN_PLAY
+    w.start(1)
+    let at = w.game.truck.rear()
+    frames(mut w, raw, 60)
+    assert(w.game.truck.rear().sub(at).len() < 0.01)
+}
+
+test "the controls are only there for a helper who drives, and say Stop not Drift" {
+    let w = dog()
+    frames(mut w, screen(W, H), 1)
+    let words = farm_labels(w.drive.label_lines(W, H))
+    assert(words.len() > 0)
+    let raw = screen(W, H)
+    w.game.stage = CHICK
+    frames(mut w, raw, 1)
+    assert(w.drive.label_lines(W, H).len() == 0)
+    assert(farm_labels("1\t2\t3\tDrift\n") == "1\t2\t3\tStop\n")
+}
+
+test "the barn is not under the camera at the start of the big field" {
+    let w = dog()
+    w.start(4)
+    assert(w.camera(simkit.read_input(screen(667.0, 375.0))).eye.x > BARN_X + 8.0)
+}

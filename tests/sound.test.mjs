@@ -11,7 +11,7 @@ async function boot(file) {
   return { x, alloc: (n) => x.blood_alloc(n, 16) >>> 0 };
 }
 
-for (const game of ['harbour', 'train', 'boat', 'tractor', 'plane', 'fire', 'rally']) {
+for (const game of ['harbour', 'train', 'boat', 'tractor', 'plane', 'fire']) {
   const file = new URL(`../build/${game}.wasm`, import.meta.url);
   test(`${game}: voices are finite, unclipped, centred and free of clicks`, { skip: !existsSync(file) }, async () => {
     const { x, alloc } = await boot(file);

@@ -10,7 +10,7 @@ pub fn export_init(seed: u32) -> u64 { std.hot.box_new(world_new(seed)) }
 pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Run", mut out) }
 
 @export("sim_help")
-pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Run: drive with WASD or the arrow keys, or the on-screen buttons", mut out) }
+pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Harbour Run: drive with WASD or the arrow keys, or slide a thumb on the screen to steer", mut out) }
 
 @export("sim_program_count")
 pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
@@ -103,3 +103,25 @@ pub fn export_sound_info(mut out: [f32]) -> u32 {
 /// Copy a voice's samples into `out` when they fit; always returns the sample count.
 @export("sim_sound")
 pub fn export_sound(id: u32, mut out: [f32]) -> u32 { simkit.copy_floats(sound_samples(id), mut out) }
+
+/// The vibration for this frame, if any.
+@export("sim_haptic")
+pub fn export_haptic(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.buzz.drain(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
+/// Where each driving control's name goes, for the host to write over the discs.
+@export("sim_labels")
+pub fn export_labels(h: u64, width: f32, height: f32, mut out: [u8]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let text = w.drive.label_lines(width, height)
+    std.hot.box_put(h, move w)
+    simkit.copy_text(text, mut out)
+}
+
+/// Says that this game reads pads and triggers as proportional controls itself.
+@export("sim_drive")
+pub fn export_drive() -> u32 { 1 }

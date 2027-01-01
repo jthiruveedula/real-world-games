@@ -536,3 +536,141 @@ test "the shower falls on level 9 only, and stays between legs" {
     w.game.pick_level(8)
     assert(!w.showery())
 }
+
+fn test_input(width: f32, height: f32, fingers: Vec<simkit.V3>) -> simkit.Input {
+    let raw: Vec<f32> = []
+    for i in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.033
+    raw[1] = width
+    raw[2] = height
+    raw[14] = fingers.len().to_u32().to_f32()
+    for i in 0..fingers.len() {
+        raw[15 + i * 3] = i.to_u32().to_f32() + 1.0
+        raw[16 + i * 3] = fingers[i].x
+        raw[17 + i * 3] = fingers[i].y
+    }
+    simkit.read_input(raw)
+}
+
+fn horn_starts(mut w: World, stage: u32) -> u32 {
+    w.choose(stage)
+    w.jump()
+    w.aim_camera(0.0, true)
+    let n: u32 = 0
+    let buf: Vec<f32> = []
+    for i in 0..64 {
+        buf.push(0.0)
+    }
+    for i in 0..30 {
+        let cam = w.camera()
+        let vp = simkit.view_proj(cam, simkit.view_fovy(cam.fov, 375.0 / 667.0), 375.0 / 667.0)
+        let s = on_screen(vp, simkit.v3(w.game.boat.x, 1.0, w.game.boat.z), 375.0, 667.0)
+        let fingers: Vec<simkit.V3> = []
+        fingers.push(simkit.v3(s.x, s.y, 0.0))
+        w.game.events = 0
+        w.update(test_input(375.0, 667.0, fingers))
+        let len = w.mix.write(mut buf[..])
+        if buf[21] > 0.0 {
+            n += 1
+        }
+    }
+    n
+}
+
+test "a finger resting on the tug toots once" {
+    for stage in 2..4 {
+        let w = world_new()
+        assert(horn_starts(mut w, stage.to_u32()) == 1)
+    }
+}
+
+test "letting go holds for a while, then the line catches again" {
+    for stage in 1..4 {
+        let g = game_new()
+        let c = press()
+        play(mut g, c, TOW, 500.0)
+        assert(g.phase == TOW)
+        // Age 8 and up does not get there on the autopilot, so change hands here.
+        g.stage = stage.to_u32()
+        g.unhook()
+        for i in 0..480 {
+            g.step(no_cmd())
+        }
+        assert(g.phase == HOOK)
+        play(mut g, c, TOW, 500.0)
+    }
+}
+
+test "the lever is at stop after a level pick and at the berth" {
+    let w = world_new()
+    w.choose(3)
+    w.lever = 1.0
+    w.picker = true
+    let spots = simkit.pad_layout(w.pads(375.0, 667.0), 375.0, 667.0)
+    let pads = w.pads(375.0, 667.0)
+    let fingers: Vec<simkit.V3> = []
+    for i in 0..pads.len() {
+        if pads[i].id == PAD_LEVEL + 1 {
+            fingers.push(simkit.v3(spots[i].x, spots[i].y, 0.0))
+        }
+    }
+    w.update(test_input(375.0, 667.0, fingers))
+    assert(w.game.level == 2)
+    assert(w.lever == 0.0)
+    // The finger that picked stays down and must not work the lever.
+    let on = lever_at(375.0, 667.0)
+    let held: Vec<simkit.V3> = []
+    held.push(simkit.v3(on.x, on.y - 60.0, 0.0))
+    w.picker = true
+    w.update(test_input(375.0, 667.0, held))
+    w.picker = false
+    w.update(test_input(375.0, 667.0, held))
+    assert(w.lever == 0.0)
+    w.game.set_phase(CHEER)
+    w.lever = 1.0
+    w.update(test_input(375.0, 667.0, []))
+    assert(w.lever == 0.0)
+}
+
+test "a toot buzzes once and a still boat never does" {
+    let w = world_new()
+    let out: [f32; 16] = [0.0; 16]
+    let still: Vec<simkit.V3> = []
+    for _ in 0..120 {
+        w.update(test_input(375.0, 667.0, still))
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    w.game.events = EV_HOOK
+    w.update(test_input(375.0, 667.0, still))
+    assert(w.buzz.drain(mut out) == 1 && out[0] == 40.0)
+    w.update(test_input(375.0, 667.0, still))
+    assert(w.buzz.drain(mut out) == 0)
+}
+
+test "sailing over a duck gathers it, and a new level starts without any" {
+    let g = game_new()
+    g.set_phase(FERRY)
+    assert(g.floating.len() == 3)
+    let d = g.floating[0]
+    g.boat = boat_at(d.x, d.y, 0.0)
+    g.gather_ducks()
+    assert(g.ducks == 1 && (g.events & EV_DUCK) != 0)
+    g.gather_ducks()
+    assert(g.ducks == 1)
+    g.pick_level(2)
+    assert(g.ducks == 0 && g.floating.len() == 0)
+}
+
+test "no duck is ever aground" {
+    for n in 1..11 {
+        let g = game_new()
+        g.pick_level(n.to_u32())
+        g.set_phase(FERRY)
+        assert(g.floating.len() > 0)
+        for d in g.floating {
+            assert(clearance(g.solids, d.x, d.y) >= 4.0)
+        }
+    }
+}

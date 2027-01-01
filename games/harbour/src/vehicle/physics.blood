@@ -55,37 +55,37 @@ pub fn Vehicle.sliding(v: Vehicle) -> bool { std.f32.abs(v.s) > 2.2 }
 fn sign(x: f32) -> f32 { if x < 0.0 { -1.0 } else { 1.0 } }
 
 /// One fixed tick.
-pub fn Vehicle.step(mut v: Vehicle, c: simkit.Controls, boxes: Vec<simkit.Box2>) {
+pub fn Vehicle.step(mut v: Vehicle, c: simkit.DriveInput, boxes: Vec<simkit.Box2>) {
     let dt = TICK
     // Steering: less lock the faster you go, and a limited rate of turn.
-    let want: f32 = (if c.right { 1.0 } else { 0.0 }) - (if c.left { 1.0 } else { 0.0 })
+    let want = -simkit.clampf(c.steer, -1.0, 1.0)
     let quick = std.f32.abs(v.u) / 16.0
     let lock: f32 = if c.handbrake { 0.58 } else { 0.60 / (1.0 + quick * quick * 2.0) }
     let delta = want * lock
     v.steer += simkit.clampf(delta - v.steer, -2.4 * dt, 2.4 * dt)
 
-    // Pedals: "back" brakes while rolling forwards, then drives in reverse.
+    // Pedals: the brake stops a truck rolling forwards, then drives it in reverse.
     let drive: f32 = 0.0
     let brake: f32 = 0.0
-    if c.throttle {
+    if c.throttle > 0.0 {
         if v.u < -0.5 {
-            brake = BRAKE_FORCE
+            brake = BRAKE_FORCE * c.throttle
         } else {
-            drive = std.f32.min(ENGINE_FORCE, ENGINE_POWER / std.f32.max(std.f32.abs(v.u), 1.0))
+            drive = std.f32.min(ENGINE_FORCE, ENGINE_POWER / std.f32.max(std.f32.abs(v.u), 1.0)) * c.throttle
         }
     }
-    if c.back {
+    if c.brake > 0.0 {
         if v.u > 0.5 {
-            brake = BRAKE_FORCE
+            brake = BRAKE_FORCE * c.brake
             drive = 0.0
-        } else if !c.throttle && v.u > -MAX_REVERSE {
-            drive = -REVERSE_FORCE
+        } else if c.throttle <= 0.0 && v.u > -MAX_REVERSE {
+            drive = -REVERSE_FORCE * c.brake
         }
     }
-    if !c.throttle && !c.back {
+    if c.throttle <= 0.0 && c.brake <= 0.0 {
         brake = 1200.0
         // Steering alone rolls a slow truck forwards, so left and right always do something.
-        if c.left != c.right && !c.handbrake && v.u > -0.5 && v.u < CREEP_SPEED {
+        if std.f32.abs(c.steer) > 0.1 && !c.handbrake && v.u > -0.5 && v.u < CREEP_SPEED {
             brake = 0.0
             drive = CREEP_FORCE
         }
@@ -141,7 +141,7 @@ pub fn Vehicle.step(mut v: Vehicle, c: simkit.Controls, boxes: Vec<simkit.Box2>)
     v.r = simkit.lerpf(r_roll, v.r, blend)
     v.s = simkit.lerpf(r_roll * CG_REAR, v.s, blend)
 
-    if drive == 0.0 && !c.throttle && !c.back && std.f32.abs(v.u) < 0.35 && std.f32.abs(v.s) < 0.35 {
+    if drive == 0.0 && c.throttle <= 0.0 && c.brake <= 0.0 && std.f32.abs(v.u) < 0.35 && std.f32.abs(v.s) < 0.35 {
         v.u = 0.0
         v.s = 0.0
         v.r = 0.0

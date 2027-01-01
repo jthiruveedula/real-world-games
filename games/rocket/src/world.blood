@@ -1,0 +1,268 @@
+namespace rocket
+
+// What the host holds: the play, the buttons, the camera and the sound mix.
+
+/// This game's own buttons. Moving is held; the rest act once a press.
+pub const PAD_LEFT: u32 = 0
+pub const PAD_RIGHT: u32 = 1
+pub const PAD_GO: u32 = 2
+pub const PAD_MENU: u32 = 3
+pub const PAD_ACT: u32 = 4
+
+const KEY_ENTER: u32 = 13
+const KEY_SPACE: u32 = 32
+const KEY_R: u32 = 82
+
+pub const FOV: f32 = 0.8
+
+/// Space acts (or goes), Enter acts, P opens the level menu. The action button is only
+/// there when it has something to do.
+pub fn pads(act: str) -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    all.push(simkit.pad(PAD_LEFT, "Left", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_RIGHT, "Right", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_GO, "GO", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
+    all.push(simkit.pad(PAD_MENU, "Menu", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 80))
+    if act != "" {
+        all.push(simkit.pad(PAD_ACT, act, simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, KEY_SPACE))
+    }
+    all
+}
+
+@derive(Copy)
+pub struct Spot { x: f32, y: f32, r: f32 }
+
+/// The level menu: eight level discs, then the steadying switch.
+pub fn menu_spots(width: f32, height: f32) -> Vec<Spot> {
+    let cols: u32 = if width > height { 4 } else { 2 }
+    let rows = LEVELS / cols
+    // Tall screens keep clear of the page's sound button.
+    let top = std.f32.max(height * 0.22, if width > height { 136.0 } else { 172.0 })
+    let cw = width / cols.to_f32()
+    let ch = (height * 0.84 - top) / rows.to_f32()
+    let r = simkit.clampf(std.f32.min(cw, ch) * 0.43, 22.0, 52.0)
+    let all: Vec<Spot> = []
+    for i in 0..LEVELS {
+        let k = i
+        all.push(Spot { x: ((k % cols).to_f32() + 0.5) * cw, y: top + ((k / cols).to_f32() + 0.5) * ch, r: r })
+    }
+    all.push(Spot { x: width * 0.5, y: height * 0.915, r: simkit.clampf(height * 0.055, 22.0, 32.0) })
+    all
+}
+
+pub struct World {
+    meshes: Vec<simkit.Mesh>
+    g: Game
+    steps: simkit.Steps
+    /// The buttons down last frame.
+    down: u32
+    touching: bool
+    keys_before: u32
+    /// Ignore the controls until every finger and key is lifted.
+    wait: bool
+    /// The menu disc the keyboard is on.
+    picked: u32
+    cam_x: f32
+    cam_y: f32
+    cam_d: f32
+    /// Put the camera straight where it belongs, without gliding.
+    snap: bool
+    /// Seconds since the page opened, for things that only look nice.
+    shown: f32
+    mix: simkit.Mixer
+    buzz: simkit.Haptics
+    /// Seconds of hard burning near the ground in this push of the engine.
+    shaken: f32
+}
+
+pub fn world_new() -> World {
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0 }
+}
+
+fn has_code(inp: simkit.Input, code: u32) -> bool {
+    for c in inp.codes {
+        if c == code { return true }
+    }
+    false
+}
+
+fn World.open(mut w: World, level: u32) {
+    w.g.begin(level)
+    w.wait = true
+    w.snap = true
+}
+
+fn World.close(mut w: World) {
+    w.picked = w.g.level
+    w.g.phase = MENU
+    w.wait = true
+    w.snap = true
+}
+
+fn World.choose(mut w: World, spot: u32) {
+    if spot < LEVELS { w.open(spot) } else { w.g.assist = !w.g.assist }
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    w.shown += inp.dt
+    let all = pads(w.g.action())
+    let touch = simkit.read_pads(all, inp, w.down)
+    w.down = touch.down
+    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 })
+    let tapped = keys & (keys ^ w.keys_before)
+    w.keys_before = keys
+    let pointing = inp.px.len() > 0
+    if !pointing && keys == 0 { w.wait = false }
+    w.mix.key(inp.mute_key)
+
+    let go = false
+    let tilt: f32 = 0.0
+    if w.g.phase == MENU {
+        if !w.wait {
+            if (tapped & 1) != 0 { w.picked = (w.picked + LEVELS) % (LEVELS + 1) }
+            if (tapped & 2) != 0 { w.picked = (w.picked + 1) % (LEVELS + 1) }
+            if (tapped & (4 | 8 | 16)) != 0 {
+                let p = w.picked
+                w.choose(p)
+            } else if pointing && !w.touching {
+                let spots = menu_spots(inp.width, inp.height)
+                for i in 0..spots.len() {
+                    let dx = inp.px[0] - spots[i].x
+                    let dy = inp.py[0] - spots[i].y
+                    if dx * dx + dy * dy <= spots[i].r * spots[i].r {
+                        w.choose(i.to_u32())
+                        break
+                    }
+                }
+            }
+        }
+    } else if !w.wait {
+        if (touch.pressed & (1 << PAD_MENU)) != 0 {
+            w.close()
+        } else {
+            go = inp.keys.throttle || (touch.held & (1 << PAD_GO)) != 0 || (has_code(inp, KEY_SPACE) && w.g.action() == "")
+            let right = inp.keys.right || (touch.held & (1 << PAD_RIGHT)) != 0
+            let left = inp.keys.left || (touch.held & (1 << PAD_LEFT)) != 0
+            tilt = (if right { 1.0 } else { 0.0 }) - (if left { 1.0 } else { 0.0 })
+            if (tapped & 32) != 0 {
+                let level = w.g.level
+                w.open(level)
+            } else if (touch.pressed & (1 << PAD_ACT)) != 0 || (tapped & 8) != 0 {
+                let level = w.g.level
+                w.g.act()
+                // A new level starts afresh, camera and all.
+                if w.g.level != level || w.g.phase == MENU { w.snap = true }
+                if w.g.level != level { w.wait = true }
+            }
+        }
+    }
+    w.touching = pointing
+
+    w.steps.add(inp.dt)
+    let was = w.g.phase
+    while w.steps.next() {
+        w.g.tick(go, tilt)
+    }
+    if was == BOUNCE && w.g.phase == READY { w.snap = true }
+    let events = w.g.events
+    w.g.events = 0
+    w.sounds(events)
+    w.feel(events, inp.dt, inp.calm)
+    w.follow(inp)
+}
+
+/// A long burn shakes only for this long.
+pub const SHAKE_SECONDS: f32 = 1.2
+
+/// Vibration: each moment asks once; only the rumble of take-off is asked every frame.
+fn World.feel(mut w: World, e: u32, dt: f32, calm: bool) {
+    w.buzz.tick(dt)
+    let (floor, _, _) = w.g.under()
+    let hard = w.g.phase == FLY && w.g.r.thr > 0.6 && w.g.r.y - floor < 25.0
+    if w.g.r.thr < 0.05 || w.g.phase != FLY { w.shaken = 0.0 }
+    if hard && w.shaken < SHAKE_SECONDS {
+        w.shaken += dt
+        if !calm { w.buzz.rumble() }
+    }
+    if (e & (EV_BEEP | EV_STAR | EV_RELEASE | EV_LEGS)) != 0 { w.buzz.tap() }
+    if (e & EV_TOUCH) != 0 { w.buzz.bump() }
+    if (e & (EV_SEPARATE | EV_BOUNCE)) != 0 { w.buzz.thud() }
+    if (e & EV_WIN) != 0 { w.buzz.success() }
+}
+
+/// Loops follow the engine and the speed; each moment plays its own shot once.
+fn World.sounds(mut w: World, e: u32) {
+    let flying = w.g.phase == FLY
+    let thr: f32 = if w.g.phase == COUNT { w.g.clock * 0.12 } else if flying { w.g.r.thr } else { 0.0 }
+    let speed = std.f32.sqrt(w.g.r.vx * w.g.r.vx + w.g.r.vy * w.g.r.vy)
+    // The air thins out of hearing with height.
+    let thick = std.f32.exp(-std.f32.max(w.g.r.y, 0.0) / AIR_HEIGHT)
+    let rush: f32 = if flying { simkit.clampf(speed / 50.0, 0.0, 1.0) * thick } else { 0.0 }
+    let breeze: f32 = if w.g.phase != MENU && w.g.level == L_WIND { 0.16 } else { 0.0 }
+    w.mix.voice(SOUND_ENGINE, if thr > 0.02 { 0.12 + 0.30 * thr } else { 0.0 }, 0.8 + 0.35 * thr)
+    w.mix.voice(SOUND_WIND, std.f32.max(rush * 0.35, breeze), 0.8 + rush * 0.6)
+    w.mix.voice(SOUND_BEEP, 0.35, 1.0)
+    w.mix.voice(SOUND_LIFT, 0.30, 1.0)
+    w.mix.voice(SOUND_CLUNK, 0.50, 1.0)
+    w.mix.voice(SOUND_CHIME, 0.40, 1.0)
+    w.mix.voice(SOUND_BOING, 0.40, 1.0)
+    w.mix.voice(SOUND_PING, 0.30, 1.0)
+    w.mix.shot(SOUND_BEEP, (e & EV_BEEP) != 0)
+    w.mix.shot(SOUND_LIFT, (e & EV_LAUNCH) != 0)
+    w.mix.shot(SOUND_CLUNK, (e & (EV_SEPARATE | EV_LEGS)) != 0)
+    w.mix.shot(SOUND_CHIME, (e & (EV_TOUCH | EV_WIN)) != 0)
+    w.mix.shot(SOUND_BOING, (e & EV_BOUNCE) != 0)
+    w.mix.shot(SOUND_PING, (e & (EV_STAR | EV_RELEASE)) != 0)
+}
+
+/// What the camera should frame: a middle, and half the height and width around it.
+pub fn World.frame_for(w: World) -> (f32, f32, f32, f32) {
+    let g = w.g
+    if g.phase == MENU { return (-2.0, 11.0, 17.0, 15.0) }
+    let r = g.r
+    if (g.phase == READY || g.phase == COUNT) && g.from_pad() { return (r.x - 1.5, r.y + r.tall() * 0.5, r.tall() * 0.5 + 6.0, 14.0) }
+    if g.level == L_SATELLITE { return (r.x + 2.0, r.mid_y() - 4.0, 24.0, 16.0) }
+    let (floor, _, _) = g.under()
+    if g.done_goal && r.y - floor < 160.0 {
+        let mark = g.mark_x()
+        // The words cover the top and the buttons the bottom: keep the rocket and the pad between.
+        let top = r.y + r.tall()
+        let bottom = std.f32.min(floor, r.y) - 2.0
+        let half_h = std.f32.max((top - bottom) / 1.08, 15.0)
+        return ((r.x + mark) * 0.5, bottom + half_h * 0.8, half_h, std.f32.abs(r.x - mark) * 0.5 + 11.0)
+    }
+    (r.x + r.vx * 0.2, r.mid_y() + simkit.clampf(r.vy * 0.4, -12.0, 14.0), 30.0, 18.0)
+}
+
+fn World.follow(mut w: World, inp: simkit.Input) {
+    let (x, y, half_h, half_w) = w.frame_for()
+    let aspect = simkit.aspect_of(inp)
+    let tan = std.f32.tan(simkit.view_fovy(FOV, aspect) * 0.5)
+    // The buttons cover the bottom of the screen, so leave room under the picture.
+    let d = simkit.clampf(std.f32.max(half_h * 1.22 / tan, half_w / (tan * aspect)), 30.0, 320.0)
+    if w.snap {
+        w.cam_x = x
+        w.cam_y = y
+        w.cam_d = d
+        w.snap = false
+        return
+    }
+    // Calm holds the view steadier against quick changes.
+    let quick: f32 = if inp.calm { 2.5 } else { 4.0 }
+    let drift = if w.g.phase == FLY { w.g.r.vx / quick } else { 0.0 }
+    w.cam_x = simkit.smooth_to(w.cam_x, x + drift, quick, inp.dt)
+    // Height keeps pace with the rocket, so a fast fall never leaves the screen.
+    // Aim ahead by the glide's own delay, or a fast rocket drifts to the edge.
+    let lead = if w.g.phase == FLY { w.g.r.vy / (quick * 2.0) } else { 0.0 }
+    w.cam_y = simkit.smooth_to(w.cam_y, y + lead, quick * 2.0, inp.dt)
+    w.cam_d = simkit.smooth_to(w.cam_d, d, 2.0, inp.dt)
+}
+
+pub fn World.camera(w: World, aspect: f32) -> simkit.Camera {
+    let tan = std.f32.tan(simkit.view_fovy(FOV, aspect) * 0.5)
+    let look_y = w.cam_y - w.cam_d * tan * 0.14
+    // High up the camera looks down a little, to keep the round world in sight.
+    let high = simkit.clampf((w.cam_y - 150.0) / 450.0, 0.0, 1.0)
+    let lift = w.cam_d * (0.08 + 0.16 * high)
+    simkit.Camera { eye: simkit.v3(w.cam_x, std.f32.max(look_y + lift, 4.0), w.cam_d), target: simkit.v3(w.cam_x, look_y, 0.0), fov: FOV }
+}
