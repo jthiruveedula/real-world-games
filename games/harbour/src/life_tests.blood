@@ -1,0 +1,70 @@
+namespace harbour
+
+fn tick(mut w: World, key: f32) {
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[0] = 0.05
+    raw[1] = 390.0
+    raw[2] = 844.0
+    if key > 0.0 {
+        raw[4] = 1.0
+        raw[5] = key
+    }
+    w.update(simkit.read_input(raw))
+}
+
+test "a delivery is cheered in words and balloons, then the round carries on" {
+    let w = world_new(7)
+    let start = w.hud_text(true)
+    assert(start.contains("Follow the arrow"))
+    let t = w.drops.target()
+    w.now = vehicle_at(t.x, t.z, 0.0)
+    tick(mut w, 0.0)
+    assert(w.cheer_at >= 0.0)
+    let cheer = w.hud_text(true)
+    assert(cheer.contains("Parcel delivered!"))
+    for _ in 0..70 {
+        tick(mut w, 0.0)
+    }
+    let after = w.hud_text(true)
+    assert(!after.contains("Parcel delivered!"))
+}
+
+test "the parcels in the back run down and fill up again each round" {
+    assert(parcels_aboard(0, 9) == 3)
+    assert(parcels_aboard(3, 9) == 2)
+    assert(parcels_aboard(8, 9) == 1)
+    assert(parcels_aboard(9, 9) == 3)
+}
+
+test "the indicators follow the steering" {
+    let w = world_new(7)
+    tick(mut w, 37.0)
+    assert(w.signal == 1)
+    tick(mut w, 39.0)
+    assert(w.signal == -1)
+    tick(mut w, 0.0)
+    assert(w.signal == 0)
+}
+
+test "a frame with everything in it still fits the host's buffer" {
+    let w = world_new(7)
+    let t = w.drops.target()
+    w.now = vehicle_at(t.x, t.z, 0.0)
+    w.raining = true
+    for _ in 0..40 {
+        tick(mut w, 37.0)
+    }
+    let raw: Vec<f32> = []
+    for _ in 0..32 {
+        raw.push(0.0)
+    }
+    raw[1] = 1280.0
+    raw[2] = 720.0
+    raw[3] = 1.0
+    let out = [0.0f32; 32768]
+    let used = w.render(simkit.read_input(raw), mut out)
+    assert(used > 0 && used < 24000)
+}
