@@ -17,6 +17,9 @@ pub struct World {
     /// How many fingers were down: when that changes, the free one may be a different one.
     fingers: u64
     had_key: bool
+    /// Steering and pedals, and the fingers that must lift before they may drive.
+    drive: simkit.DriveControls
+    parked: Vec<u32>
     sizzle: f32
     drawn: u64
     mix: simkit.Mixer
@@ -36,7 +39,7 @@ pub fn look() -> simkit.Look {
 }
 
 pub fn world_new(seed: u32) -> World {
-    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
+    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, drive: simkit.drive_controls(), parked: [], sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
 }
 
 fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 && !w.game.armed && w.game.off_bay() < 2.0 && w.game.engine.v < 0.1 }
@@ -126,9 +129,33 @@ fn World.hands(w: World, inp: simkit.Input, held: u32) -> Hands {
     h
 }
 
-fn key_down(inp: simkit.Input, code: u32) -> bool {
-    for i in 0..inp.codes.len() {
-        if inp.codes[i] == code {
+fn key_down(inp: simkit.Input, code: u32) -> bool { has_code(inp.codes, code) }
+
+/// The kit's thumb, pedals, keys and pad, for a player who drives. A finger held through
+/// the menu or an arrival is ignored until it lifts.
+fn World.read_drive(mut w: World, mut inp: simkit.Input) -> simkit.DriveInput {
+    let on = w.game.screen == DRIVE && w.game.stage > 0
+    let parked: Vec<u32> = []
+    for i in 0..std.num.min(inp.px.len(), 5) {
+        if !on || has_code(w.parked, inp.ids[i]) {
+            parked.push(inp.ids[i])
+            if on {
+                inp.px[i] = -10000.0
+            }
+        }
+    }
+    w.parked = move parked
+    if !on {
+        // Not read at all, or it would hand this finger a pedal to keep.
+        w.drive = simkit.drive_controls()
+        return simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }
+    }
+    w.drive.read(inp, inp.dt, w.game.engine.v)
+}
+
+fn has_code(codes: Vec<u32>, code: u32) -> bool {
+    for i in 0..codes.len() {
+        if codes[i] == code {
             return true
         }
     }
@@ -172,7 +199,7 @@ fn World.touch(mut w: World, inp: simkit.Input, free: u64) {
     w.had_key = key
 }
 
-pub fn World.update(mut w: World, inp: simkit.Input) {
+pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.game.horn = false
     w.game.chime = false
     w.game.boop = false
@@ -181,7 +208,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.game.cheer = false
     let was = w.game.screen
     let wet = w.game.spraying
-    let t = simkit.read_pads(w.pads(inp.width, inp.height), inp, w.down)
+    let di = w.read_drive(mut inp)
+    let t = simkit.read_pads_beside(w.pads(inp.width, inp.height), inp, w.down, w.drive)
     w.down = t.down
     let held = t.held
     let pressed = t.pressed
@@ -206,6 +234,17 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     // or key that picked the call is still down is not ignored until both are let go.
     let driving = w.game.screen == DRIVE
     let h: Hands = if was != w.game.screen || (w.locked && !driving) { no_hands() } else { w.hands(inp, if w.locked { t.held } else { held }) }
+    if was == DRIVE && driving && w.game.stage > 0 {
+        h.turn = di.steer
+        h.gas = di.throttle
+        // "Stop" under a finger brakes; Space is the horn.
+        h.brake = if di.handbrake && !inp.keys.handbrake { 1.0 } else { di.brake }
+        // The stick, the thumb and the triggers all read as the keys they stand for.
+        h.left = di.steer > 0.0
+        h.right = di.steer < 0.0
+        h.go = di.throttle > 0.0
+        h.back = di.brake > 0.0
+    }
     if h.left || h.right || h.water || h.go || h.back {
         w.game.quiet = 0.0
     }

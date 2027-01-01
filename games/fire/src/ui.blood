@@ -90,17 +90,14 @@ pub fn pads_for(screen: u32, stage: u32, ready: bool) -> Vec<simkit.Pad> {
         return menu_of(ages, calls)
     } else if screen == DRIVE {
         add(mut all, PAD_MENU, "Menu", top, small, false, 0)
+        // The two lower corners belong to the driving controls once a child drives.
         if stage > 0 {
-            add(mut all, PAD_LEFT, "Left", low, big, true, 0)
-            add(mut all, PAD_RIGHT, "Right", low, big, true, 0)
-            add(mut all, PAD_GO, "Go", high, big, true, 0)
-            add(mut all, PAD_BACK, "Back", high, medium, true, 0)
             add(mut all, PAD_HORN, "Horn", top, small, false, 32)
         } else {
             add(mut all, PAD_HORN, "Horn", high, big, false, 32)
         }
         if ready {
-            add(mut all, PAD_MODE, "Ladder", mid, medium, false, 13)
+            add(mut all, PAD_MODE, "Ladder", top, small, false, 13)
         }
     } else if screen == PARK {
         add(mut all, PAD_MENU, "Menu", top, small, false, 0)
@@ -147,7 +144,7 @@ pub fn words(screen: u32, stage: u32, call: u32, touch: bool, waved: bool, high:
         } else if stage == 0 {
             s.push(if touch { "Off we go. Tap to toot" } else { "Off we go. Space toots" })
         } else if stage == 1 {
-            s.push(if touch { "Hold Go to the yellow box" } else { "Hold Up to the yellow box" })
+            s.push(if touch { "Steer to the yellow box" } else { "Hold Up to the yellow box" })
         } else {
             s.push(if nudge == 1 { "Back a little to the box" } else if nudge == 2 { "Forward a little to the box" } else if nudge == 3 { "Steer into the yellow box" } else { "Park in the yellow box" })
         }
@@ -170,4 +167,24 @@ pub fn words(screen: u32, stage: u32, call: u32, touch: bool, waved: bool, high:
         s.push("The village says thank you")
     }
     s
+}
+
+/// An engine does not drift: the kit's handbrake button says Stop here.
+pub fn stop_labels(text: str) -> str {
+    let out = ""
+    let word = ""
+    for c in text.chars() {
+        if c == '\t' || c == '\n' {
+            if word == "Drift" {
+                out.push("Stop")
+            } else {
+                out.push(word)
+            }
+            out.push_char(c)
+            word = ""
+        } else {
+            word.push_char(c)
+        }
+    }
+    out
 }

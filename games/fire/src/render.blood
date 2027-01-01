@@ -350,6 +350,9 @@ fn World.overlay(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.I
         lit = lit | (1 << (PAD_STAGE + w.game.stage)) | (1 << (PAD_LEVEL + w.game.call))
     }
     simkit.draw_pads(mut d, mut out, inp, pads, lit, M_DISC)
+    if w.game.screen == DRIVE && w.game.stage > 0 {
+        w.drive.draw(mut d, mut out, inp, M_DISC)
+    }
     if w.game.screen == DRIVE && w.game.stage == 2 {
         let cam = w.view.camera()
         let ahead = simkit.flat_ahead(cam)

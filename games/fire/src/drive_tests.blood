@@ -254,10 +254,10 @@ fn arrow_raises(code: u32) {
     w.game.load(0)
     w.game.picked = true
     w.game.go_to(PARK)
-    w.update(pressing(0))
-    w.update(pressing(0))
+    w.update(mut pressing(0))
+    w.update(mut pressing(0))
     assert(w.game.screen == PARK)
-    w.update(pressing(code))
+    w.update(mut pressing(code))
     assert(w.game.screen == SPRAY)
 }
 
@@ -309,7 +309,7 @@ test "a pedal pressed while the picking key is still down is not ignored" {
     w.game.go_to(DRIVE)
     w.locked = true
     for i in 0..60 {
-        w.update(pressing(38))
+        w.update(mut pressing(38))
     }
     assert(w.game.engine.v > 0.5)
 }
@@ -338,10 +338,10 @@ test "lifting one of two fingers does not swing the ladder" {
     w.game.stage = 2
     w.game.load(0)
     w.game.raise()
-    w.update(fingers(200.0, -1.0))
-    w.update(fingers(200.0, 450.0))
+    w.update(mut fingers(200.0, -1.0))
+    w.update(mut fingers(200.0, 450.0))
     let slew = w.game.aim.slew
-    w.update(fingers(450.0, -1.0))
+    w.update(mut fingers(450.0, -1.0))
     assert(w.game.screen == SPRAY)
     assert(std.f32.abs(simkit.wrap_angle(w.game.aim.slew - slew)) < 0.001)
 }
@@ -380,12 +380,12 @@ test "starting a call buzzes the phone once, and waiting at the menu does not" {
     let w = world_new(3)
     let out: [f32; 8] = [0.0; 8]
     for _ in 0..30 {
-        w.update(pressing(0))
+        w.update(mut pressing(0))
         assert(w.buzz.drain(mut out) == 0)
     }
-    w.update(pressing(13))
+    w.update(mut pressing(13))
     assert(w.buzz.drain(mut out) > 0)
-    w.update(pressing(13))
+    w.update(mut pressing(13))
     assert(w.buzz.drain(mut out) == 0)
 }
 
@@ -394,11 +394,11 @@ test "the engine works harder while the throttle is held, and eases off after" {
     w.game.stage = 1
     w.game.start()
     for _ in 0..90 {
-        w.update(pressing(38))
+        w.update(mut pressing(38))
     }
     assert(w.game.screen == DRIVE && w.load > 0.9)
     for _ in 0..90 {
-        w.update(pressing(0))
+        w.update(mut pressing(0))
     }
     assert(w.load < 0.1)
 }

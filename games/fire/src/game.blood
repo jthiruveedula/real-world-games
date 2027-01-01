@@ -30,9 +30,13 @@ pub struct Hands {
     down: bool
     raise: bool
     lower: bool
+    /// How hard, from the shared driving controls: 0 leaves the switches above to decide.
+    turn: f32
+    gas: f32
+    brake: f32
 }
 
-pub fn no_hands() -> Hands { Hands { left: false, right: false, go: false, back: false, water: false, out: false, shorten: false, up: false, down: false, raise: false, lower: false } }
+pub fn no_hands() -> Hands { Hands { left: false, right: false, go: false, back: false, water: false, out: false, shorten: false, up: false, down: false, raise: false, lower: false, turn: 0.0, gas: 0.0, brake: 0.0 } }
 
 pub struct Game {
     screen: u32
@@ -239,7 +243,9 @@ fn Game.drive(mut g: Game, h: Hands) {
     }
     let e = g.engine
     let auto = g.pursuit.steer(g.path, e)
-    let player: f32 = (if h.left { 1.0 } else { 0.0 }) - (if h.right { 1.0 } else { 0.0 })
+    let player: f32 = if h.turn != 0.0 { h.turn } else { (if h.left { 1.0 } else { 0.0 }) - (if h.right { 1.0 } else { 0.0 }) }
+    let gas: f32 = if h.gas > 0.0 { h.gas } else if h.go { 1.0 } else { 0.0 }
+    let back: f32 = if h.brake > 0.0 { h.brake } else if h.back { 1.0 } else { 0.0 }
     if g.stage == 0 {
         let top = g.pursuit.limit(g.path, 7.0)
         let done = g.pursuit.left(g.path) < 0.3
@@ -256,7 +262,7 @@ fn Game.drive(mut g: Game, h: Hands) {
     } else {
         // Holding the pedal at rest changes between forwards and backwards.
         if e.v < 0.05 {
-            let wants = if e.dir > 0.0 { h.back && !h.go } else { h.go && !h.back }
+            let wants = if e.dir > 0.0 { back > 0.0 && gas == 0.0 } else { gas > 0.0 && back == 0.0 }
             g.held_back = if wants { g.held_back + TICK } else { 0.0 }
             if g.held_back > 0.4 {
                 g.engine.dir = -g.engine.dir
@@ -264,11 +270,11 @@ fn Game.drive(mut g: Game, h: Hands) {
             }
         }
         let forward = g.engine.dir > 0.0
-        let push = if forward { h.go } else { h.back }
-        let stop = if forward { h.back } else { h.go }
+        let push = if forward { gas } else { back }
+        let stop = if forward { back } else { gas }
         d.vmax = if !forward { REVERSE_MAX } else if g.stage == 1 { 10.0 } else { 13.0 }
-        d.throttle = if push { 1.0 } else { 0.0 }
-        d.brake = if stop { 1.0 } else if push { 0.0 } else { 0.12 }
+        d.throttle = push
+        d.brake = if stop > 0.0 { stop } else if push > 0.0 { 0.0 } else { 0.12 }
         d.steer = player
         if g.stage == 1 {
             if forward {
