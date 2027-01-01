@@ -301,3 +301,203 @@ test "the steering knob never covers a pedal, however far the thumb slides" {
     let wide = knob(drive_spots(1280.0, 720.0, false), 300.0, 64.0)
     assert(wide.ring == 300.0 && wide.dot == 364.0 && wide.rx == STEER_FULL)
 }
+
+// The longer block, with the player's way of steering in it.
+fn held(w: f32, h: f32, mode: u32) -> [f32; 45] {
+    let raw: [f32; 45] = [0.0; 45]
+    raw[0] = DT
+    raw[1] = w
+    raw[2] = h
+    raw[3] = 1.0
+    raw[37] = 1.0
+    raw[38] = 1.0
+    raw[40] = mode.to_f32()
+    raw
+}
+
+// Put a finger `deg` degrees round the wheel, clockwise from the top, on the rim.
+fn turn_to(mut raw: [f32], i: u64, id: u32, s: DriveSpots, deg: f32) {
+    let a = deg * std.f32.PI / 180.0
+    raw[15 + i * 3] = id.to_f32()
+    raw[16 + i * 3] = s.wheel_x + std.f32.sin(a) * s.wheel_r * 0.8
+    raw[17 + i * 3] = s.wheel_y - std.f32.cos(a) * s.wheel_r * 0.8
+    raw[14] = std.f32.max(raw[14], (i + 1).to_f32())
+}
+
+// Turn the device `deg` degrees clockwise, as a wheel, held with the screen at `screen`.
+fn tilted(mut raw: [f32], screen: f32, deg: f32) {
+    let quarter = (std.f32.floor(screen / 90.0 + 0.5).to_i32_sat() % 4 + 4) % 4
+    raw[41] = if quarter == 0 { 90.0 - deg } else if quarter == 1 { deg } else if quarter == 2 { deg - 90.0 } else { -deg }
+    raw[42] = if quarter == 0 { 90.0 } else if quarter == 1 { -90.0 } else if quarter == 2 { -90.0 } else { 90.0 }
+    raw[43] = screen
+    raw[44] = 1.0
+}
+
+fn settle(mut c: DriveControls, raw: [f32]) -> f32 {
+    for _ in 0..40 {
+        let _ = step(mut c, raw)
+    }
+    step(mut c, raw).steer
+}
+
+test "angles wrap round the back without a long way round" {
+    let d = std.f32.PI / 180.0
+    assert(near(wrap(340.0 * d), -20.0 * d))
+    assert(near(wrap(-340.0 * d), 20.0 * d))
+    assert(near(wrap(20.0 * d), 20.0 * d))
+    assert(near(wrap(720.0 * d), 0.0))
+}
+
+test "grabbing the wheel anywhere does not jump, and turning it follows the angle" {
+    let c = drive_controls()
+    let s = drive_spots(667.0, 375.0, true)
+    let starts: [f32; 4] = [0.0, 90.0, 175.0, -100.0]
+    for i in 0..4 {
+        let raw = held(667.0, 375.0, STEER_WHEEL)
+        turn_to(mut raw, 0, 1, s, starts[i])
+        assert(step(mut c, raw).steer == 0.0)
+        // Clockwise is right, which the kit counts as negative.
+        turn_to(mut raw, 0, 1, s, starts[i] + 60.0)
+        assert(near(step(mut c, raw).steer, -0.5))
+        turn_to(mut raw, 0, 1, s, starts[i] - 60.0)
+        assert(near(step(mut c, raw).steer, 0.5))
+        // Lifted: it springs back, not all at once.
+        raw[14] = 0.0
+        let first = step(mut c, raw).steer
+        assert(first > 0.2 && first < 0.5)
+        assert(settle(mut c, raw) == 0.0)
+    }
+}
+
+test "the wheel stops at full lock and comes straight back off it" {
+    let c = drive_controls()
+    let s = drive_spots(1024.0, 600.0, true)
+    let raw = held(1024.0, 600.0, STEER_WHEEL)
+    for i in 0..9 {
+        turn_to(mut raw, 0, 1, s, i.to_f32() * 25.0)
+        let _ = step(mut c, raw)
+    }
+    assert(near(step(mut c, raw).steer, -1.0))
+    turn_to(mut raw, 0, 1, s, 140.0)
+    assert(near(step(mut c, raw).steer, -0.5))
+}
+
+test "a resting palm or a second finger does not jerk the wheel" {
+    let c = drive_controls()
+    let s = drive_spots(1024.0, 600.0, true)
+    let raw = held(1024.0, 600.0, STEER_WHEEL)
+    // A palm lands first and never turns: a finger that does takes the wheel from it.
+    turn_to(mut raw, 0, 1, s, -120.0)
+    let _ = step(mut c, raw)
+    turn_to(mut raw, 1, 2, s, 0.0)
+    assert(step(mut c, raw).steer == 0.0)
+    turn_to(mut raw, 1, 2, s, 30.0)
+    let _ = step(mut c, raw)
+    turn_to(mut raw, 1, 2, s, 90.0)
+    let turned = step(mut c, raw).steer
+    assert(turned < -0.4)
+    // Now the palm moves about, and nothing changes.
+    turn_to(mut raw, 0, 1, s, -40.0)
+    assert(step(mut c, raw).steer == turned)
+    // The middle of the wheel has no angle, so crossing it changes nothing.
+    raw[19] = s.wheel_x
+    raw[20] = s.wheel_y
+    assert(step(mut c, raw).steer == turned)
+}
+
+test "turning the screen or changing the way of steering starts from straight" {
+    let c = drive_controls()
+    let s = drive_spots(667.0, 375.0, true)
+    let raw = held(667.0, 375.0, STEER_WHEEL)
+    turn_to(mut raw, 0, 1, s, 0.0)
+    let _ = step(mut c, raw)
+    turn_to(mut raw, 0, 1, s, 90.0)
+    assert(step(mut c, raw).steer < -0.7)
+    raw[1] = 375.0
+    raw[2] = 667.0
+    assert(step(mut c, raw).steer == 0.0)
+    raw[14] = 0.0
+    tilted(mut raw, 0.0, 0.0)
+    raw[40] = STEER_TILT.to_f32()
+    let _ = step(mut c, raw)
+    tilted(mut raw, 0.0, 30.0)
+    assert(settle(mut c, raw) < -0.8)
+    raw[40] = STEER_SLIDE.to_f32()
+    assert(step(mut c, raw).steer == 0.0)
+    // A block from a page that knows nothing of this slides.
+    let old = block(667.0, 375.0)
+    assert(read_input(old).steer_mode == STEER_SLIDE)
+}
+
+test "tilting steers the way the device is turned, whichever way up the screen is" {
+    let screens: [f32; 5] = [0.0, 90.0, 180.0, 270.0, -90.0]
+    for i in 0..5 {
+        let c = drive_controls()
+        let raw = held(667.0, 375.0, STEER_TILT)
+        tilted(mut raw, screens[i], 0.0)
+        assert(step(mut c, raw).steer == 0.0)
+        // A small wobble is nothing.
+        tilted(mut raw, screens[i], 2.0)
+        assert(settle(mut c, raw) == 0.0)
+        tilted(mut raw, screens[i], 35.0)
+        let first = step(mut c, raw).steer
+        assert(first < 0.0 && first > -0.5)
+        assert(near(settle(mut c, raw), -1.0))
+        tilted(mut raw, screens[i], -35.0)
+        assert(near(settle(mut c, raw), 1.0))
+    }
+}
+
+test "level is where the device was when tilting began" {
+    let c = drive_controls()
+    let raw = held(667.0, 375.0, STEER_TILT)
+    tilted(mut raw, 90.0, 12.0)
+    assert(settle(mut c, raw) == 0.0)
+    tilted(mut raw, 90.0, -18.0)
+    assert(near(settle(mut c, raw), 1.0))
+    // Away and back: a new level.
+    raw[39] = 1.0
+    let _ = step(mut c, raw)
+    raw[39] = 0.0
+    assert(settle(mut c, raw) == 0.0)
+}
+
+test "a sensor that says nothing leaves the slide to steer with" {
+    let c = drive_controls()
+    let raw = held(667.0, 375.0, STEER_TILT)
+    tilted(mut raw, 90.0, 0.0)
+    let _ = step(mut c, raw)
+    tilted(mut raw, 90.0, 30.0)
+    assert(settle(mut c, raw) < -0.8)
+    raw[44] = 0.0
+    assert(step(mut c, raw).steer == 0.0)
+    finger(mut raw, 1, 120.0, 280.0)
+    let _ = step(mut c, raw)
+    raw[16] = 184.0
+    assert(near(step(mut c, raw).steer, -1.0))
+}
+
+test "a touch says go to the easy gas when steering by tilt" {
+    let c = drive_controls()
+    let raw = held(667.0, 375.0, STEER_TILT)
+    tilted(mut raw, 90.0, 0.0)
+    assert(step(mut c, raw).throttle == 0.0)
+    finger(mut raw, 1, 120.0, 280.0)
+    assert(step(mut c, raw).throttle > 0.0)
+}
+
+test "the wheel is big and clear of the pedals at every size" {
+    let sizes: [f32; 12] = [375.0, 667.0, 667.0, 375.0, 1024.0, 600.0, 800.0, 1280.0, 320.0, 568.0, 568.0, 320.0]
+    for i in 0..6 {
+        for mode in 0..2 {
+            let w = sizes[i * 2]
+            let h = sizes[i * 2 + 1]
+            let s = drive_spots(w, h, mode == 1)
+            assert(s.wheel_r >= 50.0)
+            assert(s.wheel_x - s.wheel_r >= 0.0 && s.wheel_y + s.wheel_r <= h - 40.0)
+            assert(s.wheel_x + s.wheel_r < s.brake_x - s.brake_rx)
+            // Well below the host's buttons and the text box at the top.
+            assert(s.wheel_y - s.wheel_r > h * 0.5)
+        }
+    }
+}

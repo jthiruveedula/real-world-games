@@ -1,7 +1,7 @@
 namespace simkit
 
-// Proportional driving for any device: a sliding thumb and two pedals on glass, a ramp on
-// keys, and a pad's stick and triggers. A game holds a `DriveControls` in its World, calls
+// Proportional driving for any device: on glass two pedals and a sliding thumb, a wheel or the
+// tilt of the device, as the player chose; a ramp on keys, and a pad's stick and triggers. A game holds a `DriveControls` in its World, calls
 // `read` once a frame, then `draw` with the other flat things and `label_lines` for the words.
 
 @derive(Copy)
@@ -23,6 +23,24 @@ const ON_SPARE: u32 = 2
 const ON_GAS: u32 = 3
 const ON_BRAKE: u32 = 4
 const ON_HAND: u32 = 5
+const ON_WHEEL: u32 = 6
+
+/// Each way from straight ahead to full lock: 120 degrees of the wheel.
+const WHEEL_LOCK: f32 = 2.0944
+const WHEEL_MOST: f32 = 96.0
+/// A finger still counts a little outside the rim, and not at all on the hub, where a small
+/// move is a large turn.
+const WHEEL_REACH: f32 = 1.25
+const WHEEL_HUB: f32 = 0.2
+/// A turn that shows a finger means to steer rather than rest, in radians.
+const WHEEL_MEANT: f32 = 0.12
+/// Marks a finger on the hub, which has no angle.
+const NO_ANGLE: f32 = 100.0
+/// Tilt in radians: none below the first, full lock at the second. Level is wherever the device
+/// was held when tilting began, within the third.
+const TILT_DEAD: f32 = 0.05
+const TILT_FULL: f32 = 0.52
+const TILT_LEVEL: f32 = 0.35
 
 /// Sideways travel in CSS pixels: none below the first, full lock at the second.
 const STEER_DEAD: f32 = 6.0
@@ -59,6 +77,9 @@ struct DriveSpots {
     /// Where the steering dot waits.
     rest_x: f32
     rest_y: f32
+    wheel_x: f32
+    wheel_y: f32
+    wheel_r: f32
 }
 
 fn drive_spots(width: f32, height: f32, easy: bool) -> DriveSpots {
@@ -75,7 +96,9 @@ fn drive_spots(width: f32, height: f32, easy: bool) -> DriveSpots {
     let hand_r = std.f32.max(28.0, rx * 0.85)
     let right = std.f32.min(std.f32.min(width * 0.5, 380.0), width - SIDE - two - APART)
     let left: f32 = 20.0
-    DriveSpots { gas_x: gas_x, gas_y: floor - ry, gas_rx: rx, gas_ry: ry, brake_x: brake_x, brake_y: brake_y, brake_rx: brake_rx, brake_ry: brake_ry, hand_x: brake_x, hand_y: brake_y - brake_ry - APART - hand_r, hand_r: hand_r, left: left, right: right, top: std.f32.max(height * 0.35, height - 400.0), rest_x: std.f32.min(left + STEER_FULL + 16.0, (left + right) * 0.5), rest_y: floor - 70.0 }
+    // The wheel takes what the pedals leave, low on the left.
+    let wheel_r = std.f32.min(std.f32.min(WHEEL_MOST, height * 0.17), (brake_x - brake_rx - CLEAR - SIDE) * 0.5)
+    DriveSpots { wheel_x: SIDE + wheel_r, wheel_y: floor - wheel_r, wheel_r: wheel_r, gas_x: gas_x, gas_y: floor - ry, gas_rx: rx, gas_ry: ry, brake_x: brake_x, brake_y: brake_y, brake_rx: brake_rx, brake_ry: brake_ry, hand_x: brake_x, hand_y: brake_y - brake_ry - APART - hand_r, hand_r: hand_r, left: left, right: right, top: std.f32.max(height * 0.35, height - 400.0), rest_x: std.f32.min(left + STEER_FULL + 16.0, (left + right) * 0.5), rest_y: floor - 70.0 }
 }
 
 /// Where the steering ring and knob are drawn.
@@ -122,10 +145,18 @@ pub struct DriveControls {
     dot_x: f32
     dot_y: f32
     origin: f32
+    /// How this player steers with a finger, and the screen it was last read on.
+    mode: u32
+    width: f32
+    height: f32
+    turned: f32
+    /// Where the device was when tilting began.
+    level: f32
+    levelled: bool
 }
 
 pub fn drive_controls() -> DriveControls {
-    DriveControls { ids: [0; 5], roles: [0; 5], from: [0.0; 5], fingers: 0, meant: false, started: false, showing: false, easy: false, steer: 0.0, key_gas: 0.0, key_brake: 0.0, gas: 0.0, brake: 0.0, hand: false, held: false, dot_x: 0.0, dot_y: 0.0, origin: 0.0 }
+    DriveControls { ids: [0; 5], roles: [0; 5], from: [0.0; 5], fingers: 0, meant: false, started: false, showing: false, easy: false, steer: 0.0, key_gas: 0.0, key_brake: 0.0, gas: 0.0, brake: 0.0, hand: false, held: false, dot_x: 0.0, dot_y: 0.0, origin: 0.0, mode: STEER_SLIDE, width: 0.0, height: 0.0, turned: 0.0, level: 0.0, levelled: false }
 }
 
 /// Which pedal or button is under a point, if any.
@@ -143,6 +174,47 @@ fn under(s: DriveSpots, easy: bool, x: f32, y: f32) -> u32 {
     }
 }
 
+/// An angle brought within half a turn of zero, so that going past the back of the wheel or a
+/// device's 180 degrees is a small step and not most of a turn.
+fn wrap(a: f32) -> f32 { a - std.f32.floor(a / std.f32.TAU + 0.5) * std.f32.TAU }
+
+/// Where a finger is round the wheel, clockwise on the screen, or `NO_ANGLE` on its hub.
+fn round_wheel(s: DriveSpots, x: f32, y: f32) -> f32 {
+    let dx = x - s.wheel_x
+    let dy = y - s.wheel_y
+    let hub = s.wheel_r * WHEEL_HUB
+    if dx * dx + dy * dy < hub * hub { NO_ANGLE } else { std.f32.atan2(dy, dx) }
+}
+
+fn on_wheel(s: DriveSpots, x: f32, y: f32) -> bool {
+    let dx = x - s.wheel_x
+    let dy = y - s.wheel_y
+    let reach = s.wheel_r * WHEEL_REACH
+    dx * dx + dy * dy <= reach * reach
+}
+
+/// How far the device is turned like a wheel, clockwise, in radians, whichever way up the
+/// screen is. Held near flat, as on a lap, it is how far the screen's right side dips.
+fn roll(t: Tilt) -> f32 {
+    let beta = t.beta * std.f32.PI / 180.0
+    let gamma = t.gamma * std.f32.PI / 180.0
+    // Which way is down, across and up the device.
+    let x = std.f32.cos(beta) * std.f32.sin(gamma)
+    let y = -std.f32.sin(beta)
+    // Then across and up the screen.
+    let quarter = (std.f32.floor(t.screen / 90.0 + 0.5).to_i32_sat() % 4 + 4) % 4
+    let across = if quarter == 0 { x } else if quarter == 1 { -y } else if quarter == 2 { -x } else { y }
+    let up = if quarter == 0 { y } else if quarter == 1 { x } else if quarter == 2 { -y } else { -x }
+    let part = clampf(across / std.f32.max(std.f32.sqrt(across * across + up * up), 0.5), -1.0, 1.0)
+    std.f32.atan2(part, std.f32.sqrt(1.0 - part * part))
+}
+
+/// How the player steers with a finger just now: a silent sensor means sliding, so that there
+/// is always a way to steer.
+fn steering(inp: Input) -> u32 {
+    if inp.steer_mode == STEER_TILT && !inp.tilt.live { STEER_SLIDE } else if inp.steer_mode > STEER_TILT { STEER_SLIDE } else { inp.steer_mode }
+}
+
 /// Carry each finger's job over from the last frame and give new fingers theirs.
 fn DriveControls.claim(mut c: DriveControls, inp: Input, s: DriveSpots) {
     let ids = c.ids
@@ -154,7 +226,7 @@ fn DriveControls.claim(mut c: DriveControls, inp: Input, s: DriveSpots) {
         let x = inp.px[i]
         let y = inp.py[i]
         let role = ON_NOTHING
-        let start = x
+        let start = if c.mode == STEER_WHEEL { round_wheel(s, x, y) } else { x }
         let known = false
         for j in 0..c.fingers {
             if ids[j] == inp.ids[i] {
@@ -166,7 +238,8 @@ fn DriveControls.claim(mut c: DriveControls, inp: Input, s: DriveSpots) {
         // A finger that started on nothing may still slide onto a pedal.
         if !known || role == ON_NOTHING {
             role = under(s, c.easy, x, y)
-            if !known && role == ON_NOTHING && x >= s.left && x <= s.right && y >= s.top {
+            let steers = (x >= s.left && x <= s.right && y >= s.top) || (c.mode == STEER_WHEEL && on_wheel(s, x, y))
+            if !known && role == ON_NOTHING && steers {
                 role = ON_SPARE
             }
         }
@@ -176,14 +249,53 @@ fn DriveControls.claim(mut c: DriveControls, inp: Input, s: DriveSpots) {
         c.from[i] = start
     }
     c.fingers = n
-    // One finger steers. Another takes over only by moving while the first has never moved
-    // (a palm that landed first), so nothing steals or jumps a steering thumb.
+    if c.mode == STEER_TILT {
+        // Nothing to hold, so a finger where one would steer says "let's go" to the easy gas.
+        for i in 0..n {
+            c.started = c.started || (new[i] && c.roles[i] == ON_SPARE)
+        }
+        return
+    }
     let owner: u64 = 5
     for i in 0..n {
-        if c.roles[i] == ON_STEER {
+        if c.roles[i] == ON_STEER || c.roles[i] == ON_WHEEL {
             owner = i
         }
     }
+    if c.mode == STEER_WHEEL {
+        // The wheel has just been let go: a finger left resting starts from where it is now.
+        if owner == 5 && c.held {
+            for i in 0..n {
+                if c.roles[i] == ON_SPARE {
+                    c.from[i] = round_wheel(s, inp.px[i], inp.py[i])
+                }
+            }
+        }
+        // A new finger on a free wheel has it. One already down takes it by turning, and only
+        // while the finger holding it never has.
+        for i in 0..n {
+            if c.roles[i] == ON_SPARE && on_wheel(s, inp.px[i], inp.py[i]) {
+                let now = round_wheel(s, inp.px[i], inp.py[i])
+                let turned = now != NO_ANGLE && c.from[i] != NO_ANGLE && std.f32.abs(wrap(now - c.from[i])) > WHEEL_MEANT
+                if (owner == 5 && new[i]) || (turned && (owner == 5 || !c.meant)) {
+                    if owner != 5 {
+                        c.roles[owner] = ON_SPARE
+                    }
+                    c.roles[i] = ON_WHEEL
+                    c.from[i] = now
+                    c.origin = c.steer
+                    c.meant = false
+                    owner = i
+                }
+            }
+        }
+        if owner == 5 {
+            c.meant = false
+        }
+        return
+    }
+    // One finger steers. Another takes over only by moving while the first has never moved
+    // (a palm that landed first), so nothing steals or jumps a steering thumb.
     if owner == 5 {
         c.meant = false
         // The steering finger has just lifted: a finger left resting starts afresh from where it
@@ -222,6 +334,16 @@ fn gentle(t: f32) -> f32 { t * (0.5 + 0.5 * std.f32.abs(t)) }
 
 fn approach(v: f32, target: f32, step: f32) -> f32 { v + clampf(target - v, -step, step) }
 
+/// Straighten up: for a new way of steering or a screen turned round. Fingers are read afresh
+/// and tilting finds its level again; the gas is left as it was.
+fn DriveControls.center(mut c: DriveControls) {
+    c.fingers = 0
+    c.meant = false
+    c.held = false
+    c.steer = 0.0
+    c.levelled = false
+}
+
 /// Fingers, keys and pad together. `speed` is metres a second; keys steer more slowly at speed.
 /// Let go of everything. Automatic gas then waits for a finger on a control again (one still
 /// held counts). `read` does this by itself when the player has been away; a game can call it
@@ -233,6 +355,7 @@ pub fn DriveControls.reset(mut c: DriveControls) {
     c.held = false
     c.hand = false
     c.steer = 0.0
+    c.levelled = false
     c.key_gas = 0.0
     c.key_brake = 0.0
     c.gas = 0.0
@@ -242,6 +365,14 @@ pub fn DriveControls.reset(mut c: DriveControls) {
 pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32) -> DriveInput {
     if inp.away {
         c.reset()
+    }
+    let mode = steering(inp)
+    if mode != c.mode || inp.width != c.width || inp.height != c.height || inp.tilt.screen != c.turned {
+        c.center()
+        c.mode = mode
+        c.width = inp.width
+        c.height = inp.height
+        c.turned = inp.tilt.screen
     }
     c.showing = inp.finger_last
     c.easy = inp.easy
@@ -268,6 +399,13 @@ pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32)
             c.brake = std.f32.max(c.brake, if c.easy { 1.0 } else { push })
         } else if role == ON_HAND {
             c.hand = true
+        } else if role == ON_WHEEL {
+            let now = round_wheel(s, inp.px[i], inp.py[i])
+            let turn = if now == NO_ANGLE || c.from[i] == NO_ANGLE { 0.0 } else { wrap(now - c.from[i]) }
+            c.from[i] = now
+            finger_steer = clampf(c.steer - turn / WHEEL_LOCK, -1.0, 1.0)
+            c.meant = c.meant || std.f32.abs(finger_steer - c.origin) * WHEEL_LOCK > WHEEL_MEANT
+            c.held = true
         } else if role == ON_STEER {
             let x = inp.px[i]
             // The start is dragged along past full lock, so turning back answers at once.
@@ -281,7 +419,7 @@ pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32)
             c.dot_y = inp.py[i]
             c.origin = c.from[i]
         }
-        if role == ON_GAS || role == ON_BRAKE || role == ON_HAND || role == ON_STEER {
+        if role == ON_GAS || role == ON_BRAKE || role == ON_HAND || role == ON_STEER || role == ON_WHEEL {
             c.started = true
         }
     }
@@ -294,6 +432,18 @@ pub fn DriveControls.read(mut c: DriveControls, inp: Input, dt: f32, speed: f32)
     } else if stick > 0.0 && target == 0.0 {
         // Keys beat the stick: a worn one that rests to one side must not overrule them.
         c.steer = if inp.analog.x > 0.0 { -stick } else { stick }
+    } else if mode == STEER_TILT && c.showing && target == 0.0 {
+        let at = roll(inp.tilt)
+        if !c.levelled {
+            c.level = clampf(at, -TILT_LEVEL, TILT_LEVEL)
+            c.levelled = true
+        }
+        let off = wrap(at - c.level)
+        let much = clampf((std.f32.abs(off) - TILT_DEAD) / (TILT_FULL - TILT_DEAD), 0.0, 1.0)
+        let want = if off > 0.0 { -much } else { much }
+        c.steer += (want - c.steer) * clampf(dt * 12.0, 0.0, 1.0)
+        // Tilting is driving: it starts the easy gas as a finger on the steering would.
+        c.started = c.started || much > 0.5
     } else {
         // Back to the middle quickly, across to the other side quicker still.
         let rate: f32 = if target == 0.0 { 6.0 } else if target * c.steer < 0.0 { 8.0 } else { 4.0 / (1.0 + std.f32.abs(speed) / 25.0) }
@@ -339,6 +489,22 @@ pub fn DriveControls.draw(c: DriveControls, mut d: Draw, mut out: [f32], inp: In
         return
     }
     let s = drive_spots(inp.width, inp.height, c.easy)
+    shade(mut d, mut out, c.brake > 0.0)
+    oval(mut d, mut out, inp, disc, s.brake_x, s.brake_y, s.brake_rx, s.brake_ry)
+    if !c.easy {
+        shade(mut d, mut out, c.gas > 0.0)
+        oval(mut d, mut out, inp, disc, s.gas_x, s.gas_y, s.gas_rx, s.gas_ry)
+        shade(mut d, mut out, c.hand)
+        oval(mut d, mut out, inp, disc, s.hand_x, s.hand_y, s.hand_r, s.hand_r)
+    }
+    if c.mode == STEER_WHEEL {
+        // Someone who asked for less motion sees it straight once let go, with no spin back.
+        let still = inp.calm && !c.held && !inp.typed.left && !inp.typed.right && std.f32.abs(inp.analog.x) <= 0.15
+        draw_wheel(mut d, mut out, inp, disc, s, if still { 0.0 } else { -c.steer * WHEEL_LOCK }, c.held)
+    }
+    if c.mode != STEER_SLIDE {
+        return
+    }
     // The steering ring sits where the thumb came down, and the dot goes where it slides.
     let at = knob(s, if c.held { c.origin } else { s.rest_x }, if c.held { c.dot_x - c.origin } else { 0.0 })
     let ring_y = if c.held { c.dot_y } else { s.rest_y }
@@ -346,15 +512,34 @@ pub fn DriveControls.draw(c: DriveControls, mut d: Draw, mut out: [f32], inp: In
     oval(mut d, mut out, inp, disc, at.ring, ring_y, at.rx, 30.0)
     shade(mut d, mut out, c.held)
     oval(mut d, mut out, inp, disc, at.dot, ring_y, KNOB, KNOB)
-    shade(mut d, mut out, c.brake > 0.0)
-    oval(mut d, mut out, inp, disc, s.brake_x, s.brake_y, s.brake_rx, s.brake_ry)
-    if c.easy {
-        return
+}
+
+/// A dot `out_by` radii from the middle of the wheel, `a` radians clockwise of the top.
+fn spot(mut d: Draw, mut out: [f32], inp: Input, disc: u32, s: DriveSpots, a: f32, out_by: f32, r: f32) {
+    let far = s.wheel_r * out_by
+    oval(mut d, mut out, inp, disc, s.wheel_x + std.f32.sin(a) * far, s.wheel_y - std.f32.cos(a) * far, r, r)
+}
+
+/// A rim of beads, three spokes, a hub and a bright mark at the top that shows how far it has
+/// been turned.
+fn draw_wheel(mut d: Draw, mut out: [f32], inp: Input, disc: u32, s: DriveSpots, turn: f32, held: bool) {
+    let r = s.wheel_r
+    d.vec4(mut out, U_TINT, 0.10, 0.05, 0.14, 0.30)
+    oval(mut d, mut out, inp, disc, s.wheel_x, s.wheel_y, r, r)
+    d.vec4(mut out, U_TINT, 0.96, 0.93, 0.86, if held { 0.95 } else { 0.75 })
+    for i in 0..28 {
+        spot(mut d, mut out, inp, disc, s, turn + i.to_f32() * std.f32.TAU / 28.0, 0.87, r * 0.12)
     }
-    shade(mut d, mut out, c.gas > 0.0)
-    oval(mut d, mut out, inp, disc, s.gas_x, s.gas_y, s.gas_rx, s.gas_ry)
-    shade(mut d, mut out, c.hand)
-    oval(mut d, mut out, inp, disc, s.hand_x, s.hand_y, s.hand_r, s.hand_r)
+    // Across and down.
+    for i in 1..4 {
+        let along = i.to_f32() * 0.22
+        spot(mut d, mut out, inp, disc, s, turn - std.f32.PI * 0.5, along, r * 0.09)
+        spot(mut d, mut out, inp, disc, s, turn + std.f32.PI * 0.5, along, r * 0.09)
+        spot(mut d, mut out, inp, disc, s, turn + std.f32.PI, along, r * 0.09)
+    }
+    oval(mut d, mut out, inp, disc, s.wheel_x, s.wheel_y, r * 0.24, r * 0.24)
+    shade(mut d, mut out, true)
+    spot(mut d, mut out, inp, disc, s, turn, 0.87, r * 0.17)
 }
 
 fn label_line(mut out: str, x: f32, y: f32, r: f32, words: str) {
@@ -376,7 +561,7 @@ pub fn DriveControls.label_lines(c: DriveControls, width: f32, height: f32) -> s
     }
     let s = drive_spots(width, height, c.easy)
     // The ring goes where the thumb is, so the word waits for it to lift.
-    if !c.held {
+    if !c.held && c.mode == STEER_SLIDE {
         label_line(mut out, s.rest_x, s.rest_y, 34.0, "Steer")
     }
     label_line(mut out, s.brake_x, s.brake_y, s.brake_rx, "Brake")
