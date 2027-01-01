@@ -69,10 +69,13 @@ pub struct World {
     /// Seconds since the page opened, for things that only look nice.
     shown: f32
     mix: simkit.Mixer
+    buzz: simkit.Haptics
+    /// Seconds of hard burning near the ground in this push of the engine.
+    shaken: f32
 }
 
 pub fn world_new() -> World {
-    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()) }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, wait: false, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0 }
 }
 
 fn has_code(inp: simkit.Input, code: u32) -> bool {
@@ -160,12 +163,34 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.g.tick(go, tilt)
     }
     if was == BOUNCE && w.g.phase == READY { w.snap = true }
-    w.sounds()
+    let events = w.g.events
+    w.g.events = 0
+    w.sounds(events)
+    w.feel(events, inp.dt, inp.calm)
     w.follow(inp)
 }
 
+/// A long burn shakes only for this long.
+pub const SHAKE_SECONDS: f32 = 1.2
+
+/// Vibration: each moment asks once; only the rumble of take-off is asked every frame.
+fn World.feel(mut w: World, e: u32, dt: f32, calm: bool) {
+    w.buzz.tick(dt)
+    let (floor, _, _) = w.g.under()
+    let hard = w.g.phase == FLY && w.g.r.thr > 0.6 && w.g.r.y - floor < 25.0
+    if w.g.r.thr < 0.05 || w.g.phase != FLY { w.shaken = 0.0 }
+    if hard && w.shaken < SHAKE_SECONDS {
+        w.shaken += dt
+        if !calm { w.buzz.rumble() }
+    }
+    if (e & (EV_BEEP | EV_STAR | EV_RELEASE | EV_LEGS)) != 0 { w.buzz.tap() }
+    if (e & EV_TOUCH) != 0 { w.buzz.bump() }
+    if (e & (EV_SEPARATE | EV_BOUNCE)) != 0 { w.buzz.thud() }
+    if (e & EV_WIN) != 0 { w.buzz.success() }
+}
+
 /// Loops follow the engine and the speed; each moment plays its own shot once.
-fn World.sounds(mut w: World) {
+fn World.sounds(mut w: World, e: u32) {
     let flying = w.g.phase == FLY
     let thr: f32 = if w.g.phase == COUNT { w.g.clock * 0.12 } else if flying { w.g.r.thr } else { 0.0 }
     let speed = std.f32.sqrt(w.g.r.vx * w.g.r.vx + w.g.r.vy * w.g.r.vy)
@@ -175,8 +200,6 @@ fn World.sounds(mut w: World) {
     let breeze: f32 = if w.g.phase != MENU && w.g.level == L_WIND { 0.16 } else { 0.0 }
     w.mix.voice(SOUND_ENGINE, if thr > 0.02 { 0.12 + 0.30 * thr } else { 0.0 }, 0.8 + 0.35 * thr)
     w.mix.voice(SOUND_WIND, std.f32.max(rush * 0.35, breeze), 0.8 + rush * 0.6)
-    let e = w.g.events
-    w.g.events = 0
     w.mix.voice(SOUND_BEEP, 0.35, 1.0)
     w.mix.voice(SOUND_LIFT, 0.30, 1.0)
     w.mix.voice(SOUND_CLUNK, 0.50, 1.0)

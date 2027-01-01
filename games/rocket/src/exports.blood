@@ -63,6 +63,14 @@ pub fn export_stats(h: u64, mut out: [f32]) -> u32 {
     2
 }
 
+@export("sim_haptic")
+pub fn export_haptic(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.buzz.drain(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
 @export("sim_progress")
 pub fn export_progress(h: u64) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
