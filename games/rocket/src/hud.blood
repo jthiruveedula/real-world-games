@@ -15,7 +15,7 @@ fn Game.hint(g: Game) -> str {
     if g.phase == COUNT { return "Here we go..." }
     if g.phase == BOUNCE { return "Boing! Try again" }
     if g.phase == WIN { return if g.level + 1 == LEVELS { "You did it all! Great flying!" } else { "Hooray! Press Next" } }
-    if g.phase == READY { return if g.from_pad() { "Press Launch" } else { "Hold GO or tilt to start" } }
+    if g.phase == READY { return if g.from_pad() { "Press Launch or hold GO" } else { "Hold GO or tilt to start" } }
     if g.missed && g.r.ground { return "So close! Hop onto the pad" }
     if g.released > 0.0 { return "The satellite is free!" }
     if g.done_goal {
@@ -59,18 +59,18 @@ pub fn World.words(w: World, touch: bool) -> str {
     let s = ""
     if g.phase == MENU {
         line(mut s, "Rocket Day")
-        line(mut s, "Pick a flight")
+        line(mut s, if w.asking > 0.0 { "Tap again to turn Steady off" } else { "Pick a flight" })
         if !touch { line(mut s, "Arrows choose · Space starts") }
         return s
     }
     let n = g.level + 1
     let goal = level_goal(g.level)
     line(mut s, "$n. $goal")
-    let hint = g.hint()
+    let hint = if w.asking > 0.0 { "Tap Menu again to leave" } else { g.hint() }
     line(mut s, hint)
     let gauge = g.gauge_words()
     line(mut s, gauge)
-    if !touch && !w.narrow { line(mut s, "Up GO · Left/Right tilt · Space act") }
+    if !touch && !w.narrow { line(mut s, "Up GO · Left/Right tilt · Space act · R retry · Esc menu") }
     s
 }
 

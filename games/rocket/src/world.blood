@@ -12,6 +12,10 @@ pub const PAD_ACT: u32 = 4
 const KEY_ENTER: u32 = 13
 const KEY_SPACE: u32 = 32
 const KEY_R: u32 = 82
+const KEY_ESCAPE: u32 = 27
+const KEY_P: u32 = 80
+/// How long a first tap waits for its second, where one stray tap must not do it.
+const ASK: f32 = 3.0
 
 pub const FOV: f32 = 0.8
 
@@ -69,7 +73,8 @@ pub struct World {
     lean: f32
     tilt_before: f32
     /// Too little room for the keyboard's help line.
-    narrow: bool
+    narrow: bool,
+    asking: f32
     /// The menu disc the keyboard is on.
     picked: u32
     cam_x: f32
@@ -86,7 +91,7 @@ pub struct World {
 }
 
 pub fn world_new() -> World {
-    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, stale_keys: 0, stale_ids: [], keys_now: 0, ids_now: [], lit: 0, lean: 0.0, tilt_before: 0.0, narrow: false, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0 }
+    World { meshes: all_meshes(), g: game_new(), steps: simkit.steps_new(TICK), down: 0, touching: false, keys_before: 0, stale_keys: 0, stale_ids: [], keys_now: 0, ids_now: [], lit: 0, lean: 0.0, tilt_before: 0.0, narrow: false, asking: 0.0, picked: 0, cam_x: 0.0, cam_y: 10.0, cam_d: 60.0, snap: true, shown: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shaken: 0.0 }
 }
 
 fn has_code(inp: simkit.Input, code: u32) -> bool {
@@ -114,12 +119,14 @@ fn holds(all: Vec<u32>, x: u32) -> bool {
 }
 
 fn World.open(mut w: World, level: u32) {
+    w.asking = 0.0
     w.g.begin(level)
     w.hold_off()
     w.snap = true
 }
 
 fn World.close(mut w: World) {
+    w.asking = 0.0
     w.picked = w.g.level
     w.g.phase = MENU
     w.hold_off()
@@ -127,13 +134,17 @@ fn World.close(mut w: World) {
 }
 
 fn World.choose(mut w: World, spot: u32) {
-    if spot < LEVELS { w.open(spot) } else { w.g.assist = !w.g.assist }
+    if spot < LEVELS { w.open(spot) } else {
+        w.g.assist = !w.g.assist
+        w.asking = 0.0
+    }
 }
 
 pub fn World.update(mut w: World, mut inp: simkit.Input) {
     w.shown += inp.dt
+    w.asking = std.f32.max(w.asking - inp.dt, 0.0)
     w.narrow = inp.width < 520.0
-    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if inp.keys.back { 64 } else { 0 })
+    let keys: u32 = (if inp.keys.left { 1 } else { 0 }) | (if inp.keys.right { 2 } else { 0 }) | (if inp.keys.throttle { 4 } else { 0 }) | (if has_code(inp, KEY_ENTER) { 8 } else { 0 }) | (if has_code(inp, KEY_SPACE) { 16 } else { 0 }) | (if has_code(inp, KEY_R) { 32 } else { 0 }) | (if inp.keys.back { 64 } else { 0 }) | (if has_code(inp, KEY_ESCAPE) { 128 } else { 0 })
     w.keys_now = keys
     w.stale_keys = w.stale_keys & keys
     let live = keys & (keys ^ w.stale_keys)
@@ -193,11 +204,16 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
                     if dx * dx + dy * dy <= spots[i].r * spots[i].r { chosen = i.to_u32() }
                 }
             }
-            if chosen < spots_n { w.choose(chosen) }
+            // Turning the steadying off takes two taps: a stray one would make flying harder.
+            if chosen == LEVELS && w.g.assist && w.asking <= 0.0 {
+                w.asking = ASK
+            } else if chosen < spots_n { w.choose(chosen) }
         }
-    } else if (touch.pressed & (1 << PAD_MENU)) != 0 {
+    } else if (tapped & 128) != 0 || ((touch.pressed & (1 << PAD_MENU)) != 0 && (has_code(inp, KEY_P) || w.g.phase != FLY || w.asking > 0.0)) {
         w.close()
     } else {
+        // A stray tap in flight asks first.
+        if (touch.pressed & (1 << PAD_MENU)) != 0 { w.asking = ASK }
         go = (live & 4) != 0 || (touch.held & (1 << PAD_GO)) != 0 || ((live & 16) != 0 && w.g.action() == "")
         let right = (live & 2) != 0 || (touch.held & (1 << PAD_RIGHT)) != 0
         let left = (live & 1) != 0 || (touch.held & (1 << PAD_LEFT)) != 0
@@ -209,7 +225,7 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
         if (tapped & 32) != 0 {
             let level = w.g.level
             w.open(level)
-        } else if (touch.pressed & (1 << PAD_ACT)) != 0 || (tapped & 8) != 0 {
+        } else if ((touch.pressed & (1 << PAD_ACT)) != 0 && (w.stale_keys & 16) == 0) || (tapped & 8) != 0 {
             let level = w.g.level
             w.g.act()
             // A new level starts afresh, camera and all.

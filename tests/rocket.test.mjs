@@ -212,6 +212,8 @@ test('keys and on-screen buttons fly the same flight, tick for tick', async () =
           const [x, y] = spot(LEVELS);
           g.frame({ ...size, fingers: [[1, x, y]] });
           g.frame(size);
+          g.frame({ ...size, fingers: [[1, x, y]] });
+          g.frame(size);
           assert.equal(g.labels(size.width, size.height)[LEVELS][3], 'Steady OFF');
         }
         const [x, y] = spot(level);
@@ -281,4 +283,47 @@ test('the first tick of a tilt on the pad already shows: jets, lean and a sound'
   assert.ok(tilted.length >= idle.length + 4, `${idle.length} draws, then ${tilted.length}`);
   const rocket = (list) => list.find((d) => d.mesh === M_BOOSTER || d.mesh === M_UPPER).model;
   assert.notDeepEqual(rocket(tilted).slice(0, 2), rocket(idle).slice(0, 2));
+});
+
+test('space picks a level without also launching it', async () => {
+  const g = await boot();
+  g.frame();
+  g.frame({ keys: [MENU] });
+  g.frame();
+  for (let i = 0; i < 6; i++) g.frame({ keys: [32] });
+  assert.match(g.hud(), /Press Launch or hold GO/);
+  g.frame();
+  g.frame({ keys: [32] });
+  assert.match(g.hud(), /Here we go/);
+});
+
+test('one stray tap neither leaves a flight nor turns the steadying off', async () => {
+  const size = { width: 667, height: 375, touch: 1 };
+  const g = await boot();
+  g.frame(size);
+  const press = (p) => { g.frame({ ...size, fingers: [[1, ...p]] }); return g.frame(size); };
+  const spot = (n) => g.labels(size.width, size.height)[n].map(Number);
+  press(spot(LEVELS));
+  assert.equal(g.labels(size.width, size.height)[LEVELS][3], 'Steady ON');
+  assert.match(g.hud(), /Tap again to turn Steady off/);
+  press(spot(0));
+  g.frame({ ...size, keys: [UP] });
+  for (let i = 0; i < 240; i++) g.frame({ ...size, keys: i > 200 ? [UP] : [] });
+  const menu = buttons(g, size.width, size.height).Menu;
+  press(menu);
+  assert.match(g.hud(), /Tap Menu again to leave/);
+  for (let i = 0; i < 200; i++) g.frame({ ...size, keys: [UP] });
+  press(menu);
+  assert.equal(g.labels(size.width, size.height).length > LEVELS + 1, false);
+  assert.doesNotMatch(g.hud(), /Pick a flight/);
+  press(menu);
+  assert.match(g.hud(), /Pick a flight/);
+});
+
+test('escape leaves a flight for the menu', async () => {
+  const g = await boot();
+  g.frame();
+  choose(g, 0);
+  g.frame({ keys: [27] });
+  assert.match(g.hud(), /Pick a flight/);
 });
