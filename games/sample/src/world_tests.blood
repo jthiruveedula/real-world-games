@@ -10,9 +10,11 @@ test "the buttons fit phones, a tablet and a desktop" {
     assert(simkit.pads_fit(all, 1280.0, 720.0))
 }
 
-test "holding go drives the toy forward" {
+fn go() -> simkit.DriveInput { simkit.DriveInput { steer: 0.0, throttle: 1.0, brake: 0.0, handbrake: false } }
+
+test "the throttle drives the toy forward" {
     let b = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    let c = controls(simkit.no_controls(), 1 << PAD_GO)
+    let c = go()
     for _ in 0..240 {
         b.step(c)
     }
@@ -22,7 +24,7 @@ test "holding go drives the toy forward" {
 
 test "the toy stays on the ground" {
     let b = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    let c = controls(simkit.no_controls(), 1 << PAD_GO)
+    let c = go()
     for _ in 0..4000 {
         b.step(c)
     }
@@ -48,4 +50,25 @@ test "the horn taps and the fence bumps, once each" {
     assert(w.buzz.drain(mut out) == 1 && out[0] == 22.0)
     w.update(simkit.read_input(raw))
     assert(w.buzz.drain(mut out) == 0)
+}
+
+test "a thumb on the steering zone drives and does not move the ring" {
+    let w = world_new()
+    let ring = w.ring
+    let raw: [f32; 40] = [0.0; 40]
+    raw[0] = 0.016666667
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    raw[3] = 1.0
+    raw[14] = 1.0
+    raw[15] = 1.0
+    raw[16] = 150.0
+    raw[17] = 450.0
+    raw[37] = 1.0
+    raw[38] = 1.0
+    for _ in 0..120 {
+        w.update(simkit.read_input(raw))
+    }
+    assert(w.now.speed > 1.0)
+    assert(w.ring.x == ring.x && w.ring.z == ring.z)
 }

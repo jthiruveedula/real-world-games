@@ -1,0 +1,269 @@
+namespace simkit
+
+// Fingers are (id, x, y); a screen is the block the host would send.
+
+const DT: f32 = 0.016666667
+
+fn block(w: f32, h: f32) -> [f32; 40] {
+    let raw: [f32; 40] = [0.0; 40]
+    raw[0] = DT
+    raw[1] = w
+    raw[2] = h
+    raw[3] = 1.0
+    raw[38] = 1.0
+    raw
+}
+
+fn finger(mut raw: [f32], id: u32, x: f32, y: f32) {
+    let n = raw[14].to_u32_sat().to_u64()
+    raw[15 + n * 3] = id.to_f32()
+    raw[16 + n * 3] = x
+    raw[17 + n * 3] = y
+    raw[14] += 1.0
+}
+
+fn step(mut c: DriveControls, raw: [f32]) -> DriveInput { c.read(read_input(raw), DT, 0.0) }
+
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.02 }
+
+test "sliding right steers right, left steers left, with a dead zone and a gentle curve" {
+    let c = drive_controls()
+    let raw = block(667.0, 375.0)
+    finger(mut raw, 1, 120.0, 280.0)
+    assert(step(mut c, raw).steer == 0.0)
+    raw[16] = 125.0
+    assert(step(mut c, raw).steer == 0.0)
+    raw[16] = 155.0
+    let half = step(mut c, raw).steer
+    assert(half < -0.1 && half > -0.45)
+    raw[16] = 184.0
+    assert(near(step(mut c, raw).steer, -1.0))
+    // Past full lock the start follows, so coming back answers straight away.
+    raw[16] = 250.0
+    let _ = step(mut c, raw)
+    raw[16] = 186.0
+    assert(near(step(mut c, raw).steer, 0.0))
+    raw[16] = 122.0
+    assert(near(step(mut c, raw).steer, 1.0))
+    // Lifted: back to the middle.
+    raw[14] = 0.0
+    for _ in 0..20 {
+        let _ = step(mut c, raw)
+    }
+    assert(step(mut c, raw).steer == 0.0)
+}
+
+test "a pedal presses harder higher up and keeps working off its edge" {
+    let c = drive_controls()
+    let s = drive_spots(1024.0, 600.0, false)
+    assert(s.gas_rx * 2.0 >= 72.0 && s.brake_rx * 2.0 >= 72.0)
+    let raw = block(1024.0, 600.0)
+    finger(mut raw, 1, s.gas_x, s.gas_y + s.gas_ry - 2.0)
+    let low = step(mut c, raw).throttle
+    assert(low >= 0.4 && low < 0.5)
+    raw[17] = s.gas_y - s.gas_ry + 2.0
+    assert(step(mut c, raw).throttle == 1.0)
+    raw[16] = s.gas_x - 300.0
+    raw[17] = 40.0
+    let off = step(mut c, raw)
+    assert(off.throttle == 1.0 && off.brake == 0.0 && off.steer == 0.0)
+    // A finger lost mid-press lets go at once.
+    raw[14] = 0.0
+    assert(step(mut c, raw).throttle == 0.0)
+}
+
+test "three fingers steer, brake and pull the handbrake together" {
+    let c = drive_controls()
+    let s = drive_spots(1280.0, 800.0, false)
+    let raw = block(1280.0, 800.0)
+    finger(mut raw, 1, 120.0, 680.0)
+    finger(mut raw, 2, s.brake_x, s.brake_y)
+    finger(mut raw, 3, s.hand_x, s.hand_y)
+    let _ = step(mut c, raw)
+    raw[16] = 40.0
+    let d = step(mut c, raw)
+    assert(near(d.steer, 1.0) && d.brake > 0.4 && d.handbrake && d.throttle == 0.0)
+    assert(c.uses(0) && c.uses(1) && c.uses(2) && !c.uses(3))
+}
+
+test "a second finger or a resting palm cannot take or jump the steering" {
+    let c = drive_controls()
+    let raw = block(962.0, 601.0)
+    finger(mut raw, 1, 150.0, 450.0)
+    let _ = step(mut c, raw)
+    raw[16] = 190.0
+    let was = step(mut c, raw).steer
+    finger(mut raw, 2, 60.0, 560.0)
+    assert(step(mut c, raw).steer == was)
+    raw[19] = 120.0
+    assert(step(mut c, raw).steer == was)
+}
+
+test "lifting the steering thumb does not hand a resting palm's drift to the car" {
+    let c = drive_controls()
+    let raw = block(962.0, 601.0)
+    finger(mut raw, 1, 150.0, 450.0)
+    let _ = step(mut c, raw)
+    finger(mut raw, 2, 60.0, 560.0)
+    raw[16] = 200.0
+    let _ = step(mut c, raw)
+    raw[19] = 110.0
+    let _ = step(mut c, raw)
+    // Only the palm is left.
+    raw[14] = 1.0
+    raw[15] = 2.0
+    raw[16] = 110.0
+    raw[17] = 560.0
+    for _ in 0..20 {
+        let _ = step(mut c, raw)
+    }
+    assert(step(mut c, raw).steer == 0.0)
+}
+
+test "the thumb still steers when the palm landed first" {
+    let c = drive_controls()
+    let raw = block(962.0, 601.0)
+    finger(mut raw, 1, 40.0, 560.0)
+    let _ = step(mut c, raw)
+    finger(mut raw, 2, 180.0, 450.0)
+    assert(step(mut c, raw).steer == 0.0)
+    raw[19] = 240.0
+    assert(step(mut c, raw).steer < -0.5)
+}
+
+test "easy driving needs one finger: it steers, and one wide button brakes" {
+    let c = drive_controls()
+    let raw = block(1024.0, 600.0)
+    raw[37] = 1.0
+    // Nothing moves before the first touch.
+    assert(step(mut c, raw).throttle == 0.0)
+    finger(mut raw, 1, 150.0, 450.0)
+    assert(step(mut c, raw).throttle == 1.0)
+    raw[14] = 0.0
+    assert(step(mut c, raw).throttle == 1.0)
+    let s = drive_spots(1024.0, 600.0, true)
+    assert(s.brake_rx * 2.0 >= 150.0)
+    finger(mut raw, 2, s.brake_x, s.brake_y)
+    let d = step(mut c, raw)
+    assert(d.brake == 1.0 && d.throttle == 0.0)
+}
+
+test "keys ramp, slower at speed, and countersteer quickly" {
+    let c = drive_controls()
+    let raw = block(1280.0, 720.0)
+    raw[3] = 0.0
+    raw[38] = 0.0
+    raw[4] = 2.0
+    raw[5] = 65.0
+    raw[6] = 87.0
+    let first = step(mut c, raw)
+    assert(first.steer > 0.0 && first.steer < 0.1 && first.throttle > 0.0 && first.throttle < 0.1)
+    for _ in 0..30 {
+        let _ = step(mut c, raw)
+    }
+    let full = step(mut c, raw)
+    assert(full.steer == 1.0 && full.throttle == 1.0)
+    raw[5] = 68.0
+    for _ in 0..8 {
+        let _ = step(mut c, raw)
+    }
+    assert(step(mut c, raw).steer < 0.0)
+    let fast = drive_controls()
+    let slow = drive_controls()
+    let inp = read_input(raw)
+    let a = fast.read(inp, 0.1, 50.0).steer
+    let b = slow.read(inp, 0.1, 0.0).steer
+    assert(a < 0.0 && a > b)
+    // No controls are drawn or named for a keyboard.
+    assert(fast.label_lines(1280.0, 720.0) == "")
+}
+
+test "a pad's stick and triggers give their whole range" {
+    let c = drive_controls()
+    let raw = block(1280.0, 720.0)
+    raw[38] = 0.0
+    // Keys the host made out of the stick do not drive a second time.
+    raw[4] = 1.0
+    raw[5] = 68.0
+    raw[36] = 1.0
+    raw[32] = 0.6
+    raw[34] = 0.5
+    let d = step(mut c, raw)
+    assert(d.steer < -0.25 && d.steer > -0.5)
+    assert(d.throttle > 0.4 && d.throttle < 0.55 && d.brake == 0.0)
+    raw[4] = 0.0
+    raw[36] = 0.0
+    raw[32] = 0.1
+    raw[34] = 0.03
+    for _ in 0..20 {
+        let _ = step(mut c, raw)
+    }
+    let idle = step(mut c, raw)
+    assert(idle.steer == 0.0 && idle.throttle == 0.0)
+}
+
+test "a short block from an older host still reads" {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = DT
+    raw[1] = 800.0
+    raw[2] = 600.0
+    raw[4] = 1.0
+    raw[5] = 87.0
+    let inp = read_input(raw)
+    assert(inp.keys.throttle && inp.typed.throttle && !inp.easy && !inp.finger_last)
+}
+
+fn clear(s: DriveSpots, w: f32, h: f32, easy: bool) {
+    // On screen, clear of the edge swipes, and out of the top third.
+    assert(s.brake_x - s.brake_rx >= 20.0 && s.brake_x + s.brake_rx <= w - 20.0)
+    assert(s.brake_y + s.brake_ry <= h - 20.0 && s.brake_y - s.brake_ry >= h * 0.3)
+    assert(s.brake_rx >= 22.0 && s.brake_ry >= 22.0)
+    // Room to steer, not under the pedals.
+    assert(s.left >= 20.0 && s.right - s.left >= 100.0 && s.rest_x > s.left && s.rest_x < s.right)
+    assert(s.right < s.brake_x - s.brake_rx)
+    if !easy {
+        assert(s.gas_rx >= 36.0 && s.gas_ry >= 36.0 && s.gas_x + s.gas_rx <= w - 20.0)
+        assert(s.gas_x - s.gas_rx > s.brake_x + s.brake_rx)
+        assert(s.hand_r >= 22.0 && s.hand_y + s.hand_r < s.brake_y - s.brake_ry && s.hand_y - s.hand_r >= h * 0.25)
+    }
+}
+
+test "the controls fit phones and tablets, both ways up, with and without a toolbar" {
+    let sizes: [f32; 38] = [320.0, 568.0, 375.0, 812.0, 667.0, 375.0, 768.0, 1024.0, 1024.0, 768.0, 1366.0, 1024.0, 960.0, 480.0, 1024.0, 600.0, 1280.0, 800.0, 600.0, 1024.0, 962.0, 601.0, 601.0, 962.0, 800.0, 1280.0, 1024.0, 490.0, 962.0, 491.0, 1280.0, 690.0, 600.0, 914.0, 601.0, 852.0, 800.0, 1170.0]
+    for i in 0..19 {
+        let w = sizes[i * 2]
+        let h = sizes[i * 2 + 1]
+        clear(drive_spots(w, h, false), w, h, false)
+        clear(drive_spots(w, h, true), w, h, true)
+    }
+}
+
+test "automatic gas stops after time away and on reset, until a finger drives again" {
+    let c = drive_controls()
+    let touch = block(1024.0, 600.0)
+    touch[37] = 1.0
+    finger(mut touch, 1, 150.0, 450.0)
+    assert(step(mut c, touch).throttle == 1.0)
+    let none = block(1024.0, 600.0)
+    none[37] = 1.0
+    assert(step(mut c, none).throttle == 1.0)
+    // Back from a hidden tab with nobody touching.
+    none[39] = 1.0
+    assert(step(mut c, none).throttle == 0.0)
+    none[39] = 0.0
+    assert(step(mut c, none).throttle == 0.0)
+    assert(step(mut c, touch).throttle == 1.0)
+    c.reset()
+    assert(step(mut c, none).throttle == 0.0)
+}
+
+test "the word on the steering ring waits for the thumb to lift" {
+    let c = drive_controls()
+    let raw = block(1024.0, 600.0)
+    finger(mut raw, 1, 200.0, 450.0)
+    step(mut c, raw)
+    let held = c.label_lines(1024.0, 600.0)
+    assert(held.contains("Brake") && !held.contains("Steer"))
+    step(mut c, block(1024.0, 600.0))
+    assert(c.label_lines(1024.0, 600.0).contains("Steer"))
+}

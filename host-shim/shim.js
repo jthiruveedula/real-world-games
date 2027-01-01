@@ -177,27 +177,10 @@
   // is no button there and nothing happens. Nothing to do with the sound button.
   const shake = document.getElementById('shake'), buzzAt = x.sim_haptic ? alloc(64) : 0;
   const canBuzz = !!(x.sim_haptic && navigator.vibrate);
-  const buzzKept = 'real-world-games:vibration';
-  let buzzing = true;
-  try { buzzing = localStorage.getItem(buzzKept) !== 'off'; } catch {}
-  const showShake = () => {
-    shake.textContent = buzzing ? 'Vibration on' : 'Vibration off';
-    shake.setAttribute('aria-pressed', buzzing);
-  };
-  showShake();
-  shake.addEventListener('pointerdown', (e) => e.preventDefault());
-  shake.addEventListener('click', () => {
-    gestured = true;
-    buzzing = !buzzing;
-    try { localStorage.setItem(buzzKept, buzzing ? 'on' : 'off'); } catch {}
-    showShake();
-    // A small buzz to say it is on; zero stops whatever is going.
-    if (canBuzz) navigator.vibrate(buzzing ? 20 : 0);
-  });
   const feel = () => {
     const n = x.sim_haptic(game, buzzAt, 16);
     // Browsers refuse to vibrate before the player has touched the page.
-    if (!n || !canBuzz || !buzzing || document.hidden || !(navigator.userActivation ? navigator.userActivation.hasBeenActive : gestured)) return;
+    if (!n || !canBuzz || !buzzing.on || document.hidden || !(navigator.userActivation ? navigator.userActivation.hasBeenActive : gestured)) return;
     navigator.vibrate(Array.from(new Float32Array(x.memory.buffer, buzzAt, Math.min(n, 16))));
   };
 
@@ -206,39 +189,107 @@
   // Released since the last frame: kept until one frame has read them, so a quick tap counts.
   const lifted = new Set(), released = new Set();
   let touch = matchMedia('(pointer: coarse)').matches;
+  // What was used last, for the games that hide their touch controls from keys and pads.
+  let finger = touch;
+  // Nobody may have been holding the tablet since the last frame.
+  let away = false;
+  // The finger numbers the game saw last frame.
+  const sent = new Set();
   const calm = matchMedia('(prefers-reduced-motion: reduce)');
   const block = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space']);
   const ARROWS = { ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 };
+  const driving = new Set([32, 37, 38, 39, 40, 65, 68, 83, 87]);
   const keyOf = (e) => ARROWS[e.code] || ARROWS[e.key] || e.keyCode;
-  addEventListener('keydown', (e) => { if (e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (block.has(e.code)) e.preventDefault(); });
+  addEventListener('keydown', (e) => { if (e.metaKey || (e.code === 'Space' && e.target.tagName === 'BUTTON')) return; released.delete(keyOf(e)); keys.add(keyOf(e)); if (driving.has(keyOf(e))) finger = false; if (block.has(e.code)) e.preventDefault(); });
   // macOS drops the keyup of anything held with Cmd, so letting go of Cmd lets go of everything.
   addEventListener('keyup', (e) => { if (e.key === 'Meta') keys.clear(); else released.add(keyOf(e)); });
-  addEventListener('blur', () => { keys.clear(); pointers.clear(); });
-  const put = (e) => { lifted.delete(e.pointerId); pointers.set(e.pointerId, [e.clientX - canvas.offsetLeft, e.clientY - canvas.offsetTop]); if (e.pointerType === 'touch') touch = true; };
+  addEventListener('blur', () => { keys.clear(); pointers.clear(); away = true; });
+  // Each finger gets a small number of its own, as browsers' pointer ids can be negative or too
+  // big for a float. A number is only given out again after a frame without it, so a new finger
+  // is never taken for the one that just lifted.
+  const number = () => {
+    const used = new Set(sent);
+    for (const at of pointers.values()) used.add(at[2]);
+    let n = 1;
+    while (used.has(n)) n++;
+    return n;
+  };
+  const put = (e) => {
+    const was = lifted.delete(e.pointerId) || e.type === 'pointerdown' ? null : pointers.get(e.pointerId);
+    pointers.set(e.pointerId, [e.clientX - canvas.offsetLeft, e.clientY - canvas.offsetTop, was ? was[2] : number()]);
+    finger = e.pointerType !== 'mouse';
+    if (e.pointerType === 'touch') touch = true;
+  };
   canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); put(e); });
   canvas.addEventListener('pointermove', (e) => { if (pointers.has(e.pointerId)) put(e); });
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) canvas.addEventListener(t, (e) => { if (pointers.has(e.pointerId)) lifted.add(e.pointerId); });
+  // Safari zooms on a pinch whatever the page says about touch.
+  addEventListener('gesturestart', (e) => e.preventDefault());
   addEventListener('contextmenu', (e) => e.preventDefault());
-  // Stick or cross to move; A brake, B horn (H), Y camera (C); the triggers go and reverse.
+  // Cross to move; A brake, B horn (H), Y camera (C). The stick and the triggers go to the game
+  // as they are, and also as keys after the others, for games that only read keys.
   // The browser is only asked once a controller has said it is there.
   let padded = false;
   addEventListener('gamepadconnected', () => { padded = true; });
-  const buttons = [[0, 32], [1, 72], [3, 67], [6, 83], [7, 87], [12, 87], [13, 83], [14, 65], [15, 68]];
+  const buttons = [[0, 32], [1, 72], [3, 67], [12, 87], [13, 83], [14, 65], [15, 68]];
+  // Stick across, stick down, right trigger, left trigger.
+  const analog = [0, 0, 0, 0];
   const controller = () => {
-    const codes = new Set();
+    const pressed = new Set(), pushed = new Set();
+    analog.fill(0);
+    const larger = (i, v = 0) => { if (Math.abs(v) > Math.abs(analog[i])) analog[i] = v; };
     for (const pad of navigator.getGamepads()) {
       if (!pad) continue;
       const [across = 0, down = 0] = pad.axes;
-      if (across < -0.4) codes.add(65);
-      if (across > 0.4) codes.add(68);
-      if (down < -0.4) codes.add(87);
-      if (down > 0.4) codes.add(83);
-      for (const [b, code] of buttons) if (pad.buttons[b] && pad.buttons[b].pressed) codes.add(code);
+      larger(0, across);
+      larger(1, down);
+      for (const [i, b, code] of [[2, 7, 87], [3, 6, 83]]) {
+        const t = pad.buttons[b];
+        if (!t) continue;
+        larger(i, t.value === undefined ? +t.pressed : t.value);
+        if (t.pressed) pushed.add(code);
+      }
+      for (const [b, code] of buttons) if (pad.buttons[b] && pad.buttons[b].pressed) pressed.add(code);
     }
-    return codes;
+    if (analog[0] < -0.4) pushed.add(65);
+    if (analog[0] > 0.4) pushed.add(68);
+    if (analog[1] < -0.4) pushed.add(87);
+    if (analog[1] > 0.4) pushed.add(83);
+    return [pressed, pushed];
   };
 
-  const INPUT = 32, OUT = 32768;
+  // A choice the player makes with a button, kept between visits.
+  const choice = (button, key, name, at) => {
+    let on = at;
+    try { on = (localStorage.getItem(key) || (at ? 'on' : 'off')) === 'on'; } catch {}
+    const show = () => {
+      button.textContent = name + (on ? ' on' : ' off');
+      button.setAttribute('aria-pressed', on);
+    };
+    show();
+    button.addEventListener('pointerdown', (e) => e.preventDefault());
+    const set = () => {
+      on = !on;
+      try { localStorage.setItem(key, on ? 'on' : 'off'); } catch {}
+      show();
+      return on;
+    };
+    return { set, get on() { return on; } };
+  };
+  // Automatic gas, for the games with the kit's driving controls. On until someone says otherwise:
+  // small children steer with one hand and forget the other.
+  const easyButton = document.getElementById('easy');
+  const easy = choice(easyButton, 'real-world-games:easy-drive', 'Easy drive', true);
+  easyButton.addEventListener('click', () => easy.set());
+  const buzzing = choice(shake, 'real-world-games:vibration', 'Vibration', true);
+  shake.addEventListener('click', () => {
+    gestured = true;
+    // A small buzz to say it is on; zero stops whatever is going.
+    const on = buzzing.set();
+    if (canBuzz) navigator.vibrate(on ? 20 : 0);
+  });
+
+  const INPUT = 40, OUT = 32768;
   const inAt = alloc(INPUT * 4), outAt = alloc(OUT * 4);
   const cullFace = [null, gl.BACK, gl.FRONT];
   const FLOATS = ['', 'uniform1fv', 'uniform2fv', 'uniform3fv', 'uniform4fv'];
@@ -262,6 +313,17 @@
   const rungs = [[2, 4], [1.5, 4], [1.25, 4], [1, 4], [1, 0], [0.75, 0]]
     .filter(([r, s], i, all) => i === 0 || Math.min(r, sharpest) !== Math.min(all[i - 1][0], sharpest) || s !== all[i - 1][1]);
   const pace = { rung: 0, best: 0, worst: rungs.length - 1, time: 0, frames: 0, calm: 0, settle: true, climbed: new Set(), from: null };
+  // A slow device starts where it ended last time, not with a slow first quarter of a minute.
+  // It climbs back as usual if it turns out to have time to spare.
+  const detailKept = 'real-world-games:detail';
+  let keptRung = 0;
+  try { keptRung = Math.min(Math.max(Math.round(+localStorage.getItem(detailKept)) || 0, 0), rungs.length - 1); } catch {}
+  pace.rung = keptRung;
+  const keepDetail = () => {
+    if (pace.rung === keptRung) return;
+    keptRung = pace.rung;
+    try { localStorage.setItem(detailKept, keptRung); } catch {}
+  };
   const measure = (dt) => {
     // A long gap is a stall or a pause, and says nothing about the drawing.
     if (dt <= 0 || dt > 0.5) return;
@@ -282,10 +344,12 @@
         // put them back and leave them.
         pace.rung = pace.worst = pace.from.rung;
         pace.from = null;
+        keepDetail();
       } else if (pace.rung < pace.worst) {
         pace.rung++;
       }
     } else {
+      keepDetail();
       pace.from = null;
       pace.calm = each < 1 / 55 && pace.rung > pace.best ? pace.calm + 1 : 0;
     }
@@ -460,21 +524,41 @@
     input[2] = h;
     input[3] = touch ? 1 : 0;
     let held = 0;
-    if (tapped) input[5 + held++] = 77;
-    for (const code of keys) { if (held === 8) break; input[5 + held++] = code; }
+    const codes = new Set(tapped ? [77, ...keys] : keys);
     tapped = false;
-    if (padded) for (const code of controller()) { if (held === 8) break; input[5 + held++] = code; }
+    let made = 0;
+    if (padded) {
+      const [pressed, pushed] = controller();
+      for (const code of pressed) codes.add(code);
+      for (const code of codes) { if (held === 8) break; input[5 + held++] = code; }
+      for (const code of pushed) {
+        if (held === 8 || codes.has(code)) continue;
+        input[5 + held++] = code;
+        made++;
+      }
+      if (pressed.size || analog.some((v) => Math.abs(v) > 0.3)) finger = false;
+      input.set(analog, 32);
+      input[36] = made;
+    } else {
+      for (const code of codes) { if (held === 8) break; input[5 + held++] = code; }
+    }
     input[4] = held;
+    input[37] = x.sim_drive && easy.on ? 1 : 0;
+    input[38] = finger ? 1 : 0;
+    input[39] = away ? 1 : 0;
+    away = false;
     input[13] = calm.matches ? 1 : 0;
-    let fingers = 0, p = 15;
-    for (const [id, at] of pointers) {
-      if (fingers === 5) break;
-      input[p++] = id;
+    let down = 0, p = 15;
+    sent.clear();
+    for (const at of pointers.values()) {
+      if (down === 5) break;
+      sent.add(at[2]);
+      input[p++] = at[2];
       input[p++] = at[0];
       input[p++] = at[1];
-      fingers++;
+      down++;
     }
-    input[14] = fingers;
+    input[14] = down;
     input[30] = canvas.width;
     input[31] = canvas.height;
     for (const id of lifted) pointers.delete(id);
@@ -504,6 +588,7 @@
       if (x.sim_labels) label(w, h);
       if (x.sim_progress) keep();
       shake.hidden = !(canBuzz && touch);
+      easyButton.hidden = !(x.sim_drive && finger);
     }
     if (now - stats.since >= 1000) {
       stats.fps = (stats.frames * 1000) / (now - stats.since);
@@ -530,6 +615,7 @@
     cancelAnimationFrame(running);
     keys.clear();
     pointers.clear();
+    away = true;
     if (document.hidden) {
       if (audio) audio.ctx.suspend();
       if (canBuzz) navigator.vibrate(0);
@@ -551,6 +637,7 @@
     pictures.length = 0;
     try { build(); } catch (err) { fail('The picture could not come back: ' + err.message); return; }
     lost = false;
+    away = true;
     if (!broken) document.getElementById('error').hidden = true;
     start();
   });

@@ -11,7 +11,7 @@ async function boot(options = {}) {
   const { haptic = true, vibrate = true, store = {} } = options;
   const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0 };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
-  const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'error',
+  const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
     addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() {},
     getContext: () => gl });
@@ -47,18 +47,20 @@ async function boot(options = {}) {
     // One scene picture with four samples, as `scene_pass` asks for.
     sim_frame: (h, inAt, n, outAt) => {
       const input = new Float32Array(memory.buffer, inAt, n);
+      calls.input = Array.from(input);
       new Float32Array(memory.buffer, outAt, 5).set([1, 3, input[30], input[31], 4]);
       return 5;
     },
     ...(haptic && { sim_haptic: (h, at) => { if (!cue) return 0; new Float32Array(memory.buffer, at, 1)[0] = cue; cue = 0; return 1; } }),
   };
+  if (options.drive) x.sim_drive = () => 1;
   const elements = {};
   let tick = null, now = 1000;
   const context = {
     document: { hidden: false, getElementById: (id) => (elements[id] ||= element(id)), createElement: element, addEventListener: on('document:') },
-    navigator: vibrate ? { vibrate: (p) => calls.vibrate.push(p) } : {},
+    navigator: { getGamepads: () => options.pads || [], ...(vibrate && { vibrate: (p) => calls.vibrate.push(p) }) },
     AudioContext,
-    localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } },
+    localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
     matchMedia: () => ({ matches: true }), addEventListener: on(''), devicePixelRatio: 3,
     requestAnimationFrame: (f) => { tick = f; return 1; }, cancelAnimationFrame: () => { tick = null; },
     performance: { now: () => now }, WebAssembly: { instantiate: async () => ({ instance: { exports: x } }) },
@@ -181,4 +183,86 @@ test('a driver that cannot smooth a picture that size draws it without', async (
   g.run(0.1);
   assert.equal(g.calls.samples.at(-1), 0);
   assert.ok(!g.elements.error || g.elements.error.hidden);
+});
+
+const finger = (pointerId, clientX) => ({ pointerId, clientX, clientY: 300, pointerType: 'touch' });
+const ids = (g) => Array.from({ length: g.calls.input[14] }, (_, i) => g.calls.input[15 + i * 3]);
+
+test('fingers get small numbers of their own, whatever the browser calls them', async () => {
+  const g = await boot();
+  g.fire('view:pointerdown', finger(-1528374, 50));
+  g.fire('view:pointerdown', finger(3000000001, 350));
+  g.run(0.016);
+  assert.deepEqual(ids(g), [1, 2]);
+  g.fire('view:pointerup', finger(-1528374, 50));
+  g.run(0.016);
+  // The game saw number 1 last frame, so a finger landing now is not given it.
+  g.fire('view:pointerdown', finger(-7, 60));
+  g.run(0.05);
+  assert.deepEqual(ids(g), [2, 3]);
+  g.fire('view:pointerdown', finger(16777219, 90));
+  g.run(0.016);
+  assert.deepEqual(ids(g), [2, 3, 1]);
+});
+
+test('the game is told once that the player has been away', async () => {
+  const g = await boot();
+  g.run(0.05);
+  assert.equal(g.calls.input[39], 0);
+  g.fire('blur');
+  g.run(0.016);
+  assert.equal(g.calls.input[39], 1);
+  g.run(0.05);
+  assert.equal(g.calls.input[39], 0);
+  g.document.hidden = true;
+  g.fire('document:visibilitychange');
+  g.document.hidden = false;
+  g.fire('document:visibilitychange');
+  g.run(0.016);
+  assert.equal(g.calls.input[39], 1);
+});
+
+test('a pad sends its stick and triggers whole, with the keys made from them last', async () => {
+  const pad = { axes: [-0.75, 0.25], buttons: [] };
+  pad.buttons[0] = { pressed: true };
+  pad.buttons[7] = { pressed: true, value: 0.5 };
+  const g = await boot({ pads: [pad] });
+  g.fire('gamepadconnected');
+  g.run(0.05);
+  assert.deepEqual(g.calls.input.slice(32, 37), [-0.75, 0.25, 0.5, 0, 2]);
+  assert.deepEqual(g.calls.input.slice(4, 8), [3, 32, 87, 65]);
+  assert.equal(g.calls.input[38], 0);
+});
+
+test('easy drive is on until switched off, remembered, and only offered by games that drive', async () => {
+  const old = await boot();
+  old.run(0.5);
+  assert.equal(old.elements.easy.hidden, true);
+  assert.equal(old.calls.input[37], 0);
+  const g = await boot({ drive: true });
+  g.run(0.5);
+  assert.equal(g.elements.easy.hidden, false);
+  assert.equal(g.elements.easy.attrs['aria-pressed'], 'true');
+  assert.equal(g.calls.input[37], 1);
+  g.fire('easy:click');
+  g.run(0.05);
+  assert.equal(g.calls.input[37], 0);
+  const again = await boot({ drive: true, store: g.store });
+  again.run(0.05);
+  assert.equal(again.calls.input[37], 0);
+});
+
+test('a slow device starts next time at the detail it ended on', async () => {
+  const g = await boot();
+  g.run(1);
+  for (let i = 0; i < 40 && g.canvas().width > 500; i++) g.run(2, g.canvas().width > 500 ? 30 : 16);
+  g.run(5);
+  assert.equal(g.canvas().width, 500);
+  const again = await boot({ store: g.store });
+  again.run(0.1);
+  assert.ok(again.canvas().width < 800);
+  // With time to spare it still climbs back.
+  again.run(60);
+  assert.equal(again.canvas().width, 800);
+  assert.equal(again.store['real-world-games:detail'], '0');
 });
