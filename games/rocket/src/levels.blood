@@ -1,0 +1,91 @@
+namespace rocket
+
+// Eight short flights, each adding one idea.
+
+pub const LEVELS: u32 = 8
+pub const L_HOP: u32 = 0
+pub const L_HOVER: u32 = 1
+pub const L_PAD: u32 = 2
+pub const L_STARS: u32 = 3
+pub const L_STAGES: u32 = 4
+pub const L_SATELLITE: u32 = 5
+pub const L_SHIP: u32 = 6
+pub const L_WIND: u32 = 7
+
+/// The island's edges, and the landing pad's height and half width.
+pub const SHORE_LEFT: f32 = -45.0
+pub const SHORE_RIGHT: f32 = 30.0
+pub const PAD_TOP: f32 = 0.6
+pub const PAD_HALF: f32 = 7.0
+pub const DECK_HALF: f32 = 11.0
+
+pub const STAR_RADIUS: f32 = 10.0
+pub const HOVER_AT: f32 = 50.0
+pub const HOVER_BAND: f32 = 14.0
+pub const HOVER_SECONDS: f32 = 3.0
+/// Height at which the spent stage may be dropped, and at which level five is won.
+pub const DROP_FROM: f32 = 180.0
+pub const STAGE_GOAL: f32 = 600.0
+pub const ORBIT_HEIGHT: f32 = 700.0
+
+pub fn level_name(level: u32) -> str {
+    match level {
+        0 => "Hop",
+        1 => "Hover",
+        2 => "Pad",
+        3 => "Stars",
+        4 => "Stages",
+        5 => "Satellite",
+        6 => "Ship",
+        _ => "Wind",
+    }
+}
+
+pub fn level_goal(level: u32) -> str {
+    match level {
+        0 => "Get the star, then land",
+        1 => "Hover in the ring, then land",
+        2 => "Land on the round pad",
+        3 => "Catch all three stars",
+        4 => "Drop a stage, reach space",
+        5 => "Go fast, free the satellite",
+        6 => "Land on the ship",
+        _ => "Windy! Lean in and land",
+    }
+}
+
+/// The rocket as each level begins.
+pub fn level_start(level: u32) -> Rocket {
+    match level {
+        2 => rocket_at(HOPPER, -30.0, 80.0, false),
+        4 => rocket_at(STACK, 0.0, PAD_TOP, true),
+        5 => rocket_at(UPPER, 0.0, 600.0, false),
+        6 => rocket_at(HOPPER, -35.0, 150.0, false),
+        7 => rocket_at(HOPPER, 0.0, 110.0, false),
+        _ => rocket_at(HOPPER, 0.0, PAD_TOP, true),
+    }
+}
+
+/// Whether the goal is nothing but coming down.
+pub fn level_is_landing(level: u32) -> bool { level == L_PAD || level == L_SHIP || level == L_WIND }
+
+/// Whether only the pad or the deck counts.
+pub fn level_needs_mark(level: u32) -> bool { level_is_landing(level) }
+
+pub fn star_count(level: u32) -> u32 { if level == L_STARS { 3 } else if level == L_HOP { 1 } else { 0 } }
+
+pub fn star_at(level: u32, i: u32) -> simkit.V3 {
+    if level != L_STARS { return simkit.v3(0.0, 40.0, 0.0) }
+    match i {
+        0 => simkit.v3(0.0, 60.0, 0.0),
+        1 => simkit.v3(16.0, 130.0, 0.0),
+        _ => simkit.v3(-14.0, 205.0, 0.0),
+    }
+}
+
+pub fn ship_x(t: f32) -> f32 { 8.0 * std.f32.sin(t * 0.25) }
+pub fn ship_deck(t: f32) -> f32 { 2.2 + 0.9 * std.f32.sin(t * 0.9) }
+
+pub fn wind_at(level: u32, t: f32) -> f32 {
+    if level == L_WIND { 8.0 + 1.5 * std.f32.sin(t * 0.7) } else { 0.0 }
+}

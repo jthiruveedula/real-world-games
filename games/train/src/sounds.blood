@@ -26,7 +26,7 @@ fn pluck(t: f32, length: f32, sharp: f32) -> f32 {
 }
 
 fn chuff_voice() -> Vec<f32> {
-    let v = simkit.hiss(0.16, 120.0, 1400.0, 11)
+    let v = simkit.band(0.16, 150.0, 1600.0, 11)
     for i in 0..v.len() {
         v[i] = v[i] * pluck(simkit.time_of(i), 0.16, 90.0)
     }
@@ -35,17 +35,19 @@ fn chuff_voice() -> Vec<f32> {
 
 /// Two wheels over a rail joint.
 fn clack_voice() -> Vec<f32> {
-    let v = simkit.hiss(0.22, 300.0, 2400.0, 5)
+    let v = simkit.band(0.22, 300.0, 2400.0, 5)
     for i in 0..v.len() {
         let t = simkit.time_of(i)
         let second: f32 = if t > 0.11 { pluck(t - 0.11, 0.07, 800.0) * 0.8 } else { 0.0 }
-        v[i] = v[i] * (pluck(t, 0.07, 800.0) + second)
+        // The knock of the rail itself under the rattle.
+        let rail = 0.5 * simkit.wave(190.0, t) + 0.3 * simkit.wave(530.0, t)
+        v[i] = (v[i] + rail) * (pluck(t, 0.07, 800.0) + second)
     }
     v
 }
 
 fn clank_voice() -> Vec<f32> {
-    let v = simkit.hiss(0.5, 200.0, 3000.0, 23)
+    let v = simkit.band(0.5, 200.0, 3000.0, 23)
     for i in 0..v.len() {
         let t = simkit.time_of(i)
         let ring = simkit.wave(186.0, t) + 0.6 * simkit.wave(431.0, t) + 0.35 * simkit.wave(977.0, t)
@@ -54,13 +56,16 @@ fn clank_voice() -> Vec<f32> {
     v
 }
 
+/// How hard a whistle note is blowing, from 0 to 1.
+fn breath(t: f32) -> f32 { simkit.clampf(t * 18.0, 0.0, 1.0) * simkit.clampf((0.8 - t) * 6.0, 0.0, 1.0) }
+
 /// Two pipes a third apart, then their echo off the mountain.
 fn whistle_note(t: f32) -> f32 {
     if t < 0.0 || t > 0.8 {
         return 0.0
     }
     let shake = 1.0 + 0.004 * simkit.wave(6.0, t)
-    let env = simkit.clampf(t * 18.0, 0.0, 1.0) * simkit.clampf((0.8 - t) * 6.0, 0.0, 1.0)
+    let env = breath(t)
     (simkit.wave(370.0 * shake, t) + 0.85 * simkit.wave(466.0 * shake, t) + 0.2 * simkit.wave(740.0, t)) * env
 }
 
@@ -69,6 +74,12 @@ fn whistle_voice() -> Vec<f32> {
     for i in 0..simkit.seconds(1.6) {
         let t = simkit.time_of(i)
         v.push(whistle_note(t) + 0.28 * whistle_note(t - 0.55) + 0.1 * whistle_note(t - 1.0))
+    }
+    // The breath of steam through the pipes.
+    let steam = simkit.band(1.6, 600.0, 2600.0, 31)
+    for i in 0..v.len() {
+        let t = simkit.time_of(i)
+        v[i] = v[i] + 0.25 * steam[i] * (breath(t) + 0.28 * breath(t - 0.55) + 0.1 * breath(t - 1.0))
     }
     v
 }
@@ -103,13 +114,22 @@ fn bird_voice() -> Vec<f32> {
     v
 }
 
+/// Wind off the mountain, rising and falling once every three seconds.
+fn wind_voice() -> Vec<f32> {
+    let v = simkit.band(3.0, 150.0, 800.0, 9)
+    for i in 0..v.len() {
+        v[i] = v[i] * (0.7 + 0.3 * simkit.wave(1.0 / 3.0, simkit.time_of(i)))
+    }
+    v
+}
+
 pub fn sound(id: u32) -> Vec<f32> {
     let v = if id == SOUND_HISS {
-        simkit.seamless(simkit.hiss(1.4, 1500.0, 6000.0, 3), simkit.seconds(0.2))
+        simkit.band(1.4, 700.0, 3000.0, 3)
     } else if id == SOUND_SQUEAL {
         simkit.squeal_voice()
     } else if id == SOUND_WIND {
-        simkit.seamless(simkit.hiss(3.0, 90.0, 520.0, 9), simkit.seconds(0.6))
+        wind_voice()
     } else if id == SOUND_BIRDS {
         bird_voice()
     } else if id == SOUND_CHUFF {

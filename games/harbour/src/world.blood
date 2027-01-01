@@ -15,6 +15,10 @@ pub const MESH_BEACON: u32 = 27
 pub const MESH_PARCEL: u32 = 28
 pub const MESH_TRAFFIC: u32 = 29
 
+/// `Vehicle.impact` for a soft knock and for a hard one.
+const KNOCK: f32 = 0.15
+const CRASH: f32 = 0.6
+
 pub struct World {
     city: City
     extra: Vec<simkit.Mesh>
@@ -42,6 +46,16 @@ pub struct World {
     beam_id: u32
     braking: bool
     sound: Sound
+    buzz: simkit.Haptics
+    /// The truck was already against something, so it has had its knock.
+    was_hit: bool
+    gull_id: u32
+    boat_id: u32
+    balloon_id: u32
+    blink_id: u32
+    /// +1 signalling left, -1 right, 0 neither.
+    signal: i32
+    cheer_at: f32
 }
 
 pub fn World.mesh_count(w: World) -> u32 { MESH_EXTRA + w.extra.len().to_u32() }
@@ -73,8 +87,19 @@ pub fn world_new(seed: u32) -> World {
     extra.push(car_glow_mesh())
     let beam_id = MESH_EXTRA + extra.len().to_u32()
     extra.push(simkit.beam_mesh())
+    let gull_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(gull_mesh())
+    let boat_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(sailboat_mesh())
+    let balloon_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(balloon_mesh(1.0, 0.18, 0.15))
+    extra.push(balloon_mesh(1.0, 0.75, 0.02))
+    extra.push(balloon_mesh(0.10, 0.55, 1.0))
+    let blink_id = MESH_EXTRA + extra.len().to_u32()
+    extra.push(indicator_mesh(1.0))
+    extra.push(indicator_mesh(-1.0))
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new() }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, cheer_at: -1.0 }
 }
 
 fn water_mesh() -> simkit.Mesh {
@@ -102,10 +127,13 @@ fn water_mesh() -> simkit.Mesh {
 pub fn World.update(mut w: World, inp: simkit.Input) {
     w.compact = simkit.touch_layout(inp)
     w.time += inp.dt
+    w.buzz.tick(inp.dt)
+    let delivered = w.drops.done
     let touches = simkit.read_touches(inp, simkit.ALL_BUTTONS)
     w.held = touches.held
     let down = w.held
     let c = simkit.with_buttons(inp.keys, down)
+    w.signal = if c.left == c.right { 0 } else if c.left { 1 } else { -1 }
     let camera = inp.camera_key || (down & (1 << simkit.BTN_CAMERA)) != 0
     if camera && !w.was_camera {
         w.rig.toggle()
@@ -140,14 +168,38 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             v.bump(pose.x + std.f32.sin(pose.yaw), pose.z + std.f32.cos(pose.yaw), AI_RADIUS)
             v.bump(pose.x - std.f32.sin(pose.yaw), pose.z - std.f32.cos(pose.yaw), AI_RADIUS)
         }
+        let had = w.drops.done
         w.drops.visit(v.x, v.z)
+        if w.drops.done != had {
+            w.cheer_at = w.time
+        }
     }
     w.now = v
     w.braking = c.back && v.u > 0.3
+    w.feel(delivered)
     w.car = car_pose(w.before, w.now, w.steps.blend())
     w.rig.follow(w.car.pos, w.car.yaw, w.now.speed(), inp, touches.free, w.city.colliders, simkit.chase_spec())
     let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: c.throttle, wet: w.wet, z: w.now.z, delivered: w.drops.done }
     w.sound.update(inp.mute_key, heard, inp.dt)
+}
+
+/// One buzz as a knock starts and one for each parcel; a drift hums while it lasts.
+fn World.feel(mut w: World, delivered: u32) {
+    let hit = w.now.impact > KNOCK
+    if hit && !w.was_hit {
+        if w.now.impact > CRASH {
+            w.buzz.thud()
+        } else {
+            w.buzz.bump()
+        }
+    }
+    w.was_hit = hit
+    if w.drops.done != delivered {
+        w.buzz.success()
+    }
+    if w.now.sliding() {
+        w.buzz.rumble()
+    }
 }
 
 pub fn World.camera(w: World) -> simkit.Camera { w.rig.camera(w.now.speed(), simkit.chase_spec()) }
@@ -174,6 +226,14 @@ pub fn World.hud_text(w: World, touch: bool) -> str {
     let s = ""
     s.push("$kmh km/h  $gear")
     s.push("\nNext drop $metres m · $n delivered")
+    let cheering = w.cheer_at >= 0.0 && w.time - w.cheer_at < CHEER_SECONDS
+    if cheering && n % w.drops.stops.len().to_u32() == 0 {
+        s.push("\nAll delivered! Great driving!")
+    } else if cheering {
+        s.push("\nParcel delivered!")
+    } else if n == 0 && w.time < 20.0 {
+        s.push("\nFollow the arrow")
+    }
     if !touch && !w.compact && w.time < 14.0 {
         s.push("\nUp drives · Left and Right steer · Down brakes · Space drift · C camera · T rain · R reset · M mute")
     }
@@ -249,6 +309,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     }
     simkit.scene_pass(mut d, mut out, inp, w.wet)
     drawn += w.draw_solid(mut d, mut out, vp, cam.eye, blend)
+    drawn += w.draw_life(mut d, mut out, inp.calm)
     d.program(mut out, PROG_WATER)
     d.matrix(mut out, simkit.U_VP, vp)
     d.vec3(mut out, simkit.U_CAM, cam.eye)
@@ -270,6 +331,11 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     d.mesh(mut out, MESH_BEACON)
     d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
     w.draw_glow(mut d, mut out, vp, cam.eye, nose, -1000.0)
+    if w.signal != 0 && (inp.calm || std.f32.rem_euclid(w.time, 0.7) < 0.4) {
+        d.matrix(mut out, simkit.U_MODEL, nose)
+        d.mesh(mut out, if w.signal > 0 { w.blink_id } else { w.blink_id + 1 })
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    }
     drawn += w.extra[w.glow_id.to_u64() - MESH_EXTRA.to_u64()].triangles() + 8
     // The lighthouse beam: added light, hidden by anything nearer than its far side.
     simkit.draw_beam(mut d, mut out, vp, simkit.beam_model(lantern(), BEAM_TURN, w.time), cam.eye, w.time, simkit.v3(1.0, 0.82, 0.55), 0.28 + 0.10 * w.wet, w.beam_id)

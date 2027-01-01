@@ -52,6 +52,9 @@ on the points says to move clear first.
 The tests mash buttons at random in all three stages and then check that
 following the guide still finishes the trip.
 
+For a child who cannot read the hint yet, four seconds of nothing makes the
+button to press next glow (`World.nudge`). Any touch or key puts it out.
+
 ## Build and test
 
     ./build.sh train
@@ -59,11 +62,10 @@ following the guide still finishes the trip.
 
 ## Size
 
-- Module: 208,196 bytes (203.3 KiB) of the 300 KB limit.
-- Triangles: 45,961 across all meshes. Most drawn in one frame seen so far:
-  59,525, on Eagle trip 9, the longest train. A separate run over all thirty
-  trips and three views, before the last fixes (which add no geometry), saw
-  59,345 at most.
+- Module: 213,086 bytes (208.1 KiB) of the 300 KB limit.
+- Triangles: 58,071 across all meshes.
+- A scripted run of the module over all thirty trips saw at most 101,145
+  triangles a frame, shadows included, and 6,693 of the 32,768 draw-list floats.
 
 ## Not proven
 

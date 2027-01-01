@@ -22,18 +22,6 @@ pub fn sound_loop_list() -> Vec<bool> {
 
 fn edge(t: f32, long: f32) -> f32 { simkit.clampf(t * 60.0, 0.0, 1.0) * simkit.clampf((long - t) * 12.0, 0.0, 1.0) }
 
-/// A soft single-cylinder putt, ten beats to the second.
-fn putt() -> Vec<f32> {
-    let out: Vec<f32> = []
-    for i in 0..simkit.seconds(1.0) {
-        let t = simkit.time_of(i)
-        let beat = t * 10.0 - std.f32.floor(t * 10.0)
-        let hit = std.f32.exp(-beat * 7.0)
-        out.push(hit * (simkit.wave(70.0, t) + 0.45 * simkit.wave(140.0, t) + 0.2 * simkit.wave(210.0, t)) + 0.12 * simkit.wave(50.0, t))
-    }
-    out
-}
-
 fn horn() -> Vec<f32> {
     let out: Vec<f32> = []
     for i in 0..simkit.seconds(0.7) {
@@ -51,7 +39,7 @@ fn clunk() -> Vec<f32> {
     let out: Vec<f32> = []
     for i in 0..simkit.seconds(0.25) {
         let t = simkit.time_of(i)
-        out.push(std.f32.exp(-t * 22.0) * (simkit.wave(180.0 - 240.0 * t, t) + 0.5 * simkit.wave(92.0, t)) * edge(t, 0.25))
+        out.push(std.f32.exp(-t * 22.0) * (simkit.wave(180.0 - 240.0 * t, t) + 0.5 * simkit.wave(92.0, t) + simkit.wave(420.0, t) + 0.6 * simkit.wave(730.0, t)) * edge(t, 0.25))
     }
     out
 }
@@ -97,18 +85,19 @@ fn voice(long: f32, hz: f32, wobble: f32, fall: f32) -> Vec<f32> {
     out
 }
 
+/// Seed dropping, fourteen little bursts a second.
 fn patter() -> Vec<f32> {
-    let out = simkit.hiss(1.0, 0.6, 0.15, 5)
+    let out = simkit.band(1.0, 700.0, 3200.0, 5)
     for i in 0..out.len() {
         let t = simkit.time_of(i)
         let beat = t * 14.0 - std.f32.floor(t * 14.0)
-        out[i] = out[i] * std.f32.exp(-beat * 9.0)
+        out[i] = out[i] * std.f32.exp(-beat * 9.0) * simkit.clampf(beat * 25.0, 0.0, 1.0)
     }
     out
 }
 
 pub fn sound(id: u32) -> Vec<f32> {
-    let v = if id == S_ENGINE { putt() } else if id == S_SOIL { simkit.hiss(1.5, 0.12, 0.02, 3) } else if id == S_HORN { horn() } else if id == S_CLUNK { clunk() } else if id == S_CHIME { chime() } else if id == S_CHIRP { chirp() } else if id == S_SEED { patter() } else if id == S_BAA { voice(0.8, 230.0, 7.0, 30.0) } else if id == S_QUACK { voice(0.22, 420.0, 30.0, 500.0) } else if id == S_RAIN { simkit.hiss(2.0, 0.55, 0.08, 9) } else { simkit.hiss(1.0, 0.75, 0.2, 13) }
+    let v = if id == S_ENGINE { simkit.diesel(10.0, 70.0, 0.7, 5) } else if id == S_SOIL { simkit.hiss(1.5, 0.12, 0.02, 3) } else if id == S_HORN { horn() } else if id == S_CLUNK { clunk() } else if id == S_CHIME { chime() } else if id == S_CHIRP { chirp() } else if id == S_SEED { patter() } else if id == S_BAA { voice(0.8, 230.0, 7.0, 30.0) } else if id == S_QUACK { voice(0.22, 420.0, 30.0, 500.0) } else if id == S_RAIN { simkit.band(2.0, 400.0, 3500.0, 9) } else { simkit.band(1.0, 1100.0, 3600.0, 13) }
     simkit.normalise(mut v)
     v
 }

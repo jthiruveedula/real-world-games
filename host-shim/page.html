@@ -4,24 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <title>@@TITLE@@</title>
+<meta name="theme-color" content="#2a1c3a">
 <link rel="icon" href="data:,">
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1c3a; }
-  body { font: 600 14px/1.35 ui-rounded, "Avenir Next", system-ui, sans-serif; color: #fff7ea; }
-  canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; font: 600 14px/1.35 ui-rounded, "Avenir Next", system-ui, sans-serif; color: #fff7ea; }
+  /* Kept inside a notch and the home bar, so the buttons drawn in the picture can be reached.
+     The lengths are all nought elsewhere. */
+  :root { --sl: env(safe-area-inset-left, 0px); --sr: env(safe-area-inset-right, 0px); --st: env(safe-area-inset-top, 0px); --sb: env(safe-area-inset-bottom, 0px); }
+  canvas { display: block; position: fixed; left: var(--sl); top: var(--st); width: calc(100% - var(--sl) - var(--sr)); height: calc(100% - var(--st) - var(--sb)); touch-action: none; }
   #engine { position: fixed; left: 2px; right: 2px; bottom: max(4px, env(safe-area-inset-bottom)); width: fit-content; max-width: calc(100% - 16px); margin: 0 auto; text-align: center; padding: 2px 6px; border-radius: 9px; background: rgb(24 14 34 / .55); font-size: 16px; white-space: nowrap; font-weight: 500; pointer-events: none; }
   /* The speed panel and the sound button, stacked so they cannot cover each other. It stops short
      of the two top-right buttons, sized as kit/src/hud.blood sizes them, and of the goal
      arrow that `draw_pointer` puts at the top centre. */
-  #panel { --r: min(clamp(28px, 11vmin, 52px), (100vw - 52px) / 7.9); position: fixed; left: 10px; top: max(10px, env(safe-area-inset-top)); max-width: min(calc(100% - var(--r) * 2.2 - 44px), calc(50% - 36px)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
+  #panel { --r: min(clamp(28px, 11vmin, 52px), (100vw - 52px) / 7.9); position: fixed; left: calc(var(--sl) + 10px); top: calc(var(--st) + 10px); max-width: min(calc(100% - var(--r) * 2.2 - 44px - var(--sl) - var(--sr)), calc(50% - 36px - (var(--sl) + var(--sr)) / 2)); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none; }
   #hud { box-sizing: border-box; max-width: 100%; margin: 0; padding: 6px 11px; border-radius: 10px; background: rgb(24 14 34 / .55); font-size: 16px; white-space: pre-line; font-variant-numeric: tabular-nums; }
   #hud::first-line { font-size: 20px; }
-  #mute { white-space: nowrap; pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; touch-action: manipulation; cursor: pointer; }
-  @media (max-width: 360px) { #hud { padding: 5px 8px; } #hud::first-line { font-size: 18px; } #mute { padding: 4px 8px; } }
-  #labels { position: fixed; inset: 0; pointer-events: none; }
-  #labels span { position: absolute; transform: translate(-50%, -50%); font-size: 16px; white-space: nowrap; text-shadow: 0 1px 3px #180e22; user-select: none; -webkit-user-select: none; }
+  /* Side by side where there is room, one above the other where there is not. */
+  #buttons { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
+  #mute, #shake { white-space: nowrap; pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; touch-action: manipulation; cursor: pointer; }
+  @media (max-width: 360px) { #hud { padding: 5px 8px; } #hud::first-line { font-size: 18px; } #mute, #shake { padding: 4px 8px; } }
+  #labels { position: fixed; left: var(--sl); top: var(--st); right: var(--sr); bottom: var(--sb); pointer-events: none; }
+  #labels span { position: absolute; transform: translate(-50%, -50%); font-size: 16px; white-space: nowrap; text-shadow: 0 1px 3px #180e22; }
   #hud:empty, #mute:empty { display: none; }
-  #error { position: fixed; inset: 20% 8%; margin: 0; padding: 16px; border-radius: 12px; background: #2a1c3a; white-space: pre-wrap; overflow: auto; }
+  #error { -webkit-user-select: text; user-select: text; position: fixed; top: 20%; bottom: 20%; left: 8%; right: 8%; margin: 0; padding: 16px; border-radius: 12px; background: #2a1c3a; white-space: pre-wrap; overflow: auto; }
 </style>
 </head>
 <body>
@@ -29,11 +35,17 @@
 <div id="labels" aria-hidden="true"></div>
 <div id="panel">
 <p id="hud" aria-live="off"></p>
+<div id="buttons">
 <button id="mute" type="button"></button>
+<button id="shake" type="button" aria-label="Vibration" aria-pressed="true" hidden></button>
+</div>
 </div>
 <p id="engine">Engine: Blood · <span id="kb">…</span> KB wasm</p>
 <p id="error" role="alert" hidden></p>
 <script type="application/wasm-base64" id="wasm">@@WASM@@</script>
+<script>
+onerror = function () { var e = document.getElementById('error'); if (!e.textContent) { e.textContent = 'This game could not start. Please try a newer phone, tablet or browser.'; e.hidden = false; } };
+</script>
 <script>
 @@SHIM@@
 </script>

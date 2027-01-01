@@ -1,6 +1,6 @@
 # Real World Games
 
-Six gentle driving, sailing and flying games for children, playable at
+Seven gentle driving, sailing and flying games for children, playable at
 <https://jthiruveedula.github.io/real-world-games/>. Every push to `main` is tested,
 built and put online by `.github/workflows/deploy.yml`; `./site.sh` builds the same
 files into `_site/`. The first game, and the source of the shared kit, is Harbour Run.
@@ -17,18 +17,19 @@ compiled to WebAssembly. A thin JavaScript host loads the module, forwards input
 replays its draw list on WebGL 2 and plays the sound samples. There are no model,
 texture or audio files.
 
-Module size: **143.1 KB** (budget 300 KB). The page measures and
+Module size: **153.3 KB** (budget 300 KB). The page measures and
 shows the size of the module it actually loaded.
 
 ## Other games on the same kit
 
 | Game | Folder | Module | Notes |
 | --- | --- | --- | --- |
-| Mountain Train | `games/train/` | 203.3 KB | [docs/train.md](docs/train.md) |
-| Harbour Pilot | `games/boat/` | 199.7 KB | [docs/boat.md](docs/boat.md) |
-| Farm Day | `games/tractor/` | 220.5 KB | [docs/tractor.md](docs/tractor.md) |
-| Little Airfield | `games/plane/` | 192.4 KB | [docs/plane.md](docs/plane.md) |
-| Rescue Day | `games/fire/` | 213.1 KB | [docs/fire.md](docs/fire.md) |
+| Mountain Train | `games/train/` | 209.2 KB | [docs/train.md](docs/train.md) |
+| Harbour Pilot | `games/boat/` | 208.5 KB | [docs/boat.md](docs/boat.md) |
+| Farm Day | `games/tractor/` | 228.7 KB | [docs/tractor.md](docs/tractor.md) |
+| Little Airfield | `games/plane/` | 193.4 KB | [docs/plane.md](docs/plane.md) |
+| Rescue Day | `games/fire/` | 214.6 KB | [docs/fire.md](docs/fire.md) |
+| Rocket Day | `games/rocket/` | 127.7 KB | [docs/rocket.md](docs/rocket.md) |
 
 Build one with `./build.sh <folder name>` and open `/<folder name>/`. None has been
 tried on a real phone or tablet yet; each page of notes lists what is unproven.
@@ -87,7 +88,7 @@ windows.
 | --- | --- |
 | `kit/` | shared package `simkit`: maths, meshes, draw list, shaders, cameras, input, post-processing, fixed step, sky, light, shadow, rain, spray, glow, beam, sound helpers |
 | `games/harbour/` | Harbour Run: world, vehicle, city, traffic, water, sounds |
-| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/` | the five games listed above |
+| `games/train/`, `boat/`, `tractor/`, `plane/`, `fire/`, `rocket/` | the six games listed above |
 | `games/sample/` | the smallest game on the kit, to copy |
 | `host-shim/` | the page and the JavaScript host, shared by all games |
 

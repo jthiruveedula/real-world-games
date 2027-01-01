@@ -11,18 +11,21 @@ pub struct Mixer {
     loops: Vec<bool>
     levels: Vec<f32>
     starts: Vec<bool>
+    held: Vec<bool>
 }
 
 /// `loops` is the list the game also gives `sound_info`: true for a voice that loops.
 pub fn mixer_new(move loops: Vec<bool>) -> Mixer {
     let levels: Vec<f32> = []
     let starts: Vec<bool> = []
+    let held: Vec<bool> = []
     for _ in 0..loops.len() {
         levels.push(0.0)
         levels.push(1.0)
         starts.push(false)
+        held.push(false)
     }
-    Mixer { muted: false, was_key: false, loops: move loops, levels: move levels, starts: move starts }
+    Mixer { muted: false, was_key: false, loops: move loops, levels: move levels, starts: move starts, held: move held }
 }
 
 /// Toggle mute on the press of the mute key.
@@ -41,9 +44,12 @@ pub fn Mixer.voice(mut m: Mixer, id: u32, gain: f32, rate: f32) {
 }
 
 /// Start one-shot voice `id` from the top this frame, or not. Call it every frame with the
-/// condition, which should hold on one frame only (a press or a change, not a state).
+/// condition. It starts when the condition becomes true: a key held down sounds once, not
+/// sixty overlapping copies a second.
 pub fn Mixer.shot(mut m: Mixer, id: u32, start: bool) {
-    m.starts[id.to_u64()] = start
+    let at = id.to_u64()
+    m.starts[at] = start && !m.held[at]
+    m.held[at] = start
 }
 
 pub fn Mixer.write(m: Mixer, mut out: [f32]) -> u32 {

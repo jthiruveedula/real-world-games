@@ -15,6 +15,13 @@ Run: `./build.sh tractor`, serve `build/`, open `/tractor/`.
 Ten jobs: plough, sow with rain, harvest to the silo, big field, mud, harvest then back into
 the barn, heavy harvest in two trips, round the oak, rain, and the whole year.
 
+A finished job wears a star on the menu. The stars, the helper and the job are kept in the
+browser between visits; the job itself starts again. A Chick's tractor that has done no new
+work for a minute goes back to where the job began, so a muddled job can still be finished.
+
+On a phone that can vibrate, the horn, the silo, a finished job and ploughing give gentle
+buzzes. A parked tractor never buzzes. The engine note rises while it works.
+
 ## Getting unstuck (Dog and Horse)
 
 A nose against the barn with the trailer folded could once leave no way out. Now:
@@ -45,7 +52,7 @@ A Chick's finished job shows no words: a big drawn arrow and a tapping hand mark
 
 ## Size
 
-- Module 220.5 KB, page 313.2 KB (limit for the module: 300 KB). No model, texture or audio files.
+- Module 228.7 KB, page 324.7 KB (limit for the module: 300 KB). No model, texture or audio files.
 - Triangles drawn per frame are reported by `sim_stats` (`window.sim.stats.drawn` in the
   browser), counted from the draw list. `tests/tractor.test.mjs` runs 600 frames of the built
   module and holds the figure between 10,000 and 60,000. Earlier browser counts across the

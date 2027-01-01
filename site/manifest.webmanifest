@@ -1,0 +1,16 @@
+{
+  "name": "Real World Games",
+  "short_name": "Games",
+  "start_url": "./",
+  "scope": "./",
+  "display": "minimal-ui",
+  "background_color": "#eaf4f7",
+  "theme_color": "#eaf4f7",
+  "icons": [
+    {
+      "src": "data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2064%2064'%3E%3Cpath%20fill='%232a6f8f'%20d='M0%200h64v64H0z'/%3E%3Cpath%20fill='%23f08a24'%20d='M10%2024h24v-8h12l8%2012v14H10z'/%3E%3Cpath%20fill='%23eaf4f7'%20d='M37%2020h7l5%208H37z'/%3E%3Cg%20fill='%2317323f'%3E%3Ccircle%20cx='21'%20cy='43'%20r='7'/%3E%3Ccircle%20cx='43'%20cy='43'%20r='7'/%3E%3C/g%3E%3C/svg%3E",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    }
+  ]
+}
