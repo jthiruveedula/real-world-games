@@ -8,6 +8,9 @@ pub struct World {
     harmonics: Vec<simkit.V3>
     game: Game
     steps: simkit.Steps
+    /// Presses no tick has used yet: a fast screen has frames without one.
+    tool_due: bool
+    wake_due: bool
     mix: simkit.Mixer
     screen: u32
     time: f32
@@ -67,6 +70,8 @@ pub fn world_new(seed: u32) -> World {
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
+        tool_due: false
+        wake_due: false
         mix: simkit.mixer_new(move sound_loop_list())
         screen: SCREEN_PLAY
         time: 0.0
@@ -249,6 +254,8 @@ pub fn to_screen(cam: simkit.Camera, inp: simkit.Input, p: simkit.V3) -> (f32, f
 }
 
 pub fn World.start(mut w: World, level: u32) {
+    w.tool_due = false
+    w.wake_due = false
     w.shot.stop()
     w.game.open(level)
     w.screen = SCREEN_PLAY
@@ -368,6 +375,8 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
         }
     }
     w.control(mut wanted, inp, di, touch, finger, tapped, fresh)
+    wanted.tool = w.tool_due
+    wanted.wake = w.wake_due
 
     // While the opening plays the farm waits, and no hand should think the child has been resting.
     if w.shot.holding() {
@@ -381,6 +390,9 @@ pub fn World.update(mut w: World, mut inp: simkit.Input) {
         w.game.tick(wanted)
         // A press acts on one tick only.
         wanted.tool = false
+        wanted.wake = false
+        w.tool_due = false
+        w.wake_due = false
         w.spin += w.game.truck.v * TICK / 0.75
         w.spin_front += w.game.truck.v * TICK / 0.45
     }
@@ -419,7 +431,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
     }
     if w.game.stage == CHICK {
         if any && w.game.phase != PH_DONE {
-            wanted.wake = true
+            w.wake_due = true
         }
         if ground is .Some(p) {
             let across = p.sub(w.game.truck.rear()).dot(side(w.game.truck.yaw))
@@ -459,7 +471,7 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit
             w.spot = p
             w.spot_t = 0.6
         }
-        wanted.tool = (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE)
+        if (touch.pressed & (1 << B_TOOL)) != 0 || has_code(fresh, KEY_SPACE) { w.tool_due = true }
     }
     w.spot_t -= inp.dt
 }

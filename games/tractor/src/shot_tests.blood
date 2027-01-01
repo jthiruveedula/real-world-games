@@ -80,3 +80,18 @@ test "reduced motion has no shot, and nothing waits" {
     w.update(mut inp)
     assert(!w.shot.playing() && w.shot.had_opening())
 }
+
+test "a tap wakes the chick when its frame is too short for a tick" {
+    let w = world_new(3)
+    w.shot.spend()
+    watch(mut w, 2)
+    w.steps = simkit.steps_new(TICK)
+    let inp = shot_frame(0.002, false, false)
+    inp.touch = true
+    inp.px.push(512.0)
+    inp.py.push(300.0)
+    w.update(mut inp)
+    assert(w.game.awake <= 0.0 && w.wake_due)
+    watch(mut w, 1)
+    assert(w.game.awake > 0.0 && !w.wake_due)
+}
