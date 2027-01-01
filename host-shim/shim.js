@@ -145,17 +145,24 @@
   };
   // The browser throws on a number that is not one, which would stop the game. Quiet is better.
   const finite = (v, or) => (Number.isFinite(v) ? v : or);
+  // Only a change is sent on: one order a frame for every voice is work and rubbish for nothing.
+  const sentTo = new WeakMap();
+  const glide = (param, v, now, over) => {
+    if (sentTo.get(param) === v) return;
+    sentTo.set(param, v);
+    param.setTargetAtTime(v, now, over);
+  };
   const hear = () => {
     const n = x.sim_mix(game, mixAt, 64);
     if (!audio || !n) return;
     const mix = views().mix, now = audio.ctx.currentTime;
-    audio.master.gain.setTargetAtTime(finite(mix[0], 0), now, 0.02);
+    glide(audio.master.gain, finite(mix[0], 0), now, 0.02);
     // After the voices come the start flags, one for each one-shot voice in id order.
     let flag = 1 + audio.voices.length * 2;
     audio.voices.forEach((v, i) => {
       const rate = mix[2 + i * 2];
-      v.gain.gain.setTargetAtTime(finite(mix[1 + i * 2], 0), now, 0.05);
-      if (v.source) v.source.playbackRate.setTargetAtTime(finite(rate, 1), now, 0.05);
+      glide(v.gain.gain, finite(mix[1 + i * 2], 0), now, 0.05);
+      if (v.source) glide(v.source.playbackRate, finite(rate, 1), now, 0.05);
       else if (mix[flag++]) {
         // One copy of a one-shot at a time: starting it again fades the last one out quickly.
         // While the sound is held up (a phone call, say) this also stops them piling up.
@@ -527,6 +534,13 @@
     });
     panel.style.maxWidth = edge < w ? edge - panel.offsetLeft - 10 + 'px' : '';
   };
+  // Writing the same words again still repaints them.
+  const words = new WeakMap();
+  const write = (e, text) => {
+    if (words.get(e) === text) return;
+    words.set(e, text);
+    e.textContent = text;
+  };
   let hudAt = 0;
   const stats = { fps: 0, frames: 0, since: performance.now(), cpu: 0, tris: 0, drawn: 0 };
   window.sim = { stats, x, game, pace };
@@ -613,9 +627,9 @@
     if (now - hudAt >= 100) {
       hudAt = now;
       const n = x.sim_hud(game, touch ? 1 : 0, textAt, 256);
-      hud.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, n));
+      write(hud, decoder.decode(new Uint8Array(x.memory.buffer, textAt, n)));
       const m = x.sim_sound_label(game, textAt, 256);
-      mute.textContent = decoder.decode(new Uint8Array(x.memory.buffer, textAt, m));
+      write(mute, decoder.decode(new Uint8Array(x.memory.buffer, textAt, m)));
       if (x.sim_labels) label(w, h);
       if (x.sim_progress) keep();
       attend();
