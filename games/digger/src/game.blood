@@ -226,8 +226,9 @@ fn Game.arm(mut g: Game, o: Orders, dt: f32) {
         g.rig.joints(o.boom, o.sy, o.curl, slow, dt)
         let after = g.rig.teeth()
         let deepest = g.soil.height(after.x, after.z) - 0.55
-        // The ground holds the bucket: it cannot be driven far under in one go.
-        if after.y < deepest && after.y < teeth.y {
+        // The ground holds the arm: it cannot be driven far under in one go. The
+        // bucket alone may always turn, so it can be opened down in a hole.
+        if (o.boom != 0.0 || o.sy != 0.0) && after.y < deepest && after.y < teeth.y {
             g.rig.boom = before.boom
             g.rig.stick = before.stick
             g.rig.bucket = before.bucket
@@ -298,7 +299,8 @@ fn Game.bucket(mut g: Game, o: Orders, dt: f32) {
             }
         }
     }
-    if g.full() || point < -2.6 { return }
+    // With each joint worked by hand, a curled bucket digs too.
+    if g.full() || (point < -2.6 && !o.expert) { return }
     let low = floor_at(g.level, t.x, t.z)
     let tip_mm = (t.y * 1000.0).to_i32_sat()
     if g.level == L_PIPE && zone(g.level).holds(t.x, t.z) && tip_mm <= PIPE_TOP + 20 && !g.on_pipe {

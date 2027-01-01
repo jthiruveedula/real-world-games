@@ -26,15 +26,16 @@ fn World.hint(w: World) -> str {
     if g.won >= 0.0 { return if g.level == L_FREE { "" } else { "Hooray! Press Next" } }
     if w.drive { return "Drive, then press Arm" }
     let full = g.load >= BUCKET_FULL
-    if g.held != NO_ROCK { return if g.truck_here() { "Swing to the truck. TIP" } else { "Wait for the truck" } }
+    if g.held != NO_ROCK { return if g.truck_here() { if w.expert { "Swing to the truck. Open" } else { "Swing to the truck. TIP" } } else { "Wait for the truck" } }
+    let x = w.expert
     match g.level {
-        0 => if g.load > 900 { "Now press TIP" } else { "Hold DIG" },
-        1 => if !g.truck_here() { "Off it goes!" } else if full { "Swing to the truck. TIP" } else { "Hold DIG to scoop" },
-        2 => if full { "Swing aside. TIP" } else { "Dig the orange strip" },
-        3 => if full { "Swing aside. TIP" } else if g.on_pipe { "Clunk! Gently there" } else { "Dig softly to the pipe" },
-        4 => "DIG on a rock to lift it",
-        5 => if full { "TIP into a low spot" } else { "Dig orange, fill blue" },
-        6 => if full { "Swing aside. TIP" } else { "Dig out the pond" },
+        0 => if g.load > 900 { if x { "Now press Open" } else { "Now press TIP" } } else { if x { "Lower the bucket in" } else { "Hold DIG" } },
+        1 => if !g.truck_here() { "Off it goes!" } else if full { if x { "Swing to the truck. Open" } else { "Swing to the truck. TIP" } } else { if x { "Lower the bucket in" } else { "Hold DIG to scoop" } },
+        2 => if full { if x { "Swing aside. Open" } else { "Swing aside. TIP" } } else { "Dig the orange strip" },
+        3 => if full { if x { "Swing aside. Open" } else { "Swing aside. TIP" } } else if g.on_pipe { "Clunk! Gently there" } else { "Dig softly to the pipe" },
+        4 => if x { "Lower onto a rock" } else { "DIG on a rock to lift it" },
+        5 => if full { if x { "Open over a low spot" } else { "TIP into a low spot" } } else { "Dig orange, fill blue" },
+        6 => if full { if x { "Swing aside. Open" } else { "Swing aside. TIP" } } else { "Dig out the pond" },
         _ => "Dig anything you like",
     }
 }

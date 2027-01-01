@@ -75,8 +75,8 @@ pub const STICK_REACH: f32 = 52.0
 pub fn stick_home(width: f32, height: f32, second: bool) -> (f32, f32) {
     let r = STICK_REACH
     if !second { return (r + 18.0, height - 58.0 - r) }
-    // Above the Curl and Open buttons.
-    (width - r - 18.0, height - 190.0 - r)
+    // Above the Curl and Open buttons, clear of the soil bar.
+    (width - r - 40.0, height - 190.0 - r)
 }
 
 pub struct World {
@@ -411,11 +411,13 @@ fn World.aim(mut w: World, dt: f32) {
 }
 
 pub fn World.camera(w: World, aspect: f32) -> simkit.Camera {
-    // Narrow screens stand further back.
-    let far = simkit.clampf(1.0 + (1.0 - aspect) * 0.35, 1.0, 1.3)
+    // Narrow screens stand further back, and so do short wide ones, where the
+    // buttons take more of the height.
+    let narrow = simkit.clampf(1.0 + (1.0 - aspect) * 0.35, 1.0, 1.3)
+    let far = narrow + simkit.clampf((aspect - 1.5) * 0.45, 0.0, 0.12)
     let s = std.f32.sin(w.cam_yaw)
     let c = std.f32.cos(w.cam_yaw)
     let y = w.g.rig.y
     let eye = simkit.v3(w.cam_x - s * 8.6 * far, y + 6.6 * far, w.cam_z - c * 8.6 * far)
-    simkit.Camera { eye: eye, target: simkit.v3(w.cam_x, y + 0.5, w.cam_z), fov: FOV }
+    simkit.Camera { eye: eye, target: simkit.v3(w.cam_x, y - 0.15, w.cam_z), fov: FOV }
 }
