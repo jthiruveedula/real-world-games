@@ -10,7 +10,7 @@ const CORRIDOR: f32 = 2.5
 const EASE: f32 = 4.0
 
 @derive(Copy)
-pub struct Smoke { p: simkit.V3, s: f32, gone: f32 }
+pub struct Smoke { p: simkit.V3, s: f32, gone: f32, wet: f32 }
 
 /// A short-lived bit: steam (0), splash (1) or confetti (2).
 @derive(Copy)
@@ -95,7 +95,7 @@ pub struct Game {
 fn smoke_of(l: Level) -> Vec<Smoke> {
     let all: Vec<Smoke> = []
     for i in 0..l.src.len() {
-        all.push(Smoke { p: l.src[i], s: 1.0, gone: 0.0 })
+        all.push(Smoke { p: l.src[i], s: 1.0, gone: 0.0, wet: 0.0 })
     }
     all
 }
@@ -461,6 +461,7 @@ fn Game.drops(mut g: Game) {
                 if !done && g.smoke[k].s > 0.0 && p.sub(g.smoke[k].p).len() < HIT {
                     done = true
                     g.dry = 0.0
+                    g.smoke[k].wet = 0.2
                     g.smoke[k].s = std.f32.max(g.smoke[k].s - 1.0 / 360.0, 0.0)
                     if g.water.next % 4 == 0 || g.rng.unit() < 0.2 {
                         let up = simkit.v3(g.rng.range(-0.6, 0.6), g.rng.range(1.2, 2.4), g.rng.range(-0.6, 0.6))
@@ -469,6 +470,7 @@ fn Game.drops(mut g: Game) {
                     if g.smoke[k].s <= 0.001 {
                         g.smoke[k].s = 0.0
                         g.chime = true
+                        g.pop(g.smoke[k].p)
                     }
                 }
             }
@@ -494,6 +496,13 @@ fn Game.drops(mut g: Game) {
                 g.water.drops[i].live = false
             }
         }
+    }
+}
+
+/// A little burst where one lot of smoke has just gone.
+fn Game.pop(mut g: Game, at: simkit.V3) {
+    for k in 0..18 {
+        g.puff(at, simkit.v3(g.rng.range(-3.0, 3.0), g.rng.range(1.0, 4.0), g.rng.range(-3.0, 3.0)), 1.6 + g.rng.unit(), 2, (k % 6).to_u32())
     }
 }
 
@@ -557,6 +566,7 @@ pub fn Game.tick(mut g: Game, h: Hands) {
         if g.smoke[i].s <= 0.0 {
             g.smoke[i].gone += TICK
         }
+        g.smoke[i].wet = std.f32.max(g.smoke[i].wet - TICK, 0.0)
     }
     for i in 0..PUFFS {
         if g.puffs[i].age < g.puffs[i].life {

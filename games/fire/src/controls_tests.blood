@@ -157,3 +157,38 @@ test "a controller's A button goes on to the next call after the cheer" {
     assert(w.game.screen == DRIVE)
     assert(w.game.call == 1)
 }
+
+test "easy drive goes forwards again after the brake is held and let go" {
+    let w = driver(1)
+    let raw = panel(WIDE, TALL)
+    raw[38] = 1.0
+    finger(mut raw, 1, 150.0, 450.0)
+    run(mut w, raw, 60)
+    finger(mut raw, 2, WIDE - 63.0, TALL - 60.0)
+    run(mut w, raw, 240)
+    raw[14] = 1.0
+    run(mut w, raw, 300)
+    assert(w.game.engine.v > 0.3)
+}
+
+test "smoke shows it is being soaked, and pops confetti when it goes" {
+    let w = driver(1)
+    w.game.go_to(SPRAY)
+    let at = w.game.smoke[0].p
+    w.game.smoke[0].s = 0.001
+    for _ in 0..3 {
+        w.game.water.pour(at, Spray { yaw: 0.0, pitch: 0.0 })
+    }
+    w.game.tick(no_hands())
+    assert(w.game.smoke[0].s == 0.0)
+    assert(w.game.smoke[0].wet > 0.0)
+    let bits: u32 = 0
+    for i in 0..PUFFS {
+        if w.game.puffs[i].kind == 2 && w.game.puffs[i].age < w.game.puffs[i].life { bits += 1 }
+    }
+    assert(bits >= 18)
+    for _ in 0..30 {
+        w.game.tick(no_hands())
+    }
+    assert(w.game.smoke[0].wet == 0.0)
+}

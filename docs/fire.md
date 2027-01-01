@@ -52,6 +52,9 @@ The station dog sits by the parking bay and wags, so the place to stop has a
 friend in it. Once the engine is parked a firefighter stands beside it, watches
 the smoke, then turns round and waves on the cheer. Reduced motion stops the wag.
 
+Smoke that is being soaked ducks and turns pale, and each lot that goes out pops
+a little confetti. Reduced motion keeps the pale tone and drops the ducking.
+
 ## Size
 
 - Module: 231.9 KB.
