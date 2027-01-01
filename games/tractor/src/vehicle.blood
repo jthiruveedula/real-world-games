@@ -68,6 +68,14 @@ pub fn tractor_body() -> simkit.Mesh {
     m
 }
 
+/// The amber light that turns on the cab roof.
+pub fn beacon() -> simkit.Mesh {
+    let m = simkit.mesh_new()
+    m.block(-0.22, -0.06, -0.07, 0.0, 0.1, 0.07, simkit.glow(1.0, 0.55, 0.02, 1.4))
+    m.block(0.0, -0.06, -0.07, 0.22, 0.1, 0.07, simkit.paint(0.30, 0.10, 0.01))
+    m
+}
+
 /// A wheel on an axle along x through the origin, with tread lugs and a hub.
 pub fn wheel(r: f32, half: f32) -> simkit.Mesh {
     let m = simkit.mesh_new()

@@ -51,7 +51,10 @@ pub const M_SPECK: u32 = 44
 /// The badge on a job already done.
 pub const M_STAR: u32 = 52
 /// One mesh for each field row and state: `M_STRIP + row * 6 + state`.
-pub const M_STRIP: u32 = 53
+pub const M_BEACON: u32 = 53
+pub const M_FARMER: u32 = 54
+pub const M_ARM: u32 = 55
+pub const M_STRIP: u32 = 56
 
 /// A pointing hand for the overlay, about one unit around the middle.
 fn hand_mesh() -> simkit.Mesh {
@@ -142,6 +145,9 @@ pub fn meshes() -> Vec<simkit.Mesh> {
         all.push(speck(speck_mat(k)))
     }
     all.push(star_mesh())
+    all.push(beacon())
+    all.push(farmer())
+    all.push(farmer_arm())
     for j in 0..ROWS {
         for s in 0..6 {
             all.push(strip(j, s.to_u32()))

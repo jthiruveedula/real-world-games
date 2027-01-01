@@ -18,6 +18,8 @@ fn World.draw_rig(w: World, mut d: simkit.Draw, mut out: [f32], p: Truck, calm: 
     let chassis = simkit.m4_yaw(at, p.yaw)
     let body = chassis.mul(simkit.m4_rot_x(v(0.0, 0.0, 0.0), w.pitch)).mul(simkit.m4_rot_z(v(0.0, 0.0, 0.0), w.roll))
     draw_at(mut d, mut out, body, M_TRACTOR)
+    let turn: f32 = if calm { 0.0 } else { w.time * 6.0 }
+    draw_at(mut d, mut out, body.mul(simkit.m4_yaw(v(0.0, 2.9, 0.1), turn)), M_BEACON)
     for k in 0..2 {
         let s: f32 = if k == 0 { -1.0 } else { 1.0 }
         draw_at(mut d, mut out, chassis.mul(simkit.m4_rot_x(v(0.85 * s, 0.75, 0.0), w.spin)), M_REAR)
@@ -52,7 +54,7 @@ fn World.draw_rig(w: World, mut d: simkit.Draw, mut out: [f32], p: Truck, calm: 
 }
 
 /// Solid things that stand still or nearly so, drawn for the shadow and again lit.
-fn World.draw_farm(w: World, mut d: simkit.Draw, mut out: [f32]) {
+fn World.draw_farm(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
     let g = w.game
     let zero = v(0.0, 0.0, 0.0)
     put(mut d, mut out, zero, 0.0, M_BARN)
@@ -64,6 +66,11 @@ fn World.draw_farm(w: World, mut d: simkit.Draw, mut out: [f32]) {
     draw_at(mut d, mut out, simkit.m4_rot_z(v(MILL_X, 5.6, MILL_Z + 1.65), w.time * 0.7), M_SAILS)
     put(mut d, mut out, zero, 0.0, M_GREEN)
     put(mut d, mut out, zero, 0.0, M_SCARE)
+    // The neighbour at the orchard gate, waving.
+    let gate = v(17.4, 0.0, -6.6)
+    put(mut d, mut out, gate, -0.9, M_FARMER)
+    let wave: f32 = if calm { 0.3 } else { 0.5 * std.f32.sin(w.time * 5.0) }
+    draw_at(mut d, mut out, simkit.m4_yaw(gate, -0.9).mul(simkit.m4_rot_z(v(0.46, 1.45, 0.0), wave)), M_ARM)
     if g.level == 8 {
         put(mut d, mut out, zero, 0.0, M_OAK)
     }
@@ -92,7 +99,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let ahead = p.rear().add(fwd(w.cam_yaw).scale(5.0))
     let light = simkit.shadow_matrix_with(l, v(ahead.x, 0.0, ahead.z))
     simkit.shadow_pass(mut d, mut out, light)
-    w.draw_farm(mut d, mut out)
+    w.draw_farm(mut d, mut out, inp.calm)
     w.draw_rig(mut d, mut out, p, inp.calm)
 
     simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, wet)
@@ -108,7 +115,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     }
     let mud = mud_at(g.level)
     put(mut d, mut out, v(mud.x, 0.0, mud.z), 0.0, if g.level == 5 { M_MUD_BIG } else { M_MUD })
-    w.draw_farm(mut d, mut out)
+    w.draw_farm(mut d, mut out, inp.calm)
     w.draw_rig(mut d, mut out, p, inp.calm)
     put(mut d, mut out, zero, 0.0, if g.door > 0.5 { M_LAMP_ON } else { M_LAMP_OFF })
     if g.stripes > 0 {
