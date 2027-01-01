@@ -90,21 +90,20 @@ fn tall_frame(up: bool) -> simkit.Input {
     inp
 }
 
-test "on a tall screen the finish shot has the whole car in the picture while it is alongside" {
+test "on a tall screen the finish shot has the whole car in the picture until it heads home" {
     let w = world_new(3)
     w.shot.spend()
     w.place(w.gate_s[GATES - 1] + 1.0)
     w.state = RACE_RUN
     w.gate = GATES - 1
     w.update(tall_frame(true))
-    for i in 0..97 {
+    // After these frames the camera is passing close by on its way back to the chase view.
+    for _ in 0..97 {
         let inp = tall_frame(false)
         w.update(inp)
-        // Before this the camera is still swinging out, and after it it is on the way home.
-        if i < 65 { continue }
         let at = w.shown()
         let aspect = simkit.aspect_of(inp)
-        let cam = w.shot.camera(w.camera(inp, at))
+        let cam = w.filmed(inp, at)
         let vp = simkit.view_proj(cam, simkit.view_fovy(cam.fov, aspect), aspect)
         let axes = axes_of(at.yaw, at.pitch, at.roll)
         let none = simkit.v3(0.0, 0.0, 0.0)
@@ -127,7 +126,7 @@ fn stays_clear(mut w: World, tall: bool) {
         w.update(inp)
         if w.shot.playing() {
             let at = w.shown()
-            let away = w.shot.camera(w.camera(inp, at)).eye.sub(simkit.v3(at.x, at.y, at.z))
+            let away = w.filmed(inp, at).eye.sub(simkit.v3(at.x, at.y, at.z))
             let along = away.x * std.f32.sin(at.yaw) + away.z * std.f32.cos(at.yaw)
             let across = away.x * std.f32.cos(at.yaw) - away.z * std.f32.sin(at.yaw)
             assert(std.f32.abs(along) > 2.6 || std.f32.abs(across) > 1.7 || away.y > 2.0)
