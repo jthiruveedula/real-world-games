@@ -137,9 +137,9 @@ called on the value: `m.block(...)`, `d.mesh(...)`.
 
 | Name | Meaning |
 | --- | --- |
-| `INPUT_FLOATS` | Size of the input block, 32 |
+| `INPUT_FLOATS` | Size of the input block, 40 |
 | `read_input(raw)` | Decode the host's block into `Input` |
-| `Input` | `dt, width, height, pixels_wide, pixels_high, calm, touch, keys, camera_key, reset_key, rain_key, mute_key, px, py, codes` (DOM codes of the held keys) |
+| `Input` | `dt, width, height, pixels_wide, pixels_high, calm, touch, keys, camera_key, reset_key, rain_key, mute_key, px, py, codes` (DOM codes of the held keys), `ids, typed, analog, easy, finger_last, away` |
 | `Controls`, `no_controls()` | `throttle, back, left, right, handbrake` |
 | `BTN_LEFT, BTN_RIGHT, BTN_GAS, BTN_BRAKE, BTN_DRIFT, BTN_CAMERA, BTN_RESET, BTN_RAIN` | Button numbers 0..7 |
 | `ALL_BUTTONS` | Mask with all eight |
@@ -385,6 +385,40 @@ do not call them (headlamps are dark unless a game sets `U_HEAD`); use
 | `mixer.shot(id, start)` | Start one-shot voice `id` this frame, or not; call every frame |
 | `mixer.write(out)`, `mixer.label()` | Send to the host; button text |
 
+### Driving controls (`drive.blood`)
+
+One layer for touch, keys and game pads. Keep a `simkit.DriveControls` in the
+`World` (`simkit.drive_controls()`), and once per frame, before the buttons:
+
+```blood
+let d = w.drive.read(inp, inp.dt, w.speed)   // speed in metres a second
+// d.steer -1..1 (+1 full left), d.throttle 0..1, d.brake 0..1, d.handbrake
+let touch = simkit.read_pads_beside(pads(), inp, w.down, w.drive)
+
+// render, after hud_begin
+w.drive.draw(mut d, mut out, inp, MESH_DISC)
+// sim_labels
+text.push(w.drive.label_lines(width, height))
+// exports.blood, and "sim_drive" in ffi.symbols in package.blood
+@export("sim_drive")
+pub fn export_drive() -> u32 { 1 }
+```
+
+- Brake at a standstill meaning reverse is the game's choice.
+- `w.drive.uses(i)` is true when finger `i` is working a control, so it is not for
+  the camera. `read_pads_beside` already allows for it.
+- The two lower corners belong to these controls: put buttons of your own
+  elsewhere, such as `PAD_TOP_RIGHT`.
+- Touch: slide the left thumb to steer; gas and brake press harder higher up;
+  "Drift" is the handbrake. Keys ramp, gentler at speed. Nothing is drawn while
+  keys, mouse or a pad are in use.
+- **Easy drive** is automatic gas: one finger steers, one wide button brakes. It is
+  **on** by default on touch, because a small child can manage one thumb long
+  before two, and the car still waits for the first touch. The player's choice is
+  remembered. After time away the car waits for a touch again; `w.drive.reset()`
+  does the same when a game puts the car back. A finger still held counts as a touch.
+- It does not stop by itself while the page is showing and nobody touches it.
+
 ### Vibration (`haptic.blood`)
 
 A gentle buzz for phones and tablets that can vibrate. Keep a `simkit.Haptics`
@@ -460,6 +494,7 @@ Every game exports these and lists them in `ffi.symbols`. The handle is the boxe
 | `sim_restore(h, saved)` | Optional. Called once after `sim_init` with a stored number. Ignore any value `sim_progress` could not have given |
 | `sim_labels(h, width: f32, height: f32, out)` | Optional. Pad labels (2048 bytes), `x, y, radius, label` per line |
 | `sim_haptic(h, out) -> u32` | Optional. After each frame: up to 16 floats, a vibration pattern in milliseconds; returns the count |
+| `sim_drive() -> u32` | Optional. Return 1 if the game uses the driving controls: the host then offers "Easy drive" on touch screens |
 
 The module imports nothing. Exports take the box with
 `std.hot.try_box_take<World>(h)` and must put it back with
@@ -467,8 +502,19 @@ The module imports nothing. Exports take the box with
 
 ## Input
 
-32 floats:
+40 floats. The first 32 have not moved, and a module that reads only those runs unchanged:
 `[dt, width, height, touch, keyCount, key x8, calm, pointerCount, (id, x, y) x5, pixelsWide, pixelsHigh]`
+
+A pointer's id is a small number from 1, the same while that finger stays down.
+
+| Slot | `Input` | Meaning |
+| --- | --- | --- |
+| 32, 33 | `analog.x`, `analog.y` | Pad stick, -1..1, right and down positive |
+| 34, 35 | `analog.gas`, `analog.brake` | Right and left trigger, 0..1 |
+| 36 | (used for `typed`) | How many key codes at the end of the list were made from the stick and triggers |
+| 37 | `easy` | 1 when the player has automatic gas on |
+| 38 | `finger_last` | 1 when a finger is what was used last |
+| 39 | `away` | 1 for one frame after the page was hidden, lost the window or lost the picture |
 
 Keys are DOM key codes:
 
@@ -642,6 +688,10 @@ What the host does on its own, so a game does not have to:
   positions are measured from its corner.
 - **Game controllers.** The stick or cross sends W A S D; A Space, B H, Y C;
   the left and right triggers S and W. A game that takes keys needs nothing more.
+  The stick and triggers are also sent whole, for the driving controls.
+- **Children's tablets.** No page scroll, pull to refresh, pinch or double-tap
+  zoom, text selection or long-press menu. A device that had to shrink the picture
+  starts next time where it ended, and climbs back if it has time to spare.
 - **Home screen.** The front page has a manifest. There is no offline copy, so a
   new version is never held back by an old one.
 
