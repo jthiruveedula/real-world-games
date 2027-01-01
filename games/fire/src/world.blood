@@ -14,10 +14,15 @@ pub struct World {
     touching: bool
     was_x: f32
     was_y: f32
+    /// How many fingers were down: when that changes, the free one may be a different one.
+    fingers: u64
     had_key: bool
     sizzle: f32
     drawn: u64
     mix: simkit.Mixer
+    buzz: simkit.Haptics
+    /// How hard the engine is being asked to work, 0 to 1, eased.
+    load: f32
 }
 
 pub fn look() -> simkit.Look {
@@ -31,16 +36,30 @@ pub fn look() -> simkit.Look {
 }
 
 pub fn world_new(seed: u32) -> World {
-    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, had_key: false, sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()) }
+    World { meshes: all_meshes(), harmonics: simkit.sky_harmonics_with(look()), game: game_new(seed), view: view_new(), steps: simkit.steps_new(TICK), down: 0, locked: false, touching: false, was_x: 0.0, was_y: 0.0, fingers: 0, had_key: false, sizzle: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), load: 0.0 }
 }
 
 fn World.at_bay(w: World) -> bool { w.game.screen == DRIVE && w.game.stage > 0 && !w.game.armed && w.game.off_bay() < 2.0 && w.game.engine.v < 0.1 }
 
 pub fn World.pads(w: World, width: f32, height: f32) -> Vec<simkit.Pad> {
     if w.game.screen == MENU {
-        menu_pads(width, height)
+        let all = menu_pads(width, height)
+        starred(mut all, w.game.done)
+        all
     } else {
         pads_for(w.game.screen, w.game.stage, w.at_bay())
+    }
+}
+
+/// Put a star on the button of each finished call.
+pub fn starred(mut pads: Vec<simkit.Pad>, done: u32) {
+    for i in 0..pads.len() {
+        let id = pads[i].id
+        if id >= PAD_LEVEL && id < PAD_NEXT && (done & (1 << (id - PAD_LEVEL))) != 0 {
+            let text = "★"
+            text.push("${id - PAD_LEVEL + 1}")
+            pads[i].label = move text
+        }
     }
 }
 
@@ -125,7 +144,7 @@ fn World.touch(mut w: World, inp: simkit.Input, free: u64) {
     if now {
         let x = inp.px[free]
         let y = inp.py[free]
-        if !fresh && w.game.screen == SPRAY {
+        if !fresh && inp.px.len() == w.fingers && w.game.screen == SPRAY {
             let dx = x - w.was_x
             let dy = y - w.was_y
             if w.game.stage == 2 {
@@ -149,6 +168,7 @@ fn World.touch(mut w: World, inp: simkit.Input, free: u64) {
         }
     }
     w.touching = now
+    w.fingers = inp.px.len()
     w.had_key = key
 }
 
@@ -160,6 +180,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.game.hiss = false
     w.game.cheer = false
     let was = w.game.screen
+    let wet = w.game.spraying
     let t = simkit.read_pads(w.pads(inp.width, inp.height), inp, w.down)
     w.down = t.down
     let held = t.held
@@ -200,7 +221,19 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     }
     let pos = w.spot()
     w.view.follow(w.game, pos, w.game.engine.yaw, simkit.aspect_of(inp), inp.dt, inp.calm)
-    w.sounds(inp)
+    w.sounds(inp, driving && h.go)
+    w.feel(inp.dt, wet)
+}
+
+/// The same moments in the hand. Every flag is up for one frame only.
+fn World.feel(mut w: World, dt: f32, wet: bool) {
+    let g = w.game
+    w.buzz.tick(dt)
+    // The water coming on, not the water running.
+    if g.horn || g.hiss || g.chime || (g.spraying && !wet) { w.buzz.tap() }
+    if g.boop { w.buzz.bump() }
+    if g.thump { w.buzz.thud() }
+    if g.cheer { w.buzz.success() }
 }
 
 /// The engine between its last two ticks.
@@ -209,7 +242,7 @@ pub fn World.spot(w: World) -> simkit.V3 {
     simkit.v3(simkit.lerpf(w.game.was.x, w.game.engine.x, t), 0.0, simkit.lerpf(w.game.was.z, w.game.engine.z, t))
 }
 
-fn World.sounds(mut w: World, inp: simkit.Input) {
+fn World.sounds(mut w: World, inp: simkit.Input, pulling: bool) {
     let e = w.game.engine
     let l = w.game.ladder
     let pace = simkit.clampf(e.v / 12.0, 0.0, 1.0)
@@ -217,8 +250,9 @@ fn World.sounds(mut w: World, inp: simkit.Input) {
     let work = simkit.clampf(moving, 0.0, 1.0)
     let steaming = w.game.screen == SPRAY && w.game.dry < 0.15
     w.sizzle += ((if steaming { 1.0 } else { 0.0 }) - w.sizzle) * simkit.clampf(inp.dt * 8.0, 0.0, 1.0)
+    w.load += ((if pulling { 1.0 } else { 0.0 }) - w.load) * simkit.clampf(inp.dt * 4.0, 0.0, 1.0)
     w.mix.key(inp.mute_key)
-    w.mix.voice(SOUND_ENGINE, 0.10 + 0.14 * pace, 0.65 + 0.75 * pace)
+    w.mix.voice(SOUND_ENGINE, 0.16 + 0.14 * pace + 0.08 * w.load, 0.65 + 0.75 * pace + 0.12 * w.load)
     w.mix.voice(SOUND_WATER, if w.game.spraying { 0.22 } else { 0.0 }, 1.0)
     w.mix.voice(SOUND_SIZZLE, 0.12 * w.sizzle, 1.0)
     w.mix.voice(SOUND_LADDER, 0.07 * work, 0.8 + 0.6 * work)

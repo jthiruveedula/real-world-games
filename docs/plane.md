@@ -30,6 +30,11 @@ plane rolling off the far end of the island hops back into the air.
 1 Hello, 2 Turn, 3 Hills, 4 Coast, 5 Lift off, 6 Land, 7 Wind, 8 Soar, 9 Eight,
 10 Island. All are open from the start.
 
+## Stars
+
+Every landed level gets a ★ beside its name in the menu. The stars are kept for the next
+visit, which opens on the first level still without one.
+
 ## Controls
 
 | Key | Touch | Action |
@@ -50,9 +55,14 @@ Calm is on by itself when the device asks for reduced motion.
 
 ## Size and cost
 
-Module 192.4 KB (limit 300 KB). About 56,000 triangles held, about 87,000 to 94,000 drawn
-in a frame, shadow pass included. 60 frames a second in headless Chrome on the
-development Mac.
+Module 199 KB (limit 300 KB). About 60,500 triangles held, about 94,000 to 101,000 drawn
+in a frame, shadow pass included. The draw list peaks near 2,100 floats.
+
+## Beside the strip
+
+Ailerons, elevator and rudder follow the finger. By the start there is a hangar, fuel
+drums and eight friends who wave, and jump for a good landing; they wave more gently
+under Calm, and are not drawn once the plane is far away.
 
 ## Differences from the design brief
 

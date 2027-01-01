@@ -72,6 +72,10 @@ pub struct Game {
     tooted: bool
     tuned: bool
     warned: bool
+    /// Space was down last frame: it toots when it goes down, not while it stays.
+    horn_down: bool
+    /// A bit for each level ever landed, from bit 0 for level 1. It outlives `begin`.
+    done: u32
     /// Where the last ring was, and how long ago.
     spark: simkit.V3
     spark_age: f32
@@ -84,7 +88,7 @@ pub struct Game {
 pub fn game_new(level: u32, stage: u32) -> Game {
     let start = level_start(level)
     let eye = simkit.v3(start.x, start.y + 4.0, start.z - 12.0)
-    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
+    let g = Game { plane: start, before: start, steps: simkit.steps_new(FLY_TICK), stage: stage, level: level, route: level_route(level), idx: 0, from: wp(start.x, start.y, start.z, false), rings_got: 0, phase: PHASE_WAIT, menu: false, time: 0.0, since: 0.0, idle: 0.0, help: true, calm_set: 0, calm: false, view: VIEW_CHASE, down: 0, touching: true, stick_on: false, ox: 0.0, oy: 0.0, sx: 0.0, sy: 0.0, throttle: 1.0, flown: !start.ground, auto: stage == STAGE_LITTLE, stalling: false, chimed: false, squeaked: false, hopped: false, tooted: false, tuned: false, warned: false, horn_down: false, done: 0, spark: simkit.v3(0.0, -100.0, 0.0), spark_age: 100.0, cam_yaw: start.psi, cam_off: 0.0, cam: simkit.Camera { eye: eye, target: simkit.v3(start.x, start.y + 1.0, start.z), fov: 0.9 }, roll: 0.0 }
     g.cam_off = if start.ground { 0.75 } else { 0.0 }
     g
 }
@@ -241,9 +245,10 @@ fn Game.fly_frame(mut g: Game, inp: simkit.Input, touch: simkit.Pads, fresh: boo
             g.idle = 0.0
         }
     }
-    if inp.keys.handbrake && !g.plane.ground && g.phase == PHASE_FLY {
+    if inp.keys.handbrake && !g.horn_down && !g.plane.ground && g.phase == PHASE_FLY {
         g.tooted = true
     }
+    g.horn_down = inp.keys.handbrake
     if (touch.held & (1 << PAD_FASTER)) != 0 {
         g.throttle = std.f32.min(g.throttle + 0.6 * inp.dt, 1.0)
     }
@@ -407,6 +412,7 @@ pub fn Game.tick(mut g: Game, brake: bool) {
     }
     if p.ground && g.flown && p.v < 0.5 && rings_left(g.route, g.idx) == 0 {
         g.phase = PHASE_DONE
+        g.done |= 1 << (g.level - 1)
         g.since = 0.0
         g.tuned = true
         g.stick_on = false
@@ -514,4 +520,18 @@ pub fn Game.wag(g: Game) -> f32 {
     let ring: f32 = if g.spark_age < 0.9 { 0.22 * (1.0 - g.spark_age / 0.9) * std.f32.sin(g.spark_age * 14.0) } else { 0.0 }
     let soft: f32 = if g.stalling { 0.10 * std.f32.sin(g.time * 9.0) } else { 0.0 }
     ring + soft
+}
+
+/// Carry on from the levels landed before: their stars, and the first one still to do.
+pub fn Game.restore(mut g: Game, saved: u32) {
+    if saved == 0 || saved >= 1 << LEVELS { return }
+    g.done = saved
+    let level: u32 = 1
+    for i in 0..LEVELS {
+        if (saved & (1 << i)) == 0 {
+            level = i + 1
+            break
+        }
+    }
+    g.begin(level)
 }

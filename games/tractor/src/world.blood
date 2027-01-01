@@ -41,13 +41,18 @@ pub struct World {
     buzz: simkit.Haptics
     /// One bit for each job ever finished; the menu puts a star on those.
     done: u32
+    /// Steering and pedals, and the fingers that must lift before they may drive.
+    drive: simkit.DriveControls
+    parked: Vec<u32>
+    /// Gas is automatic, so there is no Go pedal to speak of.
+    easy: bool
 }
 
 pub fn world_new(seed: u32) -> World {
     let g = game_new(CHICK, 1, seed)
     let codes: Vec<u32> = []
     let at = g.truck.rear()
-    World { done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
+    World { drive: simkit.drive_controls(), parked: [], easy: false, done: 0, buzz: simkit.haptics_new(), pedal: false, load: 0.0, meshes: meshes()
         harmonics: simkit.sky_harmonics_with(look())
         game: move g
         steps: simkit.steps_new(TICK)
@@ -101,6 +106,30 @@ fn has_code(codes: Vec<u32>, code: u32) -> bool {
     false
 }
 
+/// A helper who steers for themselves is playing, and the job is not over.
+pub fn World.driving(w: World) -> bool { w.screen == SCREEN_PLAY && w.game.stage != CHICK && w.game.phase != PH_DONE }
+
+/// A finger resting through a win or the menu is ignored until it lifts.
+fn World.read_drive(mut w: World, mut inp: simkit.Input) -> simkit.DriveInput {
+    let on = w.driving()
+    let parked: Vec<u32> = []
+    for i in 0..std.num.min(inp.px.len(), 5) {
+        if !on || has_code(w.parked, inp.ids[i]) {
+            parked.push(inp.ids[i])
+            if on {
+                inp.px[i] = -10000.0
+            }
+        }
+    }
+    w.parked = move parked
+    if !on {
+        // Not read at all, or it would hand this finger a pedal to keep.
+        w.drive = simkit.drive_controls()
+        return simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }
+    }
+    w.drive.read(inp, inp.dt, w.game.truck.v)
+}
+
 pub fn World.camera(w: World, inp: simkit.Input) -> simkit.Camera {
     let tall = inp.width < inp.height
     let yaw = w.cam_yaw
@@ -143,7 +172,10 @@ pub fn World.camera(w: World, inp: simkit.Input) -> simkit.Camera {
         at = w.game.truck.rear()
     } else if side_on {
         // Seen from a little to one side, so the trailer never hides the work.
-        yaw += 0.55
+        // By the barn corner it eases in behind and closer, or the barn fills the view.
+        let by_barn = std.f32.clamp((-6.0 - at.x) / 4.0, 0.0, 1.0) * std.f32.clamp((-12.0 - at.z) / 4.0, 0.0, 1.0)
+        yaw += 0.55 * (1.0 - by_barn)
+        dist *= 1.0 - 0.25 * by_barn
     }
     let target = v(at.x, 1.0, at.z)
     let back = fwd(yaw).scale(dist * std.f32.cos(pitch))
@@ -204,7 +236,7 @@ fn World.choose(mut w: World, tile: u32) {
     }
 }
 
-pub fn World.update(mut w: World, inp: simkit.Input) {
+pub fn World.update(mut w: World, mut inp: simkit.Input) {
     let dt = std.f32.min(inp.dt, 0.05)
     w.time += dt
     w.buzz.tick(dt)
@@ -227,6 +259,8 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     }
     w.codes = move codes
     w.mix.key(inp.mute_key)
+    w.easy = inp.easy
+    let di = w.read_drive(mut inp)
 
     let wanted = intent_none()
     if w.screen == SCREEN_MENU {
@@ -268,7 +302,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
             return
         }
     }
-    w.control(mut wanted, inp, touch, finger, tapped, fresh)
+    w.control(mut wanted, inp, di, touch, finger, tapped, fresh)
 
     w.steps.add(dt)
     let first = true
@@ -282,13 +316,15 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     w.settle(dt, inp.calm)
 }
 
-fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, touch: simkit.Pads, finger: bool, tapped: bool, fresh: Vec<u32>) {
+fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, di: simkit.DriveInput, touch: simkit.Pads, finger: bool, tapped: bool, fresh: Vec<u32>) {
     let k = inp.keys
-    let left = k.left || (touch.held & (1 << B_LEFT)) != 0
-    let right = k.right || (touch.held & (1 << B_RIGHT)) != 0
-    let go = k.throttle || (touch.held & (1 << B_GO)) != 0
-    let back = k.back || (touch.held & (1 << B_BACK)) != 0
-    let any = finger || left || right || go || back || fresh.len() > 0
+    let left = k.left
+    let right = k.right
+    // Space is the tool here, so only the handbrake button stops the tractor.
+    let stop = (di.handbrake && !k.handbrake) || (di.throttle > 0.0 && di.brake > 0.0)
+    let pedal = di.throttle > 0.0 || di.brake > 0.0
+    let driven = pedal || stop || di.steer != 0.0
+    let any = finger || driven || left || right || k.throttle || k.back || fresh.len() > 0
     if any {
         w.idle = 0.0
     } else {
@@ -326,12 +362,15 @@ fn World.control(mut w: World, mut wanted: Intent, inp: simkit.Input, touch: sim
         wanted.nudge = w.nudge
         w.nudge = 0.0
     } else {
-        wanted.held = left || right || go || back
-        w.pedal = go || back
-        wanted.go = if go { 1.0 } else if back { -1.0 } else { 0.0 }
-        // Steering on its own keeps the wheels turned without moving.
-        wanted.steer = if right { 1.0 } else if left { -1.0 } else { 0.0 }
-        if ground is .Some(p) {
+        wanted.held = driven
+        w.pedal = pedal
+        wanted.brake = stop
+        // Brake slows a tractor that is going forward, then backs it up.
+        wanted.go = if stop { 0.0 } else if di.brake > 0.0 { -di.brake } else { di.throttle }
+        // Steering on its own keeps the wheels turned without moving. The kit counts left as +1.
+        wanted.steer = -di.steer
+        let on_control = finger && (w.drive.uses(touch.free) || (touch.free < 5 && has_code(w.parked, inp.ids[touch.free])))
+        if !on_control && ground is .Some(p) {
             wanted.aim = true
             wanted.at = p
             w.spot = p

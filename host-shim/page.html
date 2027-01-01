@@ -7,7 +7,9 @@
 <meta name="theme-color" content="#2a1c3a">
 <link rel="icon" href="data:,">
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1c3a; }
+  /* No page scroll, pull to refresh, pinch or double-tap zoom while playing. */
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; background: #2a1c3a; }
+  #panel, #panel button, #engine { touch-action: none; }
   body { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; font: 600 14px/1.35 ui-rounded, "Avenir Next", system-ui, sans-serif; color: #fff7ea; }
   /* Kept inside a notch and the home bar, so the buttons drawn in the picture can be reached.
      The lengths are all nought elsewhere. */
@@ -22,8 +24,8 @@
   #hud::first-line { font-size: 20px; }
   /* Side by side where there is room, one above the other where there is not. */
   #buttons { display: flex; flex-wrap: wrap; gap: 6px; max-width: 100%; }
-  #mute, #shake { white-space: nowrap; pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; touch-action: manipulation; cursor: pointer; }
-  @media (max-width: 360px) { #hud { padding: 5px 8px; } #hud::first-line { font-size: 18px; } #mute, #shake { padding: 4px 8px; } }
+  #mute, #shake, #easy { white-space: nowrap; pointer-events: auto; min-height: 44px; padding: 4px 11px; border: 1px solid rgb(255 247 234 / .35); border-radius: 10px; background: rgb(24 14 34 / .55); color: inherit; font: inherit; font-size: 16px; cursor: pointer; }
+  @media (max-width: 360px) { #hud { padding: 5px 8px; } #hud::first-line { font-size: 18px; } #mute, #shake, #easy { padding: 4px 8px; } }
   #labels { position: fixed; left: var(--sl); top: var(--st); right: var(--sr); bottom: var(--sb); pointer-events: none; }
   #labels span { position: absolute; transform: translate(-50%, -50%); font-size: 16px; white-space: nowrap; text-shadow: 0 1px 3px #180e22; }
   #hud:empty, #mute:empty { display: none; }
@@ -38,6 +40,7 @@
 <div id="buttons">
 <button id="mute" type="button"></button>
 <button id="shake" type="button" aria-label="Vibration" aria-pressed="true" hidden></button>
+<button id="easy" type="button" aria-label="Easy drive" aria-pressed="true" hidden></button>
 </div>
 </div>
 <p id="engine">Engine: Blood · <span id="kb">…</span> KB wasm</p>

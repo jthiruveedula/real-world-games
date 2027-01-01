@@ -22,26 +22,18 @@ const MESH_RING: u32 = 5
 const U_PULSE: u32 = simkit.UNIFORM_COUNT
 
 // Button ids: the bit each one sets.
-const PAD_LEFT: u32 = 0
-const PAD_RIGHT: u32 = 1
-const PAD_BACK: u32 = 2
-const PAD_GO: u32 = 3
-const PAD_HORN: u32 = 4
-const PAD_VIEW: u32 = 5
+const PAD_HORN: u32 = 0
+const PAD_VIEW: u32 = 1
 
 // Sound ids, in the order of `sound_loop_list`.
 const SOUND_ENGINE: u32 = 0
 const SOUND_HORN: u32 = 1
 
-/// Driving is held, horn and view act once a press. WASD and the arrows reach `inp.keys`
-/// without a button asking for them, so only the last two name a key: H and C.
+/// Horn and view act once a press, and sit out of the way of the kit's driving controls,
+/// which have the two lower corners. Each names a key too: H and C.
 pub fn pads() -> Vec<simkit.Pad> {
     let all: Vec<simkit.Pad> = []
-    all.push(simkit.pad(PAD_LEFT, "Left", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(PAD_RIGHT, "Right", simkit.PAD_LOW_LEFT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(PAD_GO, "Go", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(PAD_BACK, "Back", simkit.PAD_LOW_RIGHT, simkit.PAD_BIG, true, 0))
-    all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_LOW_MID, simkit.PAD_MEDIUM, false, 72))
+    all.push(simkit.pad(PAD_HORN, "Horn", simkit.PAD_TOP_RIGHT, simkit.PAD_MEDIUM, false, 72))
     all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
     all
 }
@@ -54,23 +46,15 @@ pub fn look() -> simkit.Look {
     l
 }
 
-fn controls(keys: simkit.Controls, held: u32) -> simkit.Controls {
-    let c = keys
-    c.left = c.left || (held & (1 << PAD_LEFT)) != 0
-    c.right = c.right || (held & (1 << PAD_RIGHT)) != 0
-    c.throttle = c.throttle || (held & (1 << PAD_GO)) != 0
-    c.back = c.back || (held & (1 << PAD_BACK)) != 0
-    c
-}
-
 @derive(Copy)
 struct Body { x: f32, z: f32, yaw: f32, speed: f32 }
 
-fn Body.step(mut b: Body, c: simkit.Controls) {
-    let push: f32 = if c.throttle { PUSH } else if c.back { -PUSH * 0.6 } else { 0.0 }
-    b.speed += (push - b.speed * DRAG) * TICK
-    let steer: f32 = if c.left { 1.0 } else if c.right { -1.0 } else { 0.0 }
-    b.yaw = simkit.wrap_angle(b.yaw + steer * TURN * simkit.clampf(b.speed / 4.0, -1.0, 1.0) * TICK)
+fn Body.step(mut b: Body, c: simkit.DriveInput) {
+    // Brake at a standstill backs up. The handbrake is extra drag.
+    let push = c.throttle * PUSH - c.brake * PUSH * 0.6
+    let drag = if c.handbrake { DRAG + 2.0 } else { DRAG }
+    b.speed += (push - b.speed * drag) * TICK
+    b.yaw = simkit.wrap_angle(b.yaw + c.steer * TURN * simkit.clampf(b.speed / 4.0, -1.0, 1.0) * TICK)
     b.x = simkit.clampf(b.x + std.f32.sin(b.yaw) * b.speed * TICK, -HALF_GROUND, HALF_GROUND)
     b.z = simkit.clampf(b.z + std.f32.cos(b.yaw) * b.speed * TICK, -HALF_GROUND, HALF_GROUND)
 }
@@ -93,6 +77,7 @@ pub struct World {
     buzz: simkit.Haptics
     /// Whether the toy was against the fence last frame.
     fenced: bool
+    drive: simkit.DriveControls
 }
 
 fn ground_mesh() -> simkit.Mesh {
@@ -135,18 +120,19 @@ pub fn world_new() -> World {
     meshes.push(simkit.arrow_mesh())
     meshes.push(ring_mesh())
     let start = Body { x: 0.0, z: 0.0, yaw: 0.0, speed: 0.0 }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), down: 0, touching: false, ring: simkit.v3(6.0, 0.0, 14.0), time: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), fenced: false }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), before: start, now: start, steps: simkit.steps_new(TICK), rig: simkit.rig_new(), down: 0, touching: false, ring: simkit.v3(6.0, 0.0, 14.0), time: 0.0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), fenced: false, drive: simkit.drive_controls() }
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
     w.time += inp.dt
     let all = pads()
-    let touch = simkit.read_pads(all, inp, w.down)
+    // First, so that a finger on a driving control is not also one on the world.
+    let c = w.drive.read(inp, inp.dt, w.now.speed)
+    let touch = simkit.read_pads_beside(all, inp, w.down, w.drive)
     w.down = touch.down
     if (touch.pressed & (1 << PAD_VIEW)) != 0 {
         w.rig.toggle()
     }
-    let c = controls(inp.keys, touch.held)
     w.steps.add(inp.dt)
     let body = w.now
     while w.steps.next() {
@@ -181,7 +167,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let fenced = std.f32.abs(body.x) >= HALF_GROUND || std.f32.abs(body.z) >= HALF_GROUND
     if fenced && !w.fenced {
         w.buzz.bump()
-    } else if fenced && (c.throttle || c.back) {
+    } else if fenced && (c.throttle > 0.0 || c.brake > 0.0) {
         w.buzz.rumble()
     }
     w.fenced = fenced
@@ -231,5 +217,6 @@ pub fn World.render(w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(std.f32.abs(at.speed), 0.0, inp.calm), MESH_SCREEN)
     simkit.hud_begin(mut d, mut out)
     simkit.draw_pads(mut d, mut out, inp, pads(), w.down, MESH_DISC)
+    w.drive.draw(mut d, mut out, inp, MESH_DISC)
     d.end(mut out)
 }
