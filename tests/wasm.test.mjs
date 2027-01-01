@@ -31,6 +31,13 @@ async function boot() {
   return { x, scratch, text, game, hud, frame, play, kmh };
 }
 
+// A press and a release: the opening camera shot gives way to play.
+function skipOpening(g) {
+  g.frame(); // what is held on the first frame is not a press
+  g.frame({ keys: [13] });
+  g.frame();
+}
+
 // Walks the draw list the way the host does and counts the mesh draws.
 function draws(list) {
   let i = 0, meshes = 0;
@@ -75,6 +82,7 @@ test('shaders, meshes and the sky map come out of the module', async () => {
 
 test('the truck drives, brakes and reverses on key input', async () => {
   const g = await boot();
+  skipOpening(g);
   g.play(60, {});
   assert.equal(g.kmh(), 0);
   const list = g.play(120, { keys: [87] });
@@ -88,6 +96,7 @@ test('a finger on the gas pedal drives the truck', async () => {
   const g = await boot();
   const phone = { width: 375, height: 667, touch: 1 };
   const gas = [315, 480];
+  skipOpening(g);
   g.play(120, { ...phone, pointers: [gas] });
   assert.ok(g.kmh() > 30, g.hud());
 });
