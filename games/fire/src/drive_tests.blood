@@ -402,3 +402,16 @@ test "the engine works harder while the throttle is held, and eases off after" {
     }
     assert(w.load < 0.1)
 }
+
+test "the firefighter climbs down only once the engine is parked" {
+    let w = world_new(1)
+    w.game = game_new(1)
+    let away: Vec<Item> = []
+    w.game.screen = DRIVE
+    w.crew_items(mut away, false)
+    assert(away.len() == 2)
+    let there: Vec<Item> = []
+    w.game.screen = SPRAY
+    w.crew_items(mut there, false)
+    assert(there.len() == 5)
+}
