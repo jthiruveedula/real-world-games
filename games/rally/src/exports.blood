@@ -12,11 +12,19 @@ pub fn export_title(mut out: [u8]) -> u32 { simkit.copy_text("Coast Rally", mut 
 pub fn export_help(mut out: [u8]) -> u32 { simkit.copy_text("Coast Rally: drive with WASD or the arrow keys, Space is the handbrake, C changes the view, R puts you back on the road (hold it to restart), H turns steering help off", mut out) }
 
 @export("sim_program_count")
-pub fn export_program_count() -> u32 { simkit.PROG_COUNT }
+pub fn export_program_count() -> u32 { PROG_LAND + 1 }
 
 @export("sim_shader")
 pub fn export_shader(prog: u32, stage: u32, mut out: [u8]) -> u32 {
-    let text = if prog == simkit.PROG_OWN { simkit.own_shader(stage, HAZE_BODY, look()) } else { simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look()) }
+    let text = if prog == PROG_PAINT {
+        paint_shader(stage)
+    } else if prog == PROG_LAND {
+        simkit.own_shader(stage, LAND_BODY, look())
+    } else if prog == simkit.PROG_OWN {
+        simkit.own_shader(stage, HAZE_BODY, look())
+    } else {
+        simkit.shader_source_with(prog, stage, simkit.NO_ROOM, look())
+    }
     simkit.copy_text(text, mut out)
 }
 
