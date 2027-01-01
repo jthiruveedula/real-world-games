@@ -40,6 +40,7 @@ pub struct World {
     harmonics: Vec<simkit.V3>
     g: Game
     mix: simkit.Mixer
+    buzz: simkit.Haptics
     /// Triangles drawn last frame.
     drawn: u64
 }
@@ -91,7 +92,7 @@ pub fn world_new() -> World {
     for i in 0..LEVELS {
         meshes.push(icon_mesh(i + 1))
     }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), g: game_new(1, STAGE_LITTLE), mix: simkit.mixer_new(move sound_loop_list()), drawn: 0 }
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), g: game_new(1, STAGE_LITTLE), mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), drawn: 0 }
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
@@ -99,6 +100,17 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     g.update(inp)
     w.g = g
     w.voices(inp)
+    w.feel(inp.dt)
+}
+
+/// The same moments in the hand. Every flag is up for one frame only.
+fn World.feel(mut w: World, dt: f32) {
+    let g = w.g
+    w.buzz.tick(dt)
+    if g.squeaked { w.buzz.thud() }
+    if g.hopped { w.buzz.bump() }
+    if g.chimed || g.tooted || g.warned { w.buzz.tap() }
+    if g.tuned { w.buzz.success() }
 }
 
 fn World.voices(mut w: World, inp: simkit.Input) {

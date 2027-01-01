@@ -114,6 +114,15 @@ pub fn export_sound_label(h: u64, mut out: [u8]) -> u32 {
     simkit.copy_text(text, mut out)
 }
 
+/// Optional: the vibration for this frame, if any.
+@export("sim_haptic")
+pub fn export_haptic(h: u64, mut out: [f32]) -> u32 {
+    let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }
+    let n = w.buzz.drain(mut out)
+    std.hot.box_put(h, move w)
+    n
+}
+
 @export("sim_mix")
 pub fn export_mix(h: u64, mut out: [f32]) -> u32 {
     let .Some(w) = std.hot.try_box_take<World>(h) else { return 0 }

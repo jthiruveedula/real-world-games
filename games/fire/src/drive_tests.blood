@@ -375,3 +375,16 @@ test "a kept number that no game wrote changes nothing" {
     g.restore(4294967295)
     assert(g.done == 0 && g.call == 0)
 }
+
+test "starting a call buzzes the phone once, and waiting at the menu does not" {
+    let w = world_new(3)
+    let out: [f32; 8] = [0.0; 8]
+    for _ in 0..30 {
+        w.update(pressing(0))
+        assert(w.buzz.drain(mut out) == 0)
+    }
+    w.update(pressing(13))
+    assert(w.buzz.drain(mut out) > 0)
+    w.update(pressing(13))
+    assert(w.buzz.drain(mut out) == 0)
+}
