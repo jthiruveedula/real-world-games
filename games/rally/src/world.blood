@@ -1,0 +1,958 @@
+namespace rally
+
+// The game: one timed stage, the camera, what the car throws up, and the frame it draws.
+// Everything here is sized once in `world_new`, so a frame allocates nothing of its own.
+
+/// Button ids, all at the top right: the lower corners belong to driving.
+const PAD_VIEW: u32 = 0
+const PAD_AGAIN: u32 = 1
+const PAD_AID: u32 = 2
+
+const RACE_READY: u32 = 0
+const RACE_COUNT: u32 = 1
+const RACE_RUN: u32 = 2
+const RACE_DONE: u32 = 3
+
+const GATES: u64 = 6
+const MEDAL_GOLD: f32 = 140.0
+const MEDAL_SILVER: f32 = 160.0
+const MEDAL_BRONZE: f32 = 210.0
+
+const MAX_PUFFS: u64 = 96
+const MAX_MARKS: u64 = 220
+const GHOST_EVERY: f32 = 0.1
+const GHOST_SAMPLES: u64 = 2400
+
+/// How far the road and what stands by it are drawn.
+const SEE_ROAD: f32 = 300.0
+const SEE_THINGS: f32 = 210.0
+
+/// This game's own program: flat light and fog with an alpha, for dust, skid marks, the
+/// tail lamps and the ghost. It follows `simkit.OWN_LIGHT_GLSL`.
+pub const HAZE_BODY: str = """
+    void main() {
+      vec3 n = normalize(vNormal);
+      vec3 c = shade(vColour * uTint.rgb, n);
+      outColour = vec4(finish(fogMix(c, vWorld - uCam, uSun)), uTint.a);
+    }
+    """
+
+pub fn pads() -> Vec<simkit.Pad> {
+    let all: Vec<simkit.Pad> = []
+    all.push(simkit.pad(PAD_VIEW, "View", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 67))
+    all.push(simkit.pad(PAD_AGAIN, "Reset", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, true, 82))
+    all.push(simkit.pad(PAD_AID, "Help", simkit.PAD_TOP_RIGHT, simkit.PAD_SMALL, false, 72))
+    all
+}
+
+pub fn look() -> simkit.Look {
+    let l = simkit.day()
+    l.sun = simkit.v3(0.55, 0.52, -0.42)
+    l.haze = 0.0028
+    l
+}
+
+@derive(Copy)
+struct Puff { x: f32, y: f32, z: f32, vx: f32, vy: f32, vz: f32, life: f32, size: f32, kind: u32 }
+
+@derive(Copy)
+struct Mark { x: f32, y: f32, z: f32, ax: f32, ay: f32, az: f32, used: bool }
+
+/// Where the car was one tick ago, for drawing between ticks.
+@derive(Copy)
+struct Pose { x: f32, y: f32, z: f32, yaw: f32, pitch: f32, roll: f32 }
+
+fn pose_of(c: Car) -> Pose { Pose { x: c.x, y: c.y, z: c.z, yaw: c.yaw, pitch: c.pitch, roll: c.roll } }
+
+pub struct World {
+    track: Track
+    meshes: Vec<simkit.Mesh>
+    centre: Vec<simkit.V3>
+    radius: Vec<f32>
+    /// Ground lengths, and the same again of what stands by them.
+    chunks: u64
+    harmonics: Vec<simkit.V3>
+    car: Car
+    before: Pose
+    node: u32
+    steps: simkit.Steps
+    drive: simkit.DriveControls
+    asked: simkit.DriveInput
+    down: u32
+    state: u32
+    count_left: f32
+    race: f32
+    run_for: f32
+    gate_s: [f32; 6]
+    gate: u64
+    split: [f32; 6]
+    best_split: [f32; 6]
+    delta: f32
+    delta_for: f32
+    /// Best time in seconds, 0 for none.
+    best: f32
+    medal: u32
+    aid: bool
+    was_gas: bool
+    done_for: f32
+    held_again: f32
+    stuck: f32
+    lost: f32
+    rescued_for: f32
+    view: u32
+    cam_yaw: f32
+    cam_pull: f32
+    dip: f32
+    shake: f32
+    time: f32
+    puffs: Vec<Puff>
+    puff_at: u64
+    puff_owed: f32
+    marks: Vec<Mark>
+    mark_at: u64
+    last_x: [f32; 4]
+    last_z: [f32; 4]
+    last_y: [f32; 4]
+    trailing: [bool; 4]
+    ghost: Vec<f32>
+    ghost_len: u64
+    now_run: Vec<f32>
+    now_len: u64
+    mix: simkit.Mixer
+    buzz: simkit.Haptics
+    sound: CarSound
+    drawn: u64
+    rng: simkit.Rng
+}
+
+const MESH_BODY_AT: u32 = 0
+const MESH_LAMPS_AT: u32 = 1
+const MESH_WHEEL_AT: u32 = 2
+const MESH_PUFF_AT: u32 = 3
+const MESH_MARK_AT: u32 = 4
+const MESH_SCREEN_AT: u32 = 5
+const MESH_DISC_AT: u32 = 6
+const MESH_ARROW_AT: u32 = 7
+/// The stage's own meshes follow these.
+const MESH_STAGE_AT: u32 = 8
+
+fn quiet_sound() -> CarSound {
+    CarSound { rpm: 1100.0, throttle: 0.0, speed: 0.0, slip: 0.0, gravel: 0.0, wet: 0.0, shift: false, landing: 0.0, crash: 0.0, tunnel: 0.0, countdown: false, go: false, checkpoint: false, finish: false }
+}
+
+pub fn world_new(seed: u32) -> World {
+    let track = track_new()
+    let start = (START_AT / SPACING).to_u32_sat()
+    let finish = track.finish_at()
+    let gate_s: [f32; 6] = [0.0; 6]
+    let gate_nodes: Vec<u32> = []
+    for k in 0..GATES {
+        gate_s[k] = START_AT + (finish - START_AT) * k.to_f32() / (GATES - 1).to_f32()
+        gate_nodes.push((gate_s[k] / SPACING).to_u32_sat())
+    }
+    let scene = scene_new(track, gate_nodes)
+    let meshes: Vec<simkit.Mesh> = []
+    meshes.push(body_mesh())
+    meshes.push(lamps_mesh())
+    meshes.push(wheel_mesh())
+    meshes.push(puff_mesh())
+    meshes.push(mark_mesh())
+    meshes.push(simkit.screen_mesh())
+    meshes.push(simkit.disc_mesh())
+    meshes.push(simkit.arrow_mesh())
+    let centre: Vec<simkit.V3> = []
+    let radius: Vec<f32> = []
+    for i in 0..scene.meshes.len() {
+        meshes.push(copy_mesh(scene.meshes[i]))
+        centre.push(scene.centre[i])
+        radius.push(scene.radius[i])
+    }
+    let chunks = (track.count() / CHUNK + 1).to_u64()
+    let puffs: Vec<Puff> = []
+    for _ in 0..MAX_PUFFS {
+        puffs.push(Puff { x: 0.0, y: 0.0, z: 0.0, vx: 0.0, vy: 0.0, vz: 0.0, life: 0.0, size: 0.0, kind: 0 })
+    }
+    let marks: Vec<Mark> = []
+    for _ in 0..MAX_MARKS {
+        marks.push(Mark { x: 0.0, y: 0.0, z: 0.0, ax: 0.0, ay: 0.0, az: 0.0, used: false })
+    }
+    let ghost: Vec<f32> = []
+    let now_run: Vec<f32> = []
+    for _ in 0..GHOST_SAMPLES * 4 {
+        ghost.push(0.0)
+        now_run.push(0.0)
+    }
+    let first = track.nodes[start.to_u64()]
+    let car = car_at(first.x, first.y, first.z, first.heading)
+    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7) }
+    w.restart()
+    w
+}
+
+/// Put the car on the middle of the road at a distance along it, standing on its springs.
+fn World.place(mut w: World, along: f32) {
+    let at = simkit.clampf(along / SPACING, 2.0, (w.track.count() - 4).to_f32()).to_u32_sat()
+    let n = w.track.nodes[at.to_u64()]
+    let car = car_at(n.x, n.y, n.z, n.heading)
+    w.node = at
+    for _ in 0..180 {
+        let g = w.under(car)
+        car.step(coast(), g)
+        car.vx = 0.0
+        car.vz = 0.0
+        car.x = n.x
+        car.z = n.z
+        car.yaw = n.heading
+        car.yaw_rate = 0.0
+    }
+    car.shifted = false
+    car.landing = 0.0
+    car.crash = 0.0
+    car.kerb_hit = false
+    w.car = car
+    w.before = pose_of(car)
+    w.cam_yaw = n.heading
+    w.cam_pull = 0.0
+    w.dip = 0.0
+    w.stuck = 0.0
+    w.lost = 0.0
+    w.trailing = [false; 4]
+}
+
+fn World.restart(mut w: World) {
+    w.place(START_AT)
+    w.state = RACE_READY
+    w.race = 0.0
+    w.gate = 1
+    w.split = [0.0; 6]
+    w.delta_for = 0.0
+    w.medal = 0
+    w.now_len = 0
+    w.done_for = 0.0
+    for i in 0..MAX_PUFFS {
+        let p = w.puffs[i]
+        p.life = 0.0
+        w.puffs[i] = p
+    }
+    for i in 0..MAX_MARKS {
+        let m = w.marks[i]
+        m.used = false
+        w.marks[i] = m
+    }
+}
+
+fn World.under(w: World, car: Car) -> [Ground; 4] {
+    let g: [Ground; 4] = [flat(0.0, SURF_TARMAC); 4]
+    for i in 0..4 {
+        g[i] = w.track.ground(car.wheel_x(i), car.wheel_z(i), w.node, false)
+    }
+    g
+}
+
+/// How far along the stage the car is, in metres.
+fn World.along(w: World) -> f32 {
+    let spot = w.track.locate(w.car.x, w.car.z, w.node)
+    spot.index.to_f32() * SPACING + spot.s
+}
+
+/// The wheel the aid would ask for, from -1 to 1: aim at a point of the road ahead.
+fn World.aim(w: World, car: Car) -> f32 {
+    let spot = w.track.locate(car.x, car.z, w.node)
+    let reach = 7.0 + car.speed() * 0.45
+    let along = spot.index.to_f32() * SPACING + spot.s + reach
+    let keep = simkit.clampf(spot.d, -spot.node_half * 0.3, spot.node_half * 0.3)
+    let p = w.track.point(along, keep)
+    let off = simkit.wrap_angle(std.f32.atan2(p.x - car.x, p.z - car.z) - car.yaw)
+    let dist = std.f32.sqrt((p.x - car.x) * (p.x - car.x) + (p.z - car.z) * (p.z - car.z))
+    let angle = std.f32.atan2((FRONT_AXLE + REAR_AXLE) * 2.0 * std.f32.sin(off), std.f32.max(dist, 4.0))
+    simkit.clampf(angle * 1.15 / steer_limit(car.forward_speed()), -1.0, 1.0)
+}
+
+/// The fastest speed from here that still makes the bends ahead with gentle braking.
+fn World.safe_speed(w: World, speed: f32) -> f32 {
+    let fastest: f32 = 90.0
+    let last = w.track.count() - 1
+    let ahead = (speed * speed / 12.0 / SPACING).to_u32_sat() + 16
+    let k: u32 = 0
+    while k < ahead && w.node + k < last {
+        let n = w.track.nodes[(w.node + k).to_u64()]
+        let bend = std.f32.abs(n.curve)
+        if bend > 0.004 {
+            let side: f32 = if n.surface == SURF_GRAVEL { 4.8 } else { 6.8 }
+            let there = side / bend
+            let room = std.f32.max(k.to_f32() * SPACING - 6.0, 0.0)
+            fastest = std.f32.min(fastest, std.f32.sqrt(there + 2.0 * 6.0 * room))
+        }
+        k += 2
+    }
+    fastest
+}
+
+/// The one place driver input becomes what the car is told.
+fn World.controls(w: World, car: Car) -> Drive {
+    let d = coast()
+    let a = w.asked
+    d.steer = a.steer
+    d.throttle = a.throttle
+    d.brake = a.brake
+    d.handbrake = a.handbrake
+    if w.state == RACE_DONE {
+        d.steer = w.aim(car)
+        d.throttle = 0.0
+        d.brake = if car.forward_speed() > 1.0 { 0.6 } else { 0.0 }
+        d.handbrake = car.forward_speed() <= 1.0
+        return d
+    }
+    let u = car.forward_speed()
+    if w.aid && u > 2.0 && !a.handbrake {
+        let spot = w.track.locate(car.x, car.z, w.node)
+        let n = w.track.nodes[spot.index.to_u64()]
+        if std.f32.cos(car.yaw - n.heading) > 0.0 {
+            let edge = simkit.clampf((std.f32.abs(spot.d) - n.half * 0.65) / 2.0, 0.0, 0.6)
+            let share = std.f32.max(0.85 * (1.0 - std.f32.abs(a.steer)), edge)
+            d.steer = simkit.lerpf(a.steer, w.aim(car), share)
+            let safe = w.safe_speed(u)
+            if u > safe && a.brake == 0.0 {
+                d.throttle = 0.0
+                d.brake = simkit.clampf((u - safe) * 0.22, 0.0, 0.85)
+            }
+        }
+    }
+    d
+}
+
+/// Walls, rails, rough ground past an open edge, and posts.
+fn World.collide(w: World, mut car: Car) {
+    let fx = std.f32.sin(car.yaw)
+    let fz = std.f32.cos(car.yaw)
+    let lx = fz
+    let lz = -fx
+    for k in 0..4 {
+        let along: f32 = if k < 2 { 1.9 } else { -1.9 }
+        let aside: f32 = if k == 0 || k == 2 { 0.9 } else { -0.9 }
+        let px = car.x + fx * along + lx * aside
+        let pz = car.z + fz * along + lz * aside
+        let spot = w.track.locate(px, pz, w.node)
+        let n = w.track.nodes[spot.index.to_u64()]
+        let sh = std.f32.sin(n.heading)
+        let ch = std.f32.cos(n.heading)
+        if spot.d > n.left {
+            if n.left_kind == EDGE_OPEN {
+                car.vx *= 1.0 - 0.9 * TICK
+                car.vz *= 1.0 - 0.9 * TICK
+            } else {
+                car.hit(-ch, sh, spot.d - n.left, px, pz)
+            }
+        }
+        if spot.d < -n.right {
+            if n.right_kind == EDGE_OPEN {
+                car.vx *= 1.0 - 0.9 * TICK
+                car.vz *= 1.0 - 0.9 * TICK
+            } else {
+                car.hit(ch, -sh, -n.right - spot.d, px, pz)
+            }
+        }
+    }
+    for p in w.track.posts {
+        let dx = car.x - p.x
+        let dz = car.z - p.z
+        if dx * dx + dz * dz > 12.0 {
+            continue
+        }
+        for k in 0..3 {
+            let along = (k.to_f32() - 1.0) * 1.3
+            let cx = car.x + fx * along - p.x
+            let cz = car.z + fz * along - p.z
+            let far = std.f32.sqrt(cx * cx + cz * cz)
+            let touch = p.r + 0.9
+            if far < touch && far > 0.01 {
+                car.hit(cx / far, cz / far, touch - far, p.x + cx / far * p.r, p.z + cz / far * p.r)
+            }
+        }
+    }
+}
+
+/// Back onto the road where the car is, pointing the right way. The clock keeps running.
+fn World.rescue(mut w: World) {
+    w.place(w.node.to_f32() * SPACING)
+    w.rescued_for = 1.2
+}
+
+fn World.watch_trouble(mut w: World, dt: f32) {
+    let c = w.car
+    let spot = w.track.locate(c.x, c.z, w.node)
+    let n = w.track.nodes[spot.index.to_u64()]
+    let trying = w.asked.throttle > 0.4 || w.asked.brake > 0.4
+    w.stuck = if trying && c.speed() < 1.2 { w.stuck + dt } else { 0.0 }
+    let wrong = w.aid && std.f32.cos(c.yaw - n.heading) < -0.4 && c.forward_speed() > 4.0
+    let off = std.f32.abs(spot.d) > std.f32.max(n.left, n.right) + 5.0 || c.y < n.y - 5.0
+    let over = std.f32.abs(c.roll) > 1.1 || std.f32.abs(c.pitch) > 1.1
+    w.lost = if wrong || off || over { w.lost + dt } else { 0.0 }
+    if w.stuck > 2.2 || w.lost > 1.5 || c.y < 0.3 {
+        w.rescue()
+    }
+}
+
+fn World.race_on(mut w: World) {
+    let along = w.along()
+    if w.gate < GATES && along >= w.gate_s[w.gate] {
+        let k = w.gate
+        w.split[k] = w.race
+        w.delta = if w.best > 0.0 && w.best_split[k] > 0.0 { w.race - w.best_split[k] } else { 0.0 }
+        w.delta_for = 3.0
+        w.gate += 1
+        if w.gate < GATES {
+            w.sound.checkpoint = true
+        } else {
+            w.finish()
+        }
+    }
+}
+
+fn World.finish(mut w: World) {
+    w.state = RACE_DONE
+    w.done_for = 0.0
+    w.sound.finish = true
+    w.buzz.success()
+    w.medal = if w.race <= MEDAL_GOLD { 3 } else if w.race <= MEDAL_SILVER { 2 } else if w.race <= MEDAL_BRONZE { 1 } else { 0 }
+    if w.best == 0.0 || w.race < w.best {
+        w.best = w.race
+        w.best_split = w.split
+        for i in 0..w.now_len * 4 {
+            w.ghost[i] = w.now_run[i]
+        }
+        w.ghost_len = w.now_len
+    }
+}
+
+/// What the wheels throw up and leave behind.
+fn World.leave_traces(mut w: World, dt: f32) {
+    let c = w.car
+    let speed = c.speed()
+    for i in 0..MAX_PUFFS {
+        let p = w.puffs[i]
+        if p.life > 0.0 {
+            p.life -= dt * 1.25
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.z += p.vz * dt
+            p.vx *= 1.0 - 2.0 * dt
+            p.vz *= 1.0 - 2.0 * dt
+            p.size += dt * 1.6
+            w.puffs[i] = p
+        }
+    }
+    w.puff_owed += dt * 22.0
+    let owed = w.puff_owed >= 1.0
+    if owed {
+        w.puff_owed = 0.0
+    }
+    for i in 0..4 {
+        let wheel = c.wheels[i]
+        let down = wheel.load > 50.0
+        let x = c.wheel_x(i)
+        let z = c.wheel_z(i)
+        let y = wheel.ground + 0.03
+        let sliding = down && wheel.slip > 1.1 && speed > 4.0
+        let loose = wheel.surface == SURF_GRAVEL || wheel.surface == SURF_GRASS || wheel.surface == SURF_WET
+        if owed && i >= 2 && down && (sliding || (loose && speed > 7.0)) {
+            let p = Puff { x: x, y: y + 0.2, z: z, vx: c.vx * 0.25 + w.rng.range(-1.2, 1.2), vy: w.rng.range(0.4, 1.8), vz: c.vz * 0.25 + w.rng.range(-1.2, 1.2), life: w.rng.range(0.6, 1.0), size: 0.25, kind: if loose { wheel.surface } else { SURF_TARMAC } }
+            w.puffs[w.puff_at] = p
+            w.puff_at = (w.puff_at + 1) % MAX_PUFFS
+        }
+        if sliding && wheel.surface != SURF_GRASS {
+            if w.trailing[i] {
+                let dx = x - w.last_x[i]
+                let dz = z - w.last_z[i]
+                let far = dx * dx + dz * dz
+                if far > 0.8 {
+                    if far < 16.0 {
+                        w.marks[w.mark_at] = Mark { x: (x + w.last_x[i]) * 0.5, y: (y + w.last_y[i]) * 0.5, z: (z + w.last_z[i]) * 0.5, ax: dx, ay: y - w.last_y[i], az: dz, used: true }
+                        w.mark_at = (w.mark_at + 1) % MAX_MARKS
+                    }
+                    w.last_x[i] = x
+                    w.last_y[i] = y
+                    w.last_z[i] = z
+                }
+            } else {
+                w.trailing[i] = true
+                w.last_x[i] = x
+                w.last_y[i] = y
+                w.last_z[i] = z
+            }
+        } else {
+            w.trailing[i] = false
+        }
+    }
+}
+
+pub fn World.update(mut w: World, inp: simkit.Input) {
+    let dt = simkit.clampf(inp.dt, 0.0, 0.1)
+    w.time += dt
+    w.sound = quiet_sound()
+    w.buzz.tick(dt)
+    let all = pads()
+    let touch = simkit.read_pads(all, inp, w.down)
+    w.down = touch.down
+    w.asked = w.drive.read(inp, dt, w.car.speed())
+    if (touch.pressed & (1 << PAD_VIEW)) != 0 {
+        w.view = (w.view + 1) % 2
+    }
+    if (touch.pressed & (1 << PAD_AID)) != 0 {
+        w.aid = !w.aid
+    }
+    // A tap on Reset puts the car back on the road; holding it starts the stage again.
+    let again = (touch.held & (1 << PAD_AGAIN)) != 0
+    w.held_again = if again { w.held_again + dt } else { 0.0 }
+    if (touch.pressed & (1 << PAD_AGAIN)) != 0 {
+        if w.state == RACE_RUN {
+            w.rescue()
+        } else {
+            w.restart()
+        }
+    } else if w.held_again > 0.8 {
+        w.restart()
+        w.held_again = -100.0
+    }
+    let gas = w.asked.throttle > 0.3
+    let go_again = gas && !w.was_gas
+    w.was_gas = gas
+
+    if w.state == RACE_READY {
+        if gas || w.asked.brake > 0.3 {
+            w.state = RACE_COUNT
+            w.count_left = 3.0
+            w.sound.countdown = true
+        }
+    } else if w.state == RACE_COUNT {
+        let before = w.count_left
+        w.count_left -= dt
+        if w.count_left <= 0.0 {
+            w.state = RACE_RUN
+            w.run_for = 0.0
+            w.sound.go = true
+        } else if std.f32.floor(before) != std.f32.floor(w.count_left) {
+            w.sound.countdown = true
+        }
+    } else if w.state == RACE_DONE {
+        w.done_for += dt
+        if w.done_for > 4.0 && go_again {
+            w.restart()
+        }
+    }
+
+    if w.state == RACE_RUN || w.state == RACE_DONE {
+        w.steps.add(dt)
+        let car = w.car
+        let told = w.controls(car)
+        let tick: u32 = 0
+        while w.steps.next() {
+            w.before = pose_of(car)
+            let g = w.under(car)
+            car.step(told, g)
+            if tick % 2 == 0 {
+                w.collide(mut car)
+                w.node = w.track.locate(car.x, car.z, w.node).index
+            }
+            tick += 1
+        }
+        w.car = car
+        if w.state == RACE_RUN {
+            w.race += dt
+            w.run_for += dt
+            if w.now_len < GHOST_SAMPLES && w.race >= w.now_len.to_f32() * GHOST_EVERY {
+                let at = w.now_len * 4
+                w.now_run[at] = car.x
+                w.now_run[at + 1] = car.y
+                w.now_run[at + 2] = car.z
+                w.now_run[at + 3] = car.yaw
+                w.now_len += 1
+            }
+            w.race_on()
+            w.watch_trouble(dt)
+        }
+        w.leave_traces(dt)
+    }
+    w.delta_for = std.f32.max(w.delta_for - dt, 0.0)
+    w.rescued_for = std.f32.max(w.rescued_for - dt, 0.0)
+    w.feel(inp, dt)
+    w.follow(inp, dt)
+}
+
+/// Sound and vibration from what the car did this frame.
+fn World.feel(mut w: World, inp: simkit.Input, dt: f32) {
+    let c = w.car
+    let moving = w.state == RACE_RUN || w.state == RACE_DONE
+    let slip: f32 = 0.0
+    let wet: f32 = 0.0
+    let locked = false
+    if moving {
+        for i in 0..4 {
+            let wheel = c.wheels[i]
+            if wheel.load > 50.0 && c.speed() > 3.0 {
+                slip = std.f32.max(slip, simkit.clampf((wheel.slip - 0.9) / 1.2, 0.0, 1.0))
+                locked = locked || wheel.slip_ratio < -0.5
+            }
+            if wheel.surface == SURF_WET {
+                wet += 0.25
+            }
+        }
+    }
+    let n = w.track.nodes[w.node.to_u64()]
+    let throttle = if moving { w.asked.throttle * (1.0 - simkit.clampf(c.traction_cut, 0.0, 1.0)) } else { w.asked.throttle }
+    w.sound.rpm = if moving { c.rpm } else { 1100.0 + w.asked.throttle * 4200.0 }
+    w.sound.throttle = if c.shifting > 0.0 { 0.0 } else { throttle }
+    w.sound.speed = c.speed()
+    w.sound.slip = slip
+    w.sound.gravel = if moving { simkit.clampf(c.loose, 0.0, 1.0) } else { 0.0 }
+    w.sound.wet = wet
+    w.sound.shift = c.shifted
+    w.sound.landing = simkit.clampf(c.landing, 0.0, 1.0)
+    w.sound.crash = simkit.clampf(c.crash, 0.0, 1.0)
+    w.sound.tunnel = if n.section == SEC_TUNNEL { 1.0 } else { 0.0 }
+
+    if w.sound.landing > 0.05 || w.sound.crash > 0.1 {
+        w.buzz.thud()
+        w.dip = std.f32.max(w.dip, w.sound.landing)
+        w.shake = std.f32.max(w.shake, w.sound.crash)
+    } else if c.kerb_hit {
+        w.buzz.bump()
+    } else if c.shifted {
+        w.buzz.tap()
+    } else if moving && (locked || (w.sound.gravel > 0.4 && c.speed() > 6.0)) {
+        w.buzz.rumble()
+    }
+    let clear = w.car
+    clear.shifted = false
+    clear.landing = 0.0
+    clear.crash = 0.0
+    clear.kerb_hit = false
+    w.car = clear
+
+    w.mix.key(inp.mute_key)
+    sound_frame(mut w.mix, w.sound, dt)
+}
+
+fn World.follow(mut w: World, inp: simkit.Input, dt: f32) {
+    let c = w.car
+    let want = c.yaw
+    if c.speed() > 5.0 && c.forward_speed() > 0.0 {
+        want = simkit.lerp_angle(c.yaw, std.f32.atan2(c.vx, c.vz), 0.55)
+    }
+    w.cam_yaw = simkit.lerp_angle(w.cam_yaw, want, simkit.clampf(dt * 6.0, 0.0, 1.0))
+    let pull = if inp.calm { 0.0 } else { simkit.clampf(c.accel_long * 0.06, -0.5, 0.75) }
+    w.cam_pull += (pull - w.cam_pull) * simkit.clampf(dt * 5.0, 0.0, 1.0)
+    w.dip = std.f32.max(w.dip - dt * 2.2, 0.0)
+    w.shake = std.f32.max(w.shake - dt * 2.5, 0.0)
+}
+
+/// The car as drawn: between the two newest ticks.
+fn World.shown(w: World) -> Pose {
+    let t = w.steps.blend()
+    let a = w.before
+    let c = w.car
+    Pose { x: simkit.lerpf(a.x, c.x, t), y: simkit.lerpf(a.y, c.y, t), z: simkit.lerpf(a.z, c.z, t), yaw: simkit.lerp_angle(a.yaw, c.yaw, t), pitch: simkit.lerpf(a.pitch, c.pitch, t), roll: simkit.lerpf(a.roll, c.roll, t) }
+}
+
+@derive(Copy)
+struct Axes { left: simkit.V3, up: simkit.V3, ahead: simkit.V3 }
+
+fn axes_of(yaw: f32, pitch: f32, roll: f32) -> Axes {
+    let sy = std.f32.sin(yaw)
+    let cy = std.f32.cos(yaw)
+    let sp = std.f32.sin(pitch)
+    let cp = std.f32.cos(pitch)
+    let ahead = simkit.v3(sy * cp, sp, cy * cp)
+    let flat_left = simkit.v3(cy, 0.0, -sy)
+    let flat_up = simkit.v3(-sy * sp, cp, -cy * sp)
+    let cr = std.f32.cos(roll)
+    let sr = std.f32.sin(roll)
+    Axes { left: flat_left.scale(cr).add(flat_up.scale(sr)), up: flat_up.scale(cr).sub(flat_left.scale(sr)), ahead: ahead }
+}
+
+fn World.camera(w: World, inp: simkit.Input, at: Pose) -> simkit.Camera {
+    let c = w.car
+    let speed = c.speed()
+    let pace = simkit.clampf(speed / 55.0, 0.0, 1.0)
+    let fov: f32 = if inp.calm { 1.08 } else { 1.04 + 0.36 * pace }
+    let rough = if inp.calm { 0.0 } else { pace * pace * 0.035 + simkit.clampf(c.loose, 0.0, 1.0) * simkit.clampf(speed / 25.0, 0.0, 1.0) * 0.035 + w.shake * 0.2 }
+    let jx = std.f32.sin(w.time * 47.0) * std.f32.sin(w.time * 13.0) * rough
+    let jy = std.f32.sin(w.time * 61.0 + 1.3) * std.f32.sin(w.time * 17.0) * rough
+    let dip = if inp.calm { 0.0 } else { w.dip * 0.5 }
+    let pos = simkit.v3(at.x, at.y, at.z)
+    if w.view == 1 {
+        let a = axes_of(at.yaw, at.pitch, at.roll)
+        let eye = pos.add(a.up.scale(1.1 - dip * 0.4 + jy * 0.5)).add(a.ahead.scale(0.25)).add(a.left.scale(jx * 0.5))
+        return simkit.Camera { eye: eye, target: eye.add(a.ahead.scale(20.0)).add(a.up.scale(-1.6)), fov: fov + 0.08 }
+    }
+    let fx = std.f32.sin(w.cam_yaw)
+    let fz = std.f32.cos(w.cam_yaw)
+    let back = 5.7 + w.cam_pull
+    let ex = at.x - fx * back + fz * jx
+    let ez = at.z - fz * back - fx * jx
+    let spot = w.track.locate(ex, ez, w.node)
+    let n = w.track.nodes[spot.index.to_u64()]
+    // Stay inside walls, so a tunnel never fills the screen with its own side.
+    let d = spot.d
+    if n.left_kind == EDGE_WALL {
+        d = std.f32.min(d, n.left - 0.5)
+    }
+    if n.right_kind == EDGE_WALL {
+        d = std.f32.max(d, 0.5 - n.right)
+    }
+    let shift = d - spot.d
+    let x = ex + std.f32.cos(n.heading) * shift
+    let z = ez - std.f32.sin(n.heading) * shift
+    let floor = if std.f32.abs(d) < n.half + 3.0 { n.y + n.grade * spot.s } else { w.track.land(x, z) }
+    let y = std.f32.max(at.y + 1.75 - dip + jy, floor + 0.9)
+    let eye = simkit.v3(x, y, z)
+    let target = simkit.v3(at.x + fx * 4.5, at.y + 0.45 - dip * 0.6 + jy * 0.5, at.z + fz * 4.5)
+    simkit.Camera { eye: eye, target: target, fov: fov }
+}
+
+fn World.tri(w: World, id: u32) -> u64 { w.meshes[id.to_u64()].triangles() }
+
+/// Draw one stage mesh if it is near enough and in view.
+fn World.stage(mut w: World, mut d: simkit.Draw, mut out: [f32], vp: simkit.M4, eye: simkit.V3, i: u64, reach: f32) {
+    let r = w.radius[i]
+    if r <= 0.0 || w.centre[i].sub(eye).len() - r > reach || !simkit.sphere_visible(vp, w.centre[i], r) {
+        return
+    }
+    let id = MESH_STAGE_AT + i.to_u32()
+    d.mesh(mut out, id)
+    w.drawn += w.tri(id)
+}
+
+fn World.draw_wheels(mut w: World, mut d: simkit.Draw, mut out: [f32], at: Pose) {
+    let c = w.car
+    let a = axes_of(at.yaw, at.pitch, at.roll)
+    let pos = simkit.v3(at.x, at.y, at.z)
+    for i in 0..4 {
+        let wheel = c.wheels[i]
+        let mount = pos.add(a.left.scale(side_of(i))).add(a.ahead.scale(axle_of(i)))
+        let y = simkit.clampf(wheel.ground + WHEEL_RADIUS, mount.y - 0.34, mount.y - 0.04)
+        let turn = if i < 2 { c.steer } else { 0.0 }
+        let s = axes_of(at.yaw + turn, at.pitch, at.roll)
+        let ct = std.f32.cos(wheel.turn)
+        let st = std.f32.sin(wheel.turn)
+        let up = s.up.scale(ct).add(s.ahead.scale(st))
+        let ahead = s.ahead.scale(ct).sub(s.up.scale(st))
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_basis(s.left, up, ahead, simkit.v3(mount.x, y, mount.z)))
+        d.mesh(mut out, MESH_WHEEL_AT)
+        w.drawn += w.tri(MESH_WHEEL_AT)
+    }
+}
+
+fn car_matrix(at: Pose) -> simkit.M4 {
+    let a = axes_of(at.yaw, at.pitch, at.roll)
+    simkit.m4_basis(a.left, a.up, a.ahead, simkit.v3(at.x, at.y, at.z))
+}
+
+/// Skid marks, dust and the best run's car: everything that lets light through.
+fn World.see_through(mut w: World, mut d: simkit.Draw, mut out: [f32], eye: simkit.V3) {
+    d.state(mut out, true, false, 1, 0)
+    let up = simkit.v3(0.0, 1.0, 0.0)
+    d.vec4(mut out, simkit.U_TINT, 0.05, 0.05, 0.05, 0.62)
+    for i in 0..MAX_MARKS {
+        let m = w.marks[i]
+        if !m.used || (m.x - eye.x) * (m.x - eye.x) + (m.z - eye.z) * (m.z - eye.z) > 6400.0 {
+            continue
+        }
+        let far = std.f32.max(std.f32.sqrt(m.ax * m.ax + m.az * m.az), 0.01)
+        let side = simkit.v3(m.az / far * 0.2, 0.0, -m.ax / far * 0.2)
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_basis(side, up, simkit.v3(m.ax, m.ay, m.az), simkit.v3(m.x, m.y + 0.01, m.z)))
+        d.mesh(mut out, MESH_MARK_AT)
+        w.drawn += 2
+    }
+    for i in 0..MAX_PUFFS {
+        let p = w.puffs[i]
+        if p.life <= 0.0 {
+            continue
+        }
+        let fade = simkit.clampf(p.life, 0.0, 1.0) * 0.5
+        if p.kind == SURF_GRAVEL {
+            d.vec4(mut out, simkit.U_TINT, 0.66, 0.52, 0.33, fade)
+        } else if p.kind == SURF_GRASS {
+            d.vec4(mut out, simkit.U_TINT, 0.36, 0.34, 0.16, fade)
+        } else if p.kind == SURF_WET {
+            d.vec4(mut out, simkit.U_TINT, 0.75, 0.82, 0.90, fade)
+        } else {
+            d.vec4(mut out, simkit.U_TINT, 0.80, 0.80, 0.82, fade * 0.8)
+        }
+        d.matrix(mut out, simkit.U_MODEL, simkit.m4_basis(simkit.v3(p.size, 0.0, 0.0), simkit.v3(0.0, p.size * 0.8, 0.0), simkit.v3(0.0, 0.0, p.size), simkit.v3(p.x, p.y, p.z)))
+        d.mesh(mut out, MESH_PUFF_AT)
+        w.drawn += w.tri(MESH_PUFF_AT)
+    }
+    if w.state == RACE_RUN && w.ghost_len > 1 {
+        let s = w.race / GHOST_EVERY
+        let i = s.to_u32_sat().to_u64()
+        if i + 1 < w.ghost_len {
+            let t = s - i.to_f32()
+            let a = i * 4
+            let b = a + 4
+            let at = Pose { x: simkit.lerpf(w.ghost[a], w.ghost[b], t), y: simkit.lerpf(w.ghost[a + 1], w.ghost[b + 1], t), z: simkit.lerpf(w.ghost[a + 2], w.ghost[b + 2], t), yaw: simkit.lerp_angle(w.ghost[a + 3], w.ghost[b + 3], t), pitch: 0.0, roll: 0.0 }
+            d.vec4(mut out, simkit.U_TINT, 0.6, 1.4, 2.0, 0.3)
+            d.matrix(mut out, simkit.U_MODEL, car_matrix(at))
+            d.mesh(mut out, MESH_BODY_AT)
+            w.drawn += w.tri(MESH_BODY_AT)
+        }
+    }
+    d.state(mut out, true, true, 0, 1)
+}
+
+pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
+    let l = look()
+    let at = w.shown()
+    let pos = simkit.v3(at.x, at.y, at.z)
+    let cam = w.camera(inp, at)
+    let aspect = simkit.aspect_of(inp)
+    let fovy = simkit.view_fovy(cam.fov, aspect)
+    let vp = simkit.view_proj(cam, fovy, aspect)
+    let body = car_matrix(at)
+    let d = simkit.draw_new()
+    w.drawn = 0
+
+    let light = simkit.shadow_matrix_with(l, pos.add(simkit.flat_ahead(cam).scale(24.0)))
+    simkit.shadow_pass(mut d, mut out, light)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    for i in w.chunks..w.chunks * 2 {
+        if w.centre[i].sub(pos).len() - w.radius[i] < 30.0 {
+            let id = MESH_STAGE_AT + i.to_u32()
+            d.mesh(mut out, id)
+            w.drawn += w.tri(id)
+        }
+    }
+    d.matrix(mut out, simkit.U_MODEL, body)
+    d.mesh(mut out, MESH_BODY_AT)
+    w.draw_wheels(mut d, mut out, at)
+
+    simkit.lit_begin_with(mut d, mut out, l, light, w.harmonics, w.time, 0.0)
+    simkit.scene_pass(mut d, mut out, inp, 0.0)
+    d.matrix(mut out, simkit.U_VP, vp)
+    d.vec3(mut out, simkit.U_CAM, cam.eye)
+    d.matrix(mut out, simkit.U_MODEL, body)
+    d.mesh(mut out, MESH_BODY_AT)
+    w.drawn += w.tri(MESH_BODY_AT)
+    w.draw_wheels(mut d, mut out, at)
+    d.matrix(mut out, simkit.U_MODEL, simkit.m4_identity())
+    for i in 0..w.centre.len() {
+        let reach: f32 = if i < w.chunks { SEE_ROAD } else if i < w.chunks * 2 { SEE_THINGS } else { 1300.0 }
+        w.stage(mut d, mut out, vp, cam.eye, i, reach)
+    }
+    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
+    let lit: f32 = if w.asked.brake > 0.1 || w.asked.handbrake { 3.0 } else { 1.0 }
+    d.vec4(mut out, simkit.U_TINT, lit, lit, lit, 1.0)
+    d.matrix(mut out, simkit.U_MODEL, body)
+    d.mesh(mut out, MESH_LAMPS_AT)
+    w.drawn += w.tri(MESH_LAMPS_AT)
+    simkit.draw_sky_with(mut d, mut out, l, cam, fovy, aspect, w.time, 0.0, MESH_SCREEN_AT)
+    simkit.own_begin(mut d, mut out, simkit.PROG_OWN, l, light, w.harmonics, vp, cam.eye, w.time)
+    w.see_through(mut d, mut out, cam.eye)
+
+    simkit.draw_post_with(mut d, mut out, l, inp.pixels_wide, inp.pixels_high, simkit.smear(w.car.speed(), 0.0, inp.calm), MESH_SCREEN_AT)
+    simkit.hud_begin(mut d, mut out)
+    w.dials(mut d, mut out, inp)
+    simkit.draw_pads(mut d, mut out, inp, pads(), w.down, MESH_DISC_AT)
+    w.drive.draw(mut d, mut out, inp, MESH_DISC_AT)
+    d.end(mut out)
+}
+
+/// Rev lights, the arrow for the next bend and the start lamps.
+fn World.dials(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    let size = simkit.clampf(std.f32.min(inp.width, inp.height) / 400.0, 0.75, 1.6)
+    let mid = inp.width * 0.5
+    let tall = inp.height > inp.width
+    let top = if tall { inp.height * 0.2 } else { 22.0 * size }
+    // Rev lights.
+    let revs = simkit.clampf((w.sound.rpm - 2500.0) / 4900.0, 0.0, 1.0) * 10.0
+    for i in 0..10 {
+        let lit = revs > i.to_f32()
+        if !lit {
+            d.vec4(mut out, simkit.U_TINT, 0.06, 0.07, 0.09, 0.5)
+        } else if i < 5 {
+            d.vec4(mut out, simkit.U_TINT, 0.25, 0.95, 0.35, 0.95)
+        } else if i < 8 {
+            d.vec4(mut out, simkit.U_TINT, 1.0, 0.82, 0.12, 0.95)
+        } else {
+            d.vec4(mut out, simkit.U_TINT, 1.0, 0.2, 0.12, 0.95)
+        }
+        simkit.mark(mut d, mut out, inp, MESH_DISC_AT, mid + (i.to_f32() - 4.5) * 13.0 * size, top, 5.5 * size, 0.0)
+    }
+    if w.state == RACE_COUNT || (w.state == RACE_RUN && w.run_for < 0.9) {
+        let on = if w.state == RACE_RUN { 3.0 } else { 4.0 - std.f32.ceil(w.count_left) }
+        for i in 0..3 {
+            if w.state == RACE_RUN {
+                d.vec4(mut out, simkit.U_TINT, 0.2, 1.0, 0.3, 0.95)
+            } else if i.to_f32() < on {
+                d.vec4(mut out, simkit.U_TINT, 1.0, 0.18, 0.1, 0.95)
+            } else {
+                d.vec4(mut out, simkit.U_TINT, 0.08, 0.08, 0.1, 0.6)
+            }
+            simkit.mark(mut d, mut out, inp, MESH_DISC_AT, mid + (i.to_f32() - 1.0) * 66.0 * size, inp.height * 0.34, 28.0 * size, 0.0)
+        }
+        return
+    }
+    if w.state != RACE_RUN {
+        return
+    }
+    let note = w.track.note(w.node, 40.0 + w.car.speed() * 3.0)
+    let y = top + 46.0 * size
+    if note.jump {
+        d.vec4(mut out, simkit.U_TINT, 0.3, 0.75, 1.0, 0.95)
+        simkit.mark(mut d, mut out, inp, MESH_ARROW_AT, mid, y - 9.0 * size, 24.0 * size, 0.0)
+        simkit.mark(mut d, mut out, inp, MESH_ARROW_AT, mid, y + 11.0 * size, 24.0 * size, 0.0)
+    } else if note.severity > 0 {
+        // 1 is a hairpin and 5 is barely a bend: the tighter, the redder and further round.
+        if note.severity <= 2 {
+            d.vec4(mut out, simkit.U_TINT, 1.0, 0.22, 0.1, 0.95)
+        } else if note.severity <= 3 {
+            d.vec4(mut out, simkit.U_TINT, 1.0, 0.62, 0.08, 0.95)
+        } else {
+            d.vec4(mut out, simkit.U_TINT, 0.95, 0.92, 0.3, 0.95)
+        }
+        let round = (6 - std.num.min(note.severity, 5)).to_f32() * 0.48
+        simkit.mark(mut d, mut out, inp, MESH_ARROW_AT, mid, y, 30.0 * size, note.side * -round)
+    }
+}
+
+fn clock_text(t: f32) -> str {
+    let tenths = (t * 10.0).to_u32_sat()
+    let mins = tenths / 600
+    let secs = tenths / 10 % 60
+    let pad = if secs < 10 { "0" } else { "" }
+    "$mins:$pad$secs.${tenths % 10}"
+}
+
+pub fn World.hud(w: World, touch: bool) -> str {
+    if w.state == RACE_READY {
+        let best = if w.best > 0.0 { "Best ${clock_text(w.best)}" } else { "Coast stage" }
+        let how = if touch { "Press GO" } else { "Press Up" }
+        return "$how\n$best"
+    }
+    if w.state == RACE_COUNT {
+        return "Ready\n "
+    }
+    if w.state == RACE_DONE {
+        let medal = if w.medal == 3 { "GOLD" } else if w.medal == 2 { "SILVER" } else if w.medal == 1 { "BRONZE" } else { "FINISH" }
+        return "$medal ${clock_text(w.race)}\nBest ${clock_text(w.best)} · Reset to race"
+    }
+    let kmh = (w.car.speed() * 3.6).to_u32_sat()
+    let gear = if w.car.gear < 0 { "R" } else { "${w.car.gear}" }
+    let line = "${clock_text(w.race)}  ${w.gate - 1}/${GATES - 1}"
+    if w.delta_for > 0.0 && w.delta != 0.0 {
+        let sign = if w.delta < 0.0 { "-" } else { "+" }
+        let off = (std.f32.abs(w.delta) * 10.0).to_u32_sat()
+        line.push("  $sign${off / 10}.${off % 10}")
+    }
+    let aid = if w.aid { "" } else { "  no help" }
+    "$kmh km/h  $gear\n$line$aid"
+}
+
+/// The best time in hundredths of a second, the one number the host keeps.
+pub fn World.progress(w: World) -> u32 { (w.best * 100.0).to_u32_sat() }
+
+pub fn World.restore(mut w: World, saved: u32) {
+    if saved >= 3000 && saved <= 200000 {
+        w.best = saved.to_f32() / 100.0
+    }
+}

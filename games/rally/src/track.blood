@@ -9,12 +9,12 @@ pub const CELL: f32 = 7.0
 /// How far from the road the country is built.
 pub const REACH: f32 = 52.0
 
-pub const COAST: u32 = 0
-pub const VILLAGE: u32 = 1
-pub const HILL: u32 = 2
-pub const FOREST: u32 = 3
-pub const TUNNEL: u32 = 4
-pub const BRIDGE: u32 = 5
+pub const SEC_COAST: u32 = 0
+pub const SEC_VILLAGE: u32 = 1
+pub const SEC_HILL: u32 = 2
+pub const SEC_FOREST: u32 = 3
+pub const SEC_TUNNEL: u32 = 4
+pub const SEC_BRIDGE: u32 = 5
 
 pub const EDGE_OPEN: u32 = 0
 pub const EDGE_RAIL: u32 = 1
@@ -46,7 +46,13 @@ pub struct Post {
     r: f32
 }
 
+/// The far country is drawn on a grid this many fine cells wide.
+pub const BIG: u32 = 6
+
 pub struct Track {
+    coarse: Vec<f32>
+    big_wide: u32
+    big_deep: u32
     nodes: Vec<Node>
     grid: Vec<f32>
     /// Nearest road node to each grid point, or the node count where there is none.
@@ -74,55 +80,55 @@ fn piece(length: f32, turn: f32, grade: f32, surface: u32, section: u32) -> Piec
 fn pieces() -> Vec<Piece> {
     let p: Vec<Piece> = []
     // The harbour front and the first sweepers.
-    p.push(piece(240.0, 0.0, 0.0, TARMAC, COAST))
-    p.push(piece(110.0, 42.0, 0.02, TARMAC, COAST))
-    p.push(piece(90.0, 0.0, 0.035, TARMAC, COAST))
-    p.push(piece(100.0, -58.0, 0.01, TARMAC, COAST))
-    p.push(piece(90.0, 46.0, -0.01, TARMAC, COAST))
-    p.push(piece(140.0, -30.0, 0.0, TARMAC, COAST))
+    p.push(piece(240.0, 0.0, 0.0, SURF_TARMAC, SEC_COAST))
+    p.push(piece(110.0, 42.0, 0.02, SURF_TARMAC, SEC_COAST))
+    p.push(piece(90.0, 0.0, 0.035, SURF_TARMAC, SEC_COAST))
+    p.push(piece(100.0, -58.0, 0.01, SURF_TARMAC, SEC_COAST))
+    p.push(piece(90.0, 46.0, -0.01, SURF_TARMAC, SEC_COAST))
+    p.push(piece(140.0, -30.0, 0.0, SURF_TARMAC, SEC_COAST))
     // The village.
-    p.push(piece(90.0, 0.0, 0.01, TARMAC, VILLAGE))
-    p.push(piece(60.0, 38.0, 0.02, TARMAC, VILLAGE))
-    p.push(piece(80.0, -44.0, 0.03, TARMAC, VILLAGE))
-    p.push(piece(70.0, 0.0, 0.04, TARMAC, VILLAGE))
+    p.push(piece(90.0, 0.0, 0.01, SURF_TARMAC, SEC_VILLAGE))
+    p.push(piece(60.0, 38.0, 0.02, SURF_TARMAC, SEC_VILLAGE))
+    p.push(piece(80.0, -44.0, 0.03, SURF_TARMAC, SEC_VILLAGE))
+    p.push(piece(70.0, 0.0, 0.04, SURF_TARMAC, SEC_VILLAGE))
     // Up the headland by two hairpins.
-    p.push(piece(60.0, 25.0, 0.07, TARMAC, HILL))
-    p.push(piece(64.0, 158.0, 0.07, TARMAC, HILL))
-    p.push(piece(120.0, 0.0, 0.075, TARMAC, HILL))
-    p.push(piece(64.0, -178.0, 0.07, TARMAC, HILL))
-    p.push(piece(130.0, -12.0, 0.05, TARMAC, HILL))
+    p.push(piece(60.0, 25.0, 0.07, SURF_TARMAC, SEC_HILL))
+    p.push(piece(64.0, 158.0, 0.07, SURF_TARMAC, SEC_HILL))
+    p.push(piece(120.0, 0.0, 0.075, SURF_TARMAC, SEC_HILL))
+    p.push(piece(64.0, -178.0, 0.07, SURF_TARMAC, SEC_HILL))
+    p.push(piece(130.0, -12.0, 0.05, SURF_TARMAC, SEC_HILL))
     // The forest, and the gravel through it.
-    p.push(piece(120.0, -55.0, 0.02, TARMAC, FOREST))
-    p.push(piece(90.0, 30.0, 0.0, TARMAC, FOREST))
-    p.push(piece(150.0, 0.0, -0.01, GRAVEL, FOREST))
-    p.push(piece(80.0, 60.0, 0.0, GRAVEL, FOREST))
-    p.push(piece(70.0, -45.0, 0.01, GRAVEL, FOREST))
-    p.push(piece(70.0, -48.0, -0.02, GRAVEL, FOREST))
-    p.push(piece(90.0, 70.0, -0.01, GRAVEL, FOREST))
-    p.push(piece(130.0, 0.0, 0.015, GRAVEL, FOREST))
+    p.push(piece(120.0, -55.0, 0.02, SURF_TARMAC, SEC_FOREST))
+    p.push(piece(90.0, 30.0, 0.0, SURF_TARMAC, SEC_FOREST))
+    p.push(piece(150.0, 0.0, -0.01, SURF_GRAVEL, SEC_FOREST))
+    p.push(piece(80.0, 60.0, 0.0, SURF_GRAVEL, SEC_FOREST))
+    p.push(piece(70.0, -45.0, 0.01, SURF_GRAVEL, SEC_FOREST))
+    p.push(piece(70.0, -48.0, -0.02, SURF_GRAVEL, SEC_FOREST))
+    p.push(piece(90.0, 70.0, -0.01, SURF_GRAVEL, SEC_FOREST))
+    p.push(piece(130.0, 0.0, 0.015, SURF_GRAVEL, SEC_FOREST))
     // The jump.
-    p.push(piece(55.0, 0.0, 0.085, GRAVEL, HILL))
-    p.push(piece(55.0, 0.0, -0.1, GRAVEL, HILL))
-    p.push(piece(70.0, 0.0, -0.03, GRAVEL, HILL))
-    p.push(piece(100.0, -65.0, -0.01, GRAVEL, HILL))
+    p.push(piece(55.0, 0.0, 0.085, SURF_GRAVEL, SEC_HILL))
+    p.push(piece(55.0, 0.0, -0.1, SURF_GRAVEL, SEC_HILL))
+    p.push(piece(70.0, 0.0, -0.03, SURF_GRAVEL, SEC_HILL))
+    p.push(piece(100.0, -65.0, -0.01, SURF_GRAVEL, SEC_HILL))
     // Through the rock and over the gorge.
-    p.push(piece(90.0, 20.0, 0.0, TARMAC, HILL))
-    p.push(piece(170.0, 24.0, -0.01, TARMAC, TUNNEL))
-    p.push(piece(80.0, 0.0, -0.01, TARMAC, COAST))
-    p.push(piece(130.0, 0.0, 0.0, TARMAC, BRIDGE))
+    p.push(piece(90.0, 20.0, 0.0, SURF_TARMAC, SEC_HILL))
+    p.push(piece(170.0, 24.0, -0.01, SURF_TARMAC, SEC_TUNNEL))
+    p.push(piece(80.0, 0.0, -0.01, SURF_TARMAC, SEC_COAST))
+    p.push(piece(130.0, 0.0, 0.0, SURF_TARMAC, SEC_BRIDGE))
     // Down to the bay.
-    p.push(piece(110.0, -70.0, -0.05, TARMAC, COAST))
-    p.push(piece(100.0, 55.0, -0.055, TARMAC, COAST))
-    p.push(piece(90.0, -40.0, -0.05, TARMAC, COAST))
-    p.push(piece(60.0, 0.0, -0.06, TARMAC, HILL))
-    p.push(piece(58.0, -165.0, -0.06, TARMAC, HILL))
-    p.push(piece(100.0, 0.0, -0.065, TARMAC, HILL))
-    p.push(piece(58.0, 165.0, -0.05, TARMAC, HILL))
-    p.push(piece(120.0, 25.0, -0.02, TARMAC, COAST))
-    p.push(piece(100.0, -35.0, 0.0, TARMAC, COAST))
-    p.push(piece(260.0, 0.0, 0.0, TARMAC, COAST))
+    p.push(piece(110.0, -70.0, -0.05, SURF_TARMAC, SEC_COAST))
+    p.push(piece(100.0, 55.0, -0.055, SURF_TARMAC, SEC_COAST))
+    p.push(piece(90.0, -40.0, -0.05, SURF_TARMAC, SEC_COAST))
+    p.push(piece(60.0, 0.0, -0.06, SURF_TARMAC, SEC_HILL))
+    p.push(piece(58.0, -165.0, -0.06, SURF_TARMAC, SEC_HILL))
+    p.push(piece(100.0, 0.0, -0.065, SURF_TARMAC, SEC_HILL))
+    p.push(piece(58.0, 165.0, -0.05, SURF_TARMAC, SEC_HILL))
+    p.push(piece(120.0, 25.0, -0.02, SURF_TARMAC, SEC_COAST))
+    p.push(piece(100.0, -35.0, 0.0, SURF_TARMAC, SEC_COAST))
+    p.push(piece(260.0, 0.0, 0.0, SURF_TARMAC, SEC_COAST))
     // Room to stop beyond the line.
-    p.push(piece(160.0, 0.0, 0.0, TARMAC, COAST))
+    p.push(piece(160.0, 0.0, 0.0, SURF_TARMAC, SEC_COAST))
     p
 }
 
@@ -147,22 +153,22 @@ fn softened(v: Vec<f32>, reach: u64) -> Vec<f32> {
 }
 
 fn half_width(surface: u32, section: u32) -> f32 {
-    if section == TUNNEL || section == BRIDGE { return 4.2 }
-    if section == VILLAGE { return 3.9 }
-    if surface == GRAVEL { return 3.9 }
+    if section == SEC_TUNNEL || section == SEC_BRIDGE { return 4.2 }
+    if section == SEC_VILLAGE { return 3.9 }
+    if surface == SURF_GRAVEL { return 3.9 }
     4.4
 }
 
 /// (kind, distance from the centre) of the barrier on one side. `side` is +1 left.
 fn edge_for(n: Node, side: f32) -> (u32, f32) {
     let half = n.half
-    if n.section == TUNNEL { return (EDGE_WALL, half + 0.7) }
-    if n.section == BRIDGE { return (EDGE_WALL, half + 0.6) }
-    if n.section == VILLAGE { return (EDGE_WALL, half + 1.7) }
+    if n.section == SEC_TUNNEL { return (EDGE_WALL, half + 0.7) }
+    if n.section == SEC_BRIDGE { return (EDGE_WALL, half + 0.6) }
+    if n.section == SEC_VILLAGE { return (EDGE_WALL, half + 1.7) }
     let outside = n.curve * side < -0.012
     if outside && std.f32.abs(n.curve) > 0.025 { return (EDGE_RAIL, half + 1.9) }
-    if n.section == COAST && side < 0.0 { return (EDGE_RAIL, half + 1.5) }
-    if n.section == HILL { return (EDGE_OPEN, half + 5.0) }
+    if n.section == SEC_COAST && side < 0.0 { return (EDGE_RAIL, half + 1.5) }
+    if n.section == SEC_HILL { return (EDGE_OPEN, half + 5.0) }
     (EDGE_OPEN, half + 7.5)
 }
 
@@ -220,26 +226,55 @@ fn road() -> Vec<Node> {
 fn country(n: Node, d: f32) -> f32 {
     let out = std.f32.max(std.f32.abs(d) - n.half - 5.0, 0.0)
     let level = n.y - 0.35
-    if n.section == BRIDGE {
+    if n.section == SEC_BRIDGE {
         return -2.5
     }
-    if n.section == VILLAGE {
+    if n.section == SEC_VILLAGE {
         return level
     }
-    if n.section == TUNNEL {
+    if n.section == SEC_TUNNEL {
         return level + std.f32.min(std.f32.max(std.f32.abs(d) - n.half - 6.0, 0.0) * 1.6, 11.0)
     }
-    if n.section == COAST {
+    if n.section == SEC_COAST {
         // The sea lies to the right.
         if d < 0.0 {
             return std.f32.max(level - out * 0.75, -2.5)
         }
         return level + std.f32.min(out * 0.4, 12.0)
     }
-    if n.section == FOREST {
+    if n.section == SEC_FOREST {
         return level + std.f32.min(out * 0.1, 3.0)
     }
     level + std.f32.min(out * 0.2, 5.0) * (if d > 0.0 { 1.0 } else { -1.0 })
+}
+
+/// Height of the far country at a point: inland it climbs, beside the coast road
+/// it falls to the sea, and under the road it stays well out of the way.
+fn far_height(nodes: Vec<Node>, x: f32, z: f32) -> f32 {
+    let nearest: f32 = 100000000.0
+    let at: u64 = 0
+    let low: f32 = 1000.0
+    for k in 0..nodes.len() / 8 {
+        let n = nodes[k * 8]
+        let d2 = (x - n.x) * (x - n.x) + (z - n.z) * (z - n.z)
+        if d2 < nearest {
+            nearest = d2
+            at = k * 8
+        }
+        if d2 < 75.0 * 75.0 {
+            low = std.f32.min(low, n.y)
+        }
+    }
+    if low < 999.0 {
+        return std.f32.max(low - 11.0, -3.0)
+    }
+    let n = nodes[at]
+    let d = std.f32.sqrt(nearest)
+    let side = (x - n.x) * std.f32.cos(n.heading) - (z - n.z) * std.f32.sin(n.heading)
+    if d > 380.0 || (side < 0.0 && (n.section == SEC_COAST || n.section == SEC_BRIDGE || d > 170.0)) {
+        return -3.0
+    }
+    n.y * 0.75 + std.f32.min((d - 60.0) * 0.07, 16.0) * (1.0 - std.f32.max(d - 260.0, 0.0) / 120.0) - std.f32.max(d - 260.0, 0.0) * n.y / 160.0
 }
 
 pub fn track_new() -> Track {
@@ -305,11 +340,36 @@ pub fn track_new() -> Track {
             }
         }
     }
-    let grid: Vec<f32> = []
-    for i in 0..sum.len() {
-        grid.push(if weight[i] > 0.0 { std.f32.min(sum[i] / weight[i], ceiling[i]) } else { -2.5 })
+    let big_wide = wide / BIG + 2
+    let big_deep = deep / BIG + 2
+    let step = CELL * BIG.to_f32()
+    let coarse: Vec<f32> = []
+    for gz in 0..big_deep {
+        for gx in 0..big_wide {
+            coarse.push(far_height(nodes, x0 + gx.to_f32() * step, z0 + gz.to_f32() * step))
+        }
     }
-    let t = Track { nodes: nodes, grid: grid, near: near, x0: x0, z0: z0, wide: wide, deep: deep, posts: [] }
+    let grid: Vec<f32> = []
+    for gz in 0..deep {
+        for gx in 0..wide {
+            let i = (gz * wide + gx).to_u64()
+            if weight[i] > 0.0 {
+                grid.push(std.f32.min(sum[i] / weight[i], ceiling[i]))
+                continue
+            }
+            // Beyond the road's reach the fine ground lies on the far country.
+            let bx = gx / BIG
+            let bz = gz / BIG
+            let u = (gx - bx * BIG).to_f32() / BIG.to_f32()
+            let v = (gz - bz * BIG).to_f32() / BIG.to_f32()
+            let at = (bz * big_wide + bx).to_u64()
+            let w = big_wide.to_u64()
+            let low = simkit.lerpf(coarse[at], coarse[at + 1], u)
+            let high = simkit.lerpf(coarse[at + w], coarse[at + w + 1], u)
+            grid.push(simkit.lerpf(low, high, v))
+        }
+    }
+    let t = Track { coarse: move coarse, big_wide: big_wide, big_deep: big_deep, nodes: nodes, grid: grid, near: near, x0: x0, z0: z0, wide: wide, deep: deep, posts: [] }
     t.plant()
     t
 }
@@ -319,13 +379,13 @@ fn Track.plant(mut t: Track) {
     let rng = simkit.rng_seed(1907)
     for i in 12..t.nodes.len() - 4 {
         let n = t.nodes[i]
-        let every: u64 = if n.section == FOREST { 3 } else if n.section == HILL { 11 } else if n.section == COAST { 23 } else { 0 }
+        let every: u64 = if n.section == SEC_FOREST { 3 } else if n.section == SEC_HILL { 11 } else if n.section == SEC_COAST { 23 } else { 0 }
         if every == 0 || i % every != 0 {
             continue
         }
         for s in 0..2 {
             let side: f32 = if s == 0 { 1.0 } else { -1.0 }
-            if n.section == COAST && side < 0.0 {
+            if n.section == SEC_COAST && side < 0.0 {
                 continue
             }
             let edge = if side > 0.0 { n.left } else { n.right }
@@ -435,7 +495,7 @@ pub fn Track.land(t: Track, x: f32, z: f32) -> f32 {
 }
 
 /// A kerb is laid along the edges of the tighter tarmac bends.
-pub fn has_kerb(n: Node) -> bool { std.f32.abs(n.curve) > 0.017 && n.surface == TARMAC && (n.section == COAST || n.section == HILL || n.section == FOREST) }
+pub fn has_kerb(n: Node) -> bool { std.f32.abs(n.curve) > 0.017 && n.surface == SURF_TARMAC && (n.section == SEC_COAST || n.section == SEC_HILL || n.section == SEC_FOREST) }
 
 /// The ground under a point of the map. `wet` turns tarmac into wet tarmac.
 pub fn Track.ground(t: Track, x: f32, z: f32, hint: u32, wet: bool) -> Ground {
@@ -445,19 +505,19 @@ pub fn Track.ground(t: Track, x: f32, z: f32, hint: u32, wet: bool) -> Ground {
     let along = n.y + n.grade * spot.s
     let gx = n.grade * std.f32.sin(n.heading)
     let gz = n.grade * std.f32.cos(n.heading)
-    let sealed = if wet { WET } else { TARMAC }
-    let top = if n.surface == GRAVEL { GRAVEL } else { sealed }
+    let sealed = if wet { SURF_WET } else { SURF_TARMAC }
+    let top = if n.surface == SURF_GRAVEL { SURF_GRAVEL } else { sealed }
     if has_kerb(n) && off > n.half - 0.35 && off < n.half + 0.55 {
         let ridge = 0.035 + 0.014 * std.f32.sin((spot.index.to_f32() * SPACING + spot.s) * 7.0)
-        return Ground { height: along + ridge, gx: gx, gz: gz, surface: KERB }
+        return Ground { height: along + ridge, gx: gx, gz: gz, surface: SURF_KERB }
     }
     if off <= n.half {
         return Ground { height: along, gx: gx, gz: gz, surface: top }
     }
     // A metre or two of loose shoulder, then the grass.
-    let loose = if n.section == VILLAGE || n.section == TUNNEL || n.section == BRIDGE { top } else if off < n.half + 1.1 { GRAVEL } else { GRASS }
+    let loose = if n.section == SEC_VILLAGE || n.section == SEC_TUNNEL || n.section == SEC_BRIDGE { top } else if off < n.half + 1.1 { SURF_GRAVEL } else { SURF_GRASS }
     let flat_to = n.half + 2.5
-    if off <= flat_to || n.section == BRIDGE || n.section == TUNNEL {
+    if off <= flat_to || n.section == SEC_BRIDGE || n.section == SEC_TUNNEL {
         return Ground { height: along, gx: gx, gz: gz, surface: loose }
     }
     let share = simkit.clampf((off - flat_to) / 3.0, 0.0, 1.0)

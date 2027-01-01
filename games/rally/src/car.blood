@@ -40,11 +40,11 @@ const BRAKE_REAR: f32 = 900.0
 const HANDBRAKE: f32 = 1900.0
 const RPM_PER_RAD: f32 = 9.5493
 
-pub const TARMAC: u32 = 0
-pub const GRAVEL: u32 = 1
-pub const GRASS: u32 = 2
-pub const WET: u32 = 3
-pub const KERB: u32 = 4
+pub const SURF_TARMAC: u32 = 0
+pub const SURF_GRAVEL: u32 = 1
+pub const SURF_GRASS: u32 = 2
+pub const SURF_WET: u32 = 3
+pub const SURF_KERB: u32 = 4
 
 /// How a surface treats a tyre. `angle` and `ratio` are the slip at peak grip,
 /// `shape` sets how much is lost beyond it (more is a bigger fall-off).
@@ -59,16 +59,16 @@ pub struct Surface {
 }
 
 pub fn surface_of(id: u32) -> Surface {
-    if id == GRAVEL {
+    if id == SURF_GRAVEL {
         return Surface { grip: 0.8, angle: 0.25, ratio: 0.2, shape: 1.2, rough: 0.009, drag: 0.03 }
     }
-    if id == GRASS {
+    if id == SURF_GRASS {
         return Surface { grip: 0.55, angle: 0.21, ratio: 0.17, shape: 1.3, rough: 0.018, drag: 0.08 }
     }
-    if id == WET {
+    if id == SURF_WET {
         return Surface { grip: 0.82, angle: 0.12, ratio: 0.09, shape: 1.5, rough: 0.001, drag: 0.016 }
     }
-    if id == KERB {
+    if id == SURF_KERB {
         return Surface { grip: 0.95, angle: 0.14, ratio: 0.11, shape: 1.4, rough: 0.012, drag: 0.016 }
     }
     Surface { grip: 1.14, angle: 0.13, ratio: 0.1, shape: 1.45, rough: 0.0012, drag: 0.014 }
@@ -428,10 +428,10 @@ pub fn Car.step(mut c: Car, d: Drive, ground: [Ground; 4]) {
         slope_x -= load * ground[i].gx
         slope_z -= load * ground[i].gz
         drag_roll += s.drag * load
-        if ground[i].surface == GRAVEL || ground[i].surface == GRASS {
+        if ground[i].surface == SURF_GRAVEL || ground[i].surface == SURF_GRASS {
             loose += 0.25
         }
-        if ground[i].surface == KERB && w.surface != KERB && c.speed() > 5.0 {
+        if ground[i].surface == SURF_KERB && w.surface != SURF_KERB && c.speed() > 5.0 {
             kerbed = true
         }
 

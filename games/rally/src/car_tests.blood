@@ -1,6 +1,6 @@
 namespace rally
 
-fn level(surface: u32) -> [Ground; 4] {
+fn ground_of(surface: u32) -> [Ground; 4] {
     let g: [Ground; 4] = [flat(0.0, surface), flat(0.0, surface), flat(0.0, surface), flat(0.0, surface)]
     g
 }
@@ -18,7 +18,7 @@ fn pedals(throttle: f32, brake: f32, steer: f32) -> Drive {
 /// Seconds from rest to `to` m/s with the throttle flat.
 fn dash(surface: u32, to: f32) -> f32 {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(surface)
+    let g = ground_of(surface)
     let t: f32 = 0.0
     while c.speed() < to && t < 40.0 {
         c.step(pedals(1.0, 0.0, 0.0), g)
@@ -29,7 +29,7 @@ fn dash(surface: u32, to: f32) -> f32 {
 
 fn stopping(surface: u32, from: f32, abs: bool) -> f32 {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(surface)
+    let g = ground_of(surface)
     while c.speed() < from + 0.5 {
         c.step(pedals(1.0, 0.0, 0.0), g)
     }
@@ -47,7 +47,7 @@ fn stopping(surface: u32, from: f32, abs: bool) -> f32 {
 
 /// Highest steady sideways pull found while circling at rising speed.
 fn side_pull(surface: u32) -> f32 {
-    let g = level(surface)
+    let g = ground_of(surface)
     let best: f32 = 0.0
     for k in 0..8 {
         let c = car_at(0.0, 0.0, 0.0, 0.0)
@@ -68,7 +68,7 @@ fn side_pull(surface: u32) -> f32 {
 
 test "a settled car stays still, level and on its springs" {
     let c = car_at(3.0, 0.0, 4.0, 0.7)
-    run(mut c, coast(), level(TARMAC), 10.0)
+    run(mut c, coast(), ground_of(SURF_TARMAC), 10.0)
     assert(std.f32.abs(c.x - 3.0) < 0.001 && std.f32.abs(c.z - 4.0) < 0.001)
     assert(std.f32.abs(c.y - CG_HEIGHT) < 0.005)
     assert(std.f32.abs(c.pitch) < 0.003 && std.f32.abs(c.roll) < 0.001)
@@ -80,7 +80,7 @@ test "a settled car stays still, level and on its springs" {
 test "a car dropped on its springs settles without bouncing higher" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
     c.y += 0.3
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     let top: f32 = 0.0
     for i in 0..1200 {
         c.step(coast(), g)
@@ -92,32 +92,32 @@ test "a car dropped on its springs settles without bouncing higher" {
 }
 
 test "nought to a hundred is rally car quick, and slower on loose ground" {
-    let tarmac = dash(TARMAC, 27.78)
-    let gravel = dash(GRAVEL, 27.78)
+    let tarmac = dash(SURF_TARMAC, 27.78)
+    let gravel = dash(SURF_GRAVEL, 27.78)
     assert(tarmac > 3.6 && tarmac < 5.8)
     assert(gravel > tarmac + 0.3 && gravel < 9.0)
 }
 
 test "a hundred to rest takes a believable distance on each surface" {
-    let tarmac = stopping(TARMAC, 27.78, true)
-    let wet = stopping(WET, 27.78, true)
-    let gravel = stopping(GRAVEL, 27.78, true)
+    let tarmac = stopping(SURF_TARMAC, 27.78, true)
+    let wet = stopping(SURF_WET, 27.78, true)
+    let gravel = stopping(SURF_GRAVEL, 27.78, true)
     assert(tarmac > 30.0 && tarmac < 44.0)
     assert(wet > tarmac + 5.0)
     assert(gravel > tarmac + 8.0 && gravel < 70.0)
-    assert(stopping(TARMAC, 27.78, false) > tarmac - 1.0)
+    assert(stopping(SURF_TARMAC, 27.78, false) > tarmac - 1.0)
 }
 
 test "it corners at about one g on tarmac and much less on grass" {
-    let tarmac = side_pull(TARMAC)
+    let tarmac = side_pull(SURF_TARMAC)
     assert(tarmac > 0.9 && tarmac < 1.3)
-    assert(side_pull(GRASS) < 0.7)
-    assert(side_pull(GRAVEL) < tarmac - 0.15)
+    assert(side_pull(SURF_GRASS) < 0.7)
+    assert(side_pull(SURF_GRAVEL) < tarmac - 0.15)
 }
 
 test "top speed is between two hundred and two hundred and forty" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    run(mut c, pedals(1.0, 0.0, 0.0), level(TARMAC), 60.0)
+    run(mut c, pedals(1.0, 0.0, 0.0), ground_of(SURF_TARMAC), 60.0)
     assert(c.speed() > 55.0 && c.speed() < 67.0)
     assert(c.gear == GEARS)
     assert(c.rpm <= LIMIT_RPM + 150.0)
@@ -125,7 +125,7 @@ test "top speed is between two hundred and two hundred and forty" {
 
 test "lifting off slows the car and changes down" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     run(mut c, pedals(1.0, 0.0, 0.0), g, 10.0)
     let fast = c.speed()
     let high = c.gear
@@ -136,7 +136,7 @@ test "lifting off slows the car and changes down" {
 
 test "coasting never gains speed" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     run(mut c, pedals(1.0, 0.0, 0.0), g, 6.0)
     c.vy = 0.0
     let last = c.speed()
@@ -152,7 +152,7 @@ test "coasting never gains speed" {
 
 test "the handbrake swings the tail and the car recovers" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     run(mut c, pedals(1.0, 0.0, 0.0), g, 3.0)
     let pull = pedals(0.0, 0.0, 1.0)
     pull.handbrake = true
@@ -170,7 +170,7 @@ test "the handbrake swings the tail and the car recovers" {
 test "a spin comes to an end with or without the helpers" {
     for helped in 0..2 {
         let c = car_at(0.0, 0.0, 0.0, 0.0)
-        let g = level(TARMAC)
+        let g = ground_of(SURF_TARMAC)
         run(mut c, pedals(1.0, 0.0, 0.0), g, 4.0)
         c.yaw_rate = 4.0
         let d = coast()
@@ -184,7 +184,7 @@ test "a spin comes to an end with or without the helpers" {
 
 test "braking pitches the nose down and cornering rolls outward" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     run(mut c, pedals(1.0, 0.0, 0.0), g, 0.8)
     assert(c.pitch > 0.008)
     assert(c.wheels[2].load > c.wheels[0].load)
@@ -199,8 +199,8 @@ test "braking pitches the nose down and cornering rolls outward" {
 
 test "a crest at speed lifts the car and it lands" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    run(mut c, pedals(1.0, 0.0, 0.0), level(TARMAC), 7.0)
-    let g = level(TARMAC)
+    run(mut c, pedals(1.0, 0.0, 0.0), ground_of(SURF_TARMAC), 7.0)
+    let g = ground_of(SURF_TARMAC)
     // The road falls away by a metre and a half.
     for i in 0..4 {
         g[i].height = -1.5
@@ -218,7 +218,7 @@ test "a crest at speed lifts the car and it lands" {
 test "gravity pulls a coasting car down a slope" {
     let c = car_at(0.0, 0.0, 0.0, 0.0)
     for _ in 0..720 {
-        let g = level(TARMAC)
+        let g = ground_of(SURF_TARMAC)
         for i in 0..4 {
             g[i].height = c.wheel_z(i) * -0.08
             g[i].gz = -0.08
@@ -231,7 +231,7 @@ test "gravity pulls a coasting car down a slope" {
 test "any input, however silly, gives finite numbers" {
     let rng = simkit.rng_seed(5)
     let c = car_at(0.0, 0.0, 0.0, 0.0)
-    let g = level(TARMAC)
+    let g = ground_of(SURF_TARMAC)
     let d = coast()
     for i in 0..60000 {
         if i % 60 == 0 {

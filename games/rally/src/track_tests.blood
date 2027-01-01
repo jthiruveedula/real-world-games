@@ -51,7 +51,7 @@ test "a point on the road is found again and the ground there is the road" {
         assert(std.f32.abs(spot.d - 1.5) < 0.2)
         let g = t.ground(p.x, p.z, spot.index, false)
         assert(std.f32.abs(g.height - p.y) < 0.12)
-        assert(g.surface == TARMAC || g.surface == GRAVEL)
+        assert(g.surface == SURF_TARMAC || g.surface == SURF_GRAVEL)
     }
 }
 
