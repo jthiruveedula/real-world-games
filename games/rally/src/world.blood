@@ -438,7 +438,7 @@ fn World.leave_traces(mut w: World, dt: f32) {
             p.z += p.vz * dt
             p.vx *= 1.0 - 2.0 * dt
             p.vz *= 1.0 - 2.0 * dt
-            p.size += dt * 1.6
+            p.size += dt * 1.2
             w.puffs[i] = p
         }
     }
@@ -770,7 +770,15 @@ fn World.see_through(mut w: World, mut d: simkit.Draw, mut out: [f32], eye: simk
         if p.life <= 0.0 {
             continue
         }
-        let fade = simkit.clampf(p.life, 0.0, 1.0) * 0.5
+        // A cloud the camera is about to pass through would fill the whole screen.
+        let dx = p.x - eye.x
+        let dy = p.y - eye.y
+        let dz = p.z - eye.z
+        let near = p.size + 3.0
+        if dx * dx + dy * dy + dz * dz < near * near {
+            continue
+        }
+        let fade = simkit.clampf(p.life, 0.0, 1.0) * 0.36
         if p.kind == SURF_GRAVEL {
             d.vec4(mut out, simkit.U_TINT, 0.66, 0.52, 0.33, fade)
         } else if p.kind == SURF_GRASS {
@@ -863,7 +871,7 @@ fn World.dials(w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) 
     let size = simkit.clampf(std.f32.min(inp.width, inp.height) / 400.0, 0.75, 1.6)
     let mid = inp.width * 0.5
     let tall = inp.height > inp.width
-    let top = if tall { inp.height * 0.2 } else { 22.0 * size }
+    let top = if tall { std.f32.max(inp.height * 0.22, 200.0) } else { 22.0 * size }
     // Rev lights.
     let revs = simkit.clampf((w.sound.rpm - 2500.0) / 4900.0, 0.0, 1.0) * 10.0
     for i in 0..10 {
