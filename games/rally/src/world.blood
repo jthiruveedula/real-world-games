@@ -120,6 +120,10 @@ pub struct World {
     view: u32
     cam_yaw: f32
     cam_pull: f32
+    // The body's sway on its springs and the camera's swing out of a bend, drawing only.
+    lean_long: f32
+    lean_side: f32
+    swing: f32
     dip: f32
     shake: f32
     time: f32
@@ -210,7 +214,7 @@ pub fn world_new(seed: u32) -> World {
     }
     let first = track.nodes[start.to_u64()]
     let car = car_at(first.x, first.y, first.z, first.heading)
-    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7), dirt: 0.0, pace_dt: 0.0166, plain: false }
+    let w = World { track: move track, meshes: move meshes, centre: move centre, radius: move radius, chunks: chunks, harmonics: simkit.sky_harmonics_with(look()), car: car, before: pose_of(car), node: start, steps: simkit.steps_new(TICK), drive: simkit.drive_controls(), asked: simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: 0.0, handbrake: false }, down: 0, state: RACE_READY, count_left: 0.0, race: 0.0, run_for: 0.0, gate_s: gate_s, gate: 1, split: [0.0; 6], best_split: [0.0; 6], delta: 0.0, delta_for: 0.0, best: 0.0, medal: 0, aid: true, was_gas: false, done_for: 0.0, held_again: 0.0, stuck: 0.0, lost: 0.0, rescued_for: 0.0, scrape: 0.0, scrape_side: 0.0, fingers: [0; 5], finger_count: 0, view: 0, cam_yaw: first.heading, cam_pull: 0.0, lean_long: 0.0, lean_side: 0.0, swing: 0.0, dip: 0.0, shake: 0.0, time: 0.0, puffs: move puffs, puff_at: 0, puff_owed: 0.0, marks: move marks, mark_at: 0, last_x: [0.0; 4], last_z: [0.0; 4], last_y: [0.0; 4], trailing: [false; 4], ghost: move ghost, ghost_len: 0, now_run: move now_run, now_len: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), sound: quiet_sound(), drawn: 0, rng: simkit.rng_seed(seed + 7), dirt: 0.0, pace_dt: 0.0166, plain: false }
     w.restart()
     w
 }
@@ -240,6 +244,9 @@ fn World.place(mut w: World, along: f32) {
     w.before = pose_of(car)
     w.cam_yaw = n.heading
     w.cam_pull = 0.0
+    w.lean_long = 0.0
+    w.lean_side = 0.0
+    w.swing = 0.0
     w.dip = 0.0
     w.stuck = 0.0
     w.lost = 0.0
@@ -759,6 +766,16 @@ fn World.follow(mut w: World, inp: simkit.Input, dt: f32) {
     w.cam_yaw = simkit.lerp_angle(w.cam_yaw, want, simkit.clampf(dt * 6.0, 0.0, 1.0))
     let pull = if inp.calm { 0.0 } else { simkit.clampf(c.accel_long * 0.06, -0.5, 0.75) }
     w.cam_pull += (pull - w.cam_pull) * simkit.clampf(dt * 5.0, 0.0, 1.0)
+    let sway: f32 = if inp.calm { 0.0 } else { 1.0 }
+    let ease = simkit.clampf(dt * 7.0, 0.0, 1.0)
+    w.lean_long += (sway * simkit.clampf(c.accel_long, -10.0, 10.0) - w.lean_long) * ease
+    w.lean_side += (sway * simkit.clampf(c.accel_side, -10.0, 10.0) - w.lean_side) * ease
+    w.swing += (sway * simkit.clampf(c.accel_side * 0.035, -0.35, 0.35) - w.swing) * simkit.clampf(dt * 3.0, 0.0, 1.0)
+    if inp.calm {
+        w.lean_long = 0.0
+        w.lean_side = 0.0
+        w.swing = 0.0
+    }
     w.dip = std.f32.max(w.dip - dt * 2.2, 0.0)
     w.shake = std.f32.max(w.shake - dt * 2.5, 0.0)
 }
@@ -805,8 +822,9 @@ fn World.camera(w: World, inp: simkit.Input, at: Pose) -> simkit.Camera {
     let fx = std.f32.sin(w.cam_yaw)
     let fz = std.f32.cos(w.cam_yaw)
     let back = 5.7 + w.cam_pull
-    let ex = at.x - fx * back + fz * jx
-    let ez = at.z - fz * back - fx * jx
+    let aside = jx - w.swing
+    let ex = at.x - fx * back + fz * aside
+    let ez = at.z - fz * back - fx * aside
     let spot = w.track.locate(ex, ez, w.node)
     let n = w.track.nodes[spot.index.to_u64()]
     // Stay inside walls, so a tunnel never fills the screen with its own side.
@@ -863,6 +881,18 @@ fn World.draw_wheels(mut w: World, mut d: simkit.Draw, mut out: [f32], at: Pose,
 fn car_matrix(at: Pose) -> simkit.M4 {
     let a = axes_of(at.yaw, at.pitch, at.roll)
     simkit.m4_basis(a.left, a.up, a.ahead, simkit.v3(at.x, at.y, at.z))
+}
+
+/// The body on its springs, drawn a little further over than it is: the nose dips under
+/// braking and the outside of the car sinks in a bend. The wheels stay where they are.
+fn leaning(at: Pose, long: f32, side: f32) -> simkit.M4 {
+    let a = axes_of(at.yaw, at.pitch, at.roll)
+    let nod = long * 0.0035
+    let tip = side * 0.005
+    let left = a.left.add(a.up.scale(tip)).norm()
+    let ahead = a.ahead.add(a.up.scale(nod)).norm()
+    let up = a.up.sub(a.left.scale(tip)).sub(a.ahead.scale(nod)).norm()
+    simkit.m4_basis(left, up, ahead, simkit.v3(at.x, at.y, at.z))
 }
 
 /// Skid marks, dust and the best run's car: everything that lets light through.
@@ -933,7 +963,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = simkit.view_proj(cam, fovy, aspect)
-    let body = car_matrix(at)
+    let body = leaning(at, w.lean_long, w.lean_side)
     let d = simkit.draw_new()
     w.drawn = 0
 
