@@ -34,6 +34,10 @@ pub struct World {
     was_reset: bool
     drawn: u64
     compact: bool
+    /// Fingers, keys and pad, and the controls drawn for a finger.
+    drive: simkit.DriveControls
+    /// A round has just been finished: nothing drives until everything is let go.
+    halt: bool
     traffic: Traffic
     harmonics: Vec<simkit.V3>
     raining: bool
@@ -99,7 +103,7 @@ pub fn world_new(seed: u32) -> World {
     extra.push(indicator_mesh(1.0))
     extra.push(indicator_mesh(-1.0))
     let start = start_vehicle()
-    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, cheer_at: -1.0 }
+    World { city: build_city(seed), extra: move extra, time: 0.0, now: start, before: start, steps: simkit.steps_new(TICK), car: car_pose(start, start, 0.0), rig: simkit.rig_new(), drops: delivery_new(), held: 0, was_camera: false, was_reset: false, drawn: 0, compact: false, traffic: traffic_new(), harmonics: simkit.sky_harmonics(), raining: false, wet: 0.0, was_rain: false, rain_id: rain_id, spray_id: spray_id, glow_id: glow_id, car_glow_id: car_glow_id, beam_id: beam_id, braking: false, sound: sound_new(), buzz: simkit.haptics_new(), was_hit: false, gull_id: gull_id, boat_id: boat_id, balloon_id: balloon_id, blink_id: blink_id, signal: 0, drive: simkit.drive_controls(), halt: false, cheer_at: -1.0 }
 }
 
 fn water_mesh() -> simkit.Mesh {
@@ -124,16 +128,26 @@ fn water_mesh() -> simkit.Mesh {
     m
 }
 
+/// The buttons kept beside the driving controls, which have their own corners.
+const TOP_BUTTONS: u32 = (1 << simkit.BTN_CAMERA) | (1 << simkit.BTN_RAIN) | (1 << simkit.BTN_RESET)
+
 pub fn World.update(mut w: World, inp: simkit.Input) {
     w.compact = simkit.touch_layout(inp)
     w.time += inp.dt
     w.buzz.tick(inp.dt)
     let delivered = w.drops.done
-    let touches = simkit.read_touches(inp, simkit.ALL_BUTTONS)
+    let touches = simkit.read_touches(inp, TOP_BUTTONS)
     w.held = touches.held
     let down = w.held
-    let c = simkit.with_buttons(inp.keys, down)
-    w.signal = if c.left == c.right { 0 } else if c.left { 1 } else { -1 }
+    if w.halt && let_go(inp) {
+        w.halt = false
+        w.drive = simkit.drive_controls()
+    }
+    let input = w.drive.read(inp, inp.dt, w.now.speed())
+    let steer: f32 = if w.halt { 0.0 } else { input.steer }
+    w.signal = if steer > 0.05 { 1 } else if steer < -0.05 { -1 } else { 0 }
+    // A finger on a driving control is not also turning the camera.
+    let look = if w.drive.uses(touches.free) { simkit.NO_POINTER } else { touches.free }
     let camera = inp.camera_key || (down & (1 << simkit.BTN_CAMERA)) != 0
     if camera && !w.was_camera {
         w.rig.toggle()
@@ -159,7 +173,7 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let v = w.now
     while w.steps.next() {
         w.before = v
-        v.step(c, w.city.colliders)
+        v.step(if w.halt { stopping(v.u) } else { input }, w.city.colliders)
         let ahead = v.forward()
         let side = v.rightward()
         w.traffic.step(v.x, v.z, ahead.x * v.u + side.x * v.s, ahead.z * v.u + side.z * v.s)
@@ -172,15 +186,33 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
         w.drops.visit(v.x, v.z)
         if w.drops.done != had {
             w.cheer_at = w.time
+            if w.drops.done % w.drops.stops.len().to_u32() == 0 {
+                w.halt = true
+            }
         }
     }
     w.now = v
-    w.braking = c.back && v.u > 0.3
+    let pedals = if w.halt { stopping(v.u) } else { input }
+    w.braking = pedals.brake > 0.0 && v.u > 0.3
     w.feel(delivered)
     w.car = car_pose(w.before, w.now, w.steps.blend())
-    w.rig.follow(w.car.pos, w.car.yaw, w.now.speed(), inp, touches.free, w.city.colliders, simkit.chase_spec())
-    let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: c.throttle, wet: w.wet, z: w.now.z, delivered: w.drops.done }
+    w.rig.follow(w.car.pos, w.car.yaw, w.now.speed(), inp, look, w.city.colliders, simkit.chase_spec())
+    let heard = Heard { speed: w.now.u, slide: w.now.s, throttle: pedals.throttle > 0.05, wet: w.wet, z: w.now.z, delivered: w.drops.done }
     w.sound.update(inp.mute_key, heard, inp.dt)
+}
+
+/// Nothing is being pressed, by finger, key or pad.
+fn let_go(inp: simkit.Input) -> bool {
+    let k = inp.keys
+    let a = inp.analog
+    let keys = k.left || k.right || k.throttle || k.back || k.handbrake
+    let pad = std.f32.abs(a.x) > 0.2 || std.f32.abs(a.y) > 0.4 || a.gas > 0.1 || a.brake > 0.1
+    inp.px.len() == 0 && !keys && !pad
+}
+
+/// Brake gently to a stand, and no further: braking at a standstill would reverse.
+fn stopping(u: f32) -> simkit.DriveInput {
+    simkit.DriveInput { steer: 0.0, throttle: 0.0, brake: if u > 0.5 { 0.4 } else { 0.0 }, handbrake: false }
 }
 
 /// One buzz as a knock starts and one for each parcel; a drift hums while it lasts.
@@ -354,7 +386,8 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     simkit.draw_post(mut d, mut out, inp.pixels_wide, inp.pixels_high, simkit.smear(w.now.speed(), turn, inp.calm), MESH_SKY)
     simkit.hud_begin(mut d, mut out)
     simkit.draw_pointer(mut d, mut out, inp, w.bearing(), MESH_DISC, MESH_ARROW)
-    simkit.draw_buttons(mut d, mut out, inp, w.held, simkit.ALL_BUTTONS, MESH_DISC, MESH_ARROW)
+    w.drive.draw(mut d, mut out, inp, MESH_DISC)
+    simkit.draw_buttons(mut d, mut out, inp, w.held, TOP_BUTTONS, MESH_DISC, MESH_ARROW)
     w.drawn = drawn + 1 + w.extra[6].triangles() + w.extra[7].triangles()
     d.end(mut out)
 }

@@ -5,9 +5,9 @@ fn open_ground() -> Vec<simkit.Box2> {
     none
 }
 
-fn pedal(throttle: bool, back: bool) -> simkit.Controls { simkit.Controls { throttle: throttle, back: back, left: false, right: false, handbrake: false } }
+fn pedal(throttle: bool, back: bool) -> simkit.DriveInput { simkit.DriveInput { steer: 0.0, throttle: if throttle { 1.0 } else { 0.0 }, brake: if back { 1.0 } else { 0.0 }, handbrake: false } }
 
-fn run(mut v: Vehicle, c: simkit.Controls, seconds: f32, boxes: Vec<simkit.Box2>) {
+fn run(mut v: Vehicle, c: simkit.DriveInput, seconds: f32, boxes: Vec<simkit.Box2>) {
     let ticks = (seconds / TICK).to_u32_sat()
     for i in 0..ticks {
         v.step(c, boxes)
@@ -16,7 +16,7 @@ fn run(mut v: Vehicle, c: simkit.Controls, seconds: f32, boxes: Vec<simkit.Box2>
 
 test "stays exactly at rest with no input" {
     let v = vehicle_at(3.0, 4.0, 0.7)
-    run(mut v, simkit.no_controls(), 10.0, open_ground())
+    run(mut v, pedal(false, false), 10.0, open_ground())
     assert v.x == 3.0 && v.z == 4.0
     assert v.u == 0.0 && v.s == 0.0 && v.r == 0.0
 }
@@ -42,7 +42,7 @@ test "stops when braking and does not creep backwards at once" {
     }
     let distance = v.z - from
     assert distance < fastest * fastest / 8.0
-    run(mut v, simkit.no_controls(), 3.0, open_ground())
+    run(mut v, pedal(false, false), 3.0, open_ground())
     assert v.u == 0.0
 }
 
@@ -57,13 +57,13 @@ test "right steering turns clockwise, left the other way" {
     let v = vehicle_at(0.0, 0.0, 0.0)
     run(mut v, pedal(true, false), 2.0, open_ground())
     let c = pedal(true, false)
-    c.right = true
+    c.steer = -1.0
     run(mut v, c, 0.6, open_ground())
     assert v.yaw < -0.2
     let w = vehicle_at(0.0, 0.0, 0.0)
     run(mut w, pedal(true, false), 2.0, open_ground())
     let l = pedal(true, false)
-    l.left = true
+    l.steer = 1.0
     run(mut w, l, 0.6, open_ground())
     assert w.yaw > 0.2
 }
@@ -73,7 +73,7 @@ test "handbrake lets the tail slide further than gripping" {
     run(mut grip, pedal(true, false), 3.0, open_ground())
     let drift = grip
     let c = pedal(true, false)
-    c.right = true
+    c.steer = -1.0
     let d = c
     d.handbrake = true
     let most_grip: f32 = 0.0
@@ -119,15 +119,46 @@ test "cannot be driven through a wall at an angle" {
 }
 
 test "steering alone rolls a parked truck gently and turns it" {
-    let turn = simkit.Controls { throttle: false, back: false, left: true, right: false, handbrake: false }
+    let turn = simkit.DriveInput { steer: 1.0, throttle: 0.0, brake: 0.0, handbrake: false }
     let v = vehicle_at(0.0, 0.0, 0.0)
     run(mut v, turn, 3.0, open_ground())
     assert v.u > 2.0 && v.u < 5.0
     let left_yaw = v.yaw
-    turn.left = false
-    turn.right = true
+    turn.steer = -1.0
     let w = vehicle_at(0.0, 0.0, 0.0)
     run(mut w, turn, 3.0, open_ground())
     assert std.f32.abs(left_yaw) > 0.3 && std.f32.abs(w.yaw) > 0.3
     assert left_yaw * w.yaw < 0.0
+}
+
+test "the truck turns and pulls in proportion to the controls" {
+    let full = vehicle_at(0.0, 0.0, 0.0)
+    let half = vehicle_at(0.0, 0.0, 0.0)
+    let most = pedal(true, false)
+    let part = pedal(true, false)
+    part.throttle = 0.5
+    run(mut full, most, 2.0, open_ground())
+    run(mut half, part, 2.0, open_ground())
+    assert half.u > 2.0 && half.u < full.u * 0.75
+    let hard = vehicle_at(0.0, 0.0, 0.0)
+    let soft = vehicle_at(0.0, 0.0, 0.0)
+    most.steer = 1.0
+    part.throttle = 1.0
+    part.steer = 0.3
+    run(mut hard, most, 1.0, open_ground())
+    run(mut soft, part, 1.0, open_ground())
+    // +1 is left, and left turns the heading the positive way.
+    assert soft.yaw > 0.05 && soft.yaw < hard.yaw * 0.7
+}
+
+test "the same stick turns the wheels less at speed" {
+    let slow = vehicle_at(0.0, 0.0, 0.0)
+    slow.u = 3.0
+    let fast = vehicle_at(0.0, 0.0, 0.0)
+    fast.u = 20.0
+    let c = pedal(true, false)
+    c.steer = 1.0
+    run(mut slow, c, 0.3, open_ground())
+    run(mut fast, c, 0.3, open_ground())
+    assert std.f32.abs(fast.steer) < std.f32.abs(slow.steer) * 0.5
 }
