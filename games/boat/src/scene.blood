@@ -79,6 +79,18 @@ fn World.solid_things(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) 
     put(mut d, mut out, simkit.m4_identity(), M_LAND)
     put(mut d, mut out, tug, M_TUG)
     w.kids(tug, mut d, mut out, calm)
+    // On the tug: the radar goes round and the stern flag flutters.
+    let spin: f32 = if calm { 0.0 } else { w.time * 2.5 }
+    put(mut d, mut out, tug.mul(simkit.m4_yaw(at(0.0, 4.8, 0.3), spin)), M_RADAR)
+    let flutter: f32 = if calm { 0.0 } else { 0.25 * std.f32.sin(w.time * 6.0) }
+    put(mut d, mut out, tug.mul(stretched(at(0.0, 0.9, -5.5), simkit.PI + flutter, 0.6, 0.6, 0.6)), M_FLAG)
+    // Someone waits at the far pier, waving the tug in.
+    if g.phase == FERRY {
+        let p = pier(g.to)
+        let way: f32 = if std.f32.cos(p.h) > 0.0 { 1.0 } else { -1.0 }
+        let hop: f32 = if calm { 0.0 } else { 0.4 * std.f32.abs(std.f32.sin(w.time * 4.0)) }
+        put(mut d, mut out, stretched(at(p.x - 4.6, 0.85 + hop, p.z + way * 9.5), if way > 0.0 { simkit.PI } else { 0.0 }, 1.8, 1.8, 1.8), M_KID + 2)
+    }
 
     let s = w.shown_ship()
     let k = s.scale()
@@ -184,6 +196,16 @@ fn World.extras(w: World, mut d: simkit.Draw, mut out: [f32], calm: bool) {
         let zero = at(0.0, 0.0, 0.0)
         put(mut d, mut out, body.mul(simkit.m4_rot_z(zero, flap)), M_WING)
         put(mut d, mut out, body.mul(simkit.m4_yaw(zero, simkit.PI)).mul(simkit.m4_rot_z(zero, flap)), M_WING)
+    }
+    // The funnel puffs while she is under way.
+    if !calm && b.u > 0.8 {
+        for i in 0..5 {
+            let k = i.to_f32()
+            let life = std.f32.rem_euclid(w.time * 0.8 + k * 0.2, 1.0)
+            let p = b.point(-1.25 - life * 3.5, 0.0)
+            let size = 0.75 * std.f32.sin(life * simkit.PI)
+            put(mut d, mut out, stretched(at(p.x, b.y + 4.5 + life * 2.2, p.z), k, size, size, size), M_PUFF)
+        }
     }
     // Spray from the bow at speed.
     if !calm && b.u > 2.0 {
