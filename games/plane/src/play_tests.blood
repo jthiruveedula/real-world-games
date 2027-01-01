@@ -208,3 +208,18 @@ test "the plane wiggles after a ring and in a stall, never in calm mode" {
     g.time = 0.17
     assert(g.wag() > 0.05)
 }
+
+test "holding Space in the air toots once" {
+    // Level 6 starts in the air; Up sets it going.
+    let g = game_new(6, STAGE_MIDDLE)
+    keys(mut g, 38, 0, 0.5)
+    assert(g.phase == PHASE_FLY && !g.plane.ground)
+    let toots: u32 = 0
+    for _ in 0..30 {
+        g.update(frame(800.0, 600.0, 32, 0, -1.0, 0.0))
+        if g.tooted {
+            toots += 1
+        }
+    }
+    assert(toots == 1)
+}
