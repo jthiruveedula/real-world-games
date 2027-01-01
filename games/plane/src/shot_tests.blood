@@ -1,0 +1,97 @@
+namespace plane
+
+fn still(calm: bool) -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    let inp = simkit.read_input(raw)
+    inp.calm = calm
+    inp
+}
+
+fn steer() -> simkit.Input {
+    let inp = still(false)
+    inp.keys.throttle = true
+    inp
+}
+
+fn touch() -> simkit.Input {
+    let raw: [f32; 32] = [0.0; 32]
+    raw[0] = 0.05
+    raw[1] = 1024.0
+    raw[2] = 600.0
+    raw[14] = 1.0
+    raw[16] = 500.0
+    raw[17] = 300.0
+    simkit.read_input(raw)
+}
+
+/// Stopped on the strip at the end of the flight, every ring collected.
+fn about_to_land(mut w: World) {
+    let s = strip_of(w.g.level)
+    w.g.phase = PHASE_FLY
+    w.g.flown = true
+    w.g.idx = w.g.route.len().to_u32()
+    w.g.plane.x = s.x
+    w.g.plane.y = s.y
+    w.g.plane.z = (s.from + s.to) * 0.5
+    w.g.plane.v = 0.0
+    w.g.plane.ground = true
+    w.g.before = w.g.plane
+}
+
+test "the opening plays once and ends on the game's own view" {
+    let w = world_new()
+    w.update(still(false))
+    assert(w.shot.holding())
+    for _ in 0..80 { w.update(still(false)) }
+    assert(!w.shot.playing() && w.g.phase == PHASE_WAIT)
+    assert(w.shot.offset().eye.len() == 0.0)
+    w.update(still(false))
+    assert(!w.shot.playing())
+}
+
+test "the opening does not put off the plane setting off by itself" {
+    let w = world_new()
+    for _ in 0..125 { w.update(still(false)) }
+    assert(w.g.phase == PHASE_FLY)
+}
+
+test "a key or a finger skips the opening and counts as the first move" {
+    for by_finger in 0u32..2u32 {
+        let w = world_new()
+        w.update(still(false))
+        w.update(if by_finger == 1 { touch() } else { steer() })
+        assert(!w.shot.playing())
+        assert(w.g.phase == PHASE_FLY)
+    }
+}
+
+test "reduced motion opens straight into play, and lands with no shot" {
+    let w = world_new()
+    w.update(still(true))
+    assert(!w.shot.playing() && w.shot.had_opening())
+    about_to_land(mut w)
+    w.update(still(true))
+    assert(w.g.phase == PHASE_DONE && !w.shot.playing())
+}
+
+test "a landing gets a short shot that ends on the game's own view" {
+    let w = world_new()
+    w.shot.spend()
+    about_to_land(mut w)
+    w.update(still(false))
+    assert(w.g.phase == PHASE_DONE && w.shot.playing() && !w.shot.holding())
+    for _ in 0..60 { w.update(still(false)) }
+    assert(!w.shot.playing() && w.shot.offset().eye.len() == 0.0)
+}
+
+test "a press skips the finish shot" {
+    let w = world_new()
+    w.shot.spend()
+    about_to_land(mut w)
+    w.update(still(false))
+    w.update(steer())
+    assert(!w.shot.playing())
+}

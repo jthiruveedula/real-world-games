@@ -38,6 +38,10 @@ const MESH_SCREEN: u32 = 31
 const MESH_DISC: u32 = 32
 const MESH_HOOP_ICON: u32 = 33
 const MESH_ICON: u32 = 34
+const MESH_SHOT: u32 = MESH_ICON + LEVELS
+
+const OPENING_SECONDS: f32 = 3.4
+const FINISH_SECONDS: f32 = 2.6
 
 const U_SWELL: u32 = simkit.UNIFORM_COUNT
 
@@ -47,6 +51,8 @@ pub struct World {
     g: Game
     mix: simkit.Mixer
     buzz: simkit.Haptics
+    /// The camera shots at the start of a visit and after each landing.
+    shot: simkit.Cinema
     /// Triangles drawn last frame.
     drawn: u64
 }
@@ -104,13 +110,54 @@ pub fn world_new() -> World {
     for i in 0..LEVELS {
         meshes.push(icon_mesh(i + 1))
     }
-    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), g: game_new(1, STAGE_LITTLE), mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), drawn: 0 }
+    meshes.push(simkit.shot_mesh())
+    World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), g: game_new(1, STAGE_LITTLE), mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), shot: simkit.cinema_new(), drawn: 0 }
+}
+
+/// Ahead of the plane and to its right.
+fn bearings(p: Plane) -> (simkit.V3, simkit.V3) {
+    let s = std.f32.sin(p.psi)
+    let c = std.f32.cos(p.psi)
+    (simkit.v3(-s, 0.0, c), simkit.v3(-c, 0.0, -s))
+}
+
+/// High over the airfield, down past the plane's nose, then round behind it.
+fn opening_path(p: Plane) -> [simkit.ShotPoint; 4] {
+    let (f, out) = bearings(p)
+    let wide = simkit.ShotPoint { eye: out.scale(-22.0).add(f.scale(-16.0)).add(simkit.v3(0.0, 24.0, 0.0)), aim: f.scale(16.0), zoom: 0.08 }
+    let nose = simkit.ShotPoint { eye: f.scale(22.0).add(out.scale(2.0)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-6.0).add(out.scale(-5.0)), zoom: 0.0 }
+    [wide, nose, simkit.live_point(), simkit.live_point()]
+}
+
+/// Alongside the landed plane, up over it, and back.
+fn finish_path(p: Plane) -> [simkit.ShotPoint; 4] {
+    let (f, out) = bearings(p)
+    let side = simkit.ShotPoint { eye: f.scale(16.0).add(out.scale(10.0)).add(simkit.v3(0.0, -2.0, 0.0)), aim: f.scale(-8.0), zoom: 0.0 }
+    let above = simkit.ShotPoint { eye: out.scale(8.0).add(simkit.v3(0.0, 9.0, 0.0)), aim: f.scale(-7.0), zoom: 0.05 }
+    [simkit.live_point(), side, above, simkit.live_point()]
 }
 
 pub fn World.update(mut w: World, inp: simkit.Input) {
     let g = w.g
+    // A press ends a shot before the game reads it, so the same press is the first move. The
+    // opening needs no hold: the plane waits on the runway anyway, and its wait is not made longer.
+    if !w.shot.had_opening() {
+        w.shot.open(opening_path(g.plane), 3, OPENING_SECONDS, inp)
+    } else {
+        let _ = w.shot.step(inp)
+    }
+    let was = g.phase
     g.update(inp)
+    let phase = g.phase
+    let menu = g.menu
+    // From the seat the plane is not drawn, so there is nothing to circle.
+    let landed = was != PHASE_DONE && phase == PHASE_DONE && !g.calm && g.view != VIEW_SEAT
+    let pose = g.plane
     w.g = g
+    if menu || (was == PHASE_DONE && phase != PHASE_DONE) { w.shot.stop() }
+    if landed {
+        w.shot.finish(finish_path(pose), 4, FINISH_SECONDS, inp)
+    }
     w.voices(inp)
     w.feel(inp.dt)
 }
@@ -398,7 +445,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
     let shown = g.pose()
     shown.ph += g.wag()
     let body = plane_matrix(shown)
-    let cam = g.cam
+    let cam = w.shot.camera(g.cam)
     let aspect = simkit.aspect_of(inp)
     let fovy = simkit.view_fovy(cam.fov, aspect)
     let vp = view_matrix(cam, fovy, aspect, g.roll)
@@ -444,6 +491,7 @@ pub fn World.render(mut w: World, inp: simkit.Input, mut out: [f32]) -> u32 {
 fn tint(mut d: simkit.Draw, mut out: [f32], r: f32, g: f32, b: f32, a: f32) { d.vec4(mut out, simkit.U_TINT, r, g, b, a) }
 
 fn World.hud(mut w: World, mut d: simkit.Draw, mut out: [f32], inp: simkit.Input) {
+    w.shot.draw(mut d, mut out, inp, MESH_SHOT)
     let g = w.g
     if g.menu {
         tint(mut d, mut out, 0.03, 0.05, 0.14, 0.62)
