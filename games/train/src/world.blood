@@ -45,6 +45,8 @@ pub struct World {
     mix: simkit.Mixer
     buzz: simkit.Haptics
     was_blocked: bool
+    /// Seconds since a child last touched anything.
+    idle: f32
 }
 
 pub fn look() -> simkit.Look {
@@ -88,6 +90,7 @@ pub fn world_new(seed: u32) -> World {
     meshes.push(puff_mesh())
     meshes.push(link_mesh())
     meshes.push(lever_mesh())
+    meshes.push(flag_mesh())
     let herd: Vec<simkit.V3> = []
     for p in herd_places() {
         herd.push(simkit.v3(p.0, ground_at(line, p.0, p.1), p.1))
@@ -97,7 +100,7 @@ pub fn world_new(seed: u32) -> World {
         puffs.push(Puff { x: 0.0, y: 0.0, z: 0.0, age: 9.0, life: 1.0 })
     }
     let drops: Vec<f32> = []
-    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), was_blocked: false }
+    let w = World { meshes: move meshes, harmonics: simkit.sky_harmonics_with(look()), line: move line, herd: move herd, play: play_new(SNAIL, 1, seed), stage: SNAIL, level: 1, seed: seed, menu: false, down: 0, pressing: false, throttle_was: false, time: 0.0, steps: simkit.steps_new(DT), cmd: no_cmd(), drop_wait: 0.0, eye: simkit.v3(0.0, 0.0, 0.0), target: simkit.v3(0.0, 0.0, 0.0), fov: 0.87, snap: true, view: 0, wheel: 0.0, puffs: move puffs, next_puff: 0, puff_due: 0.0, drops: move drops, won_at: -1.0, toot_at: -9.0, chuff_due: 0.0, clack_due: 0.0, drawn: 0, mix: simkit.mixer_new(move sound_loop_list()), buzz: simkit.haptics_new(), was_blocked: false, idle: 0.0 }
     w.load(SNAIL, 1)
     w
 }
@@ -179,6 +182,41 @@ fn World.visit(mut w: World, level: u32) {
     w.load(w.stage, level)
 }
 
+/// Seconds of nothing before the next button to press starts to glow.
+const NUDGE_AFTER: f32 = 4.0
+pub const NUDGE_NONE: u32 = 99
+
+/// The button that moves the game on, for a child who cannot read the card yet.
+pub fn World.nudge(w: World) -> u32 {
+    if w.menu || w.idle < NUDGE_AFTER {
+        return NUDGE_NONE
+    }
+    if w.play.won {
+        return if w.time - w.won_at < WIN_PAUSE { NUDGE_NONE } else { PAD_NEXT }
+    }
+    let p = w.play
+    if p.stage == SNAIL {
+        return if p.running { NUDGE_NONE } else { PAD_GO }
+    }
+    let still = p.sim.stopped()
+    let g = p.guide
+    if g.what == WAY_POINTS {
+        return if !still { PAD_STOP } else if g.point == 1 { PAD_P1 } else if g.point == 2 { PAD_P2 } else { PAD_P3 }
+    }
+    let m = p.now()
+    let want: f32 = if g.what == WAY_CLEAR {
+        // The goat can set off either way from a stand.
+        if p.stage == GOAT && still { p.sim.dir } else { g.dir }
+    } else {
+        let d = p.distance()
+        if m.kind == MOVE_ARRIVE && std.f32.abs(d) <= 1.5 {
+            return if !still { PAD_STOP } else if p.stage == EAGLE { PAD_DROP } else { NUDGE_NONE }
+        }
+        if m.kind == MOVE_COUPLE || (m.kind == MOVE_ARRIVE && d < -1.5) { -1.0 } else { 1.0 }
+    }
+    if p.sim.dir == want { PAD_GO } else if still { PAD_BACK } else { PAD_STOP }
+}
+
 /// Seconds after a win before Next and Again answer.
 const WIN_PAUSE: f32 = 1.0
 
@@ -194,6 +232,9 @@ pub fn World.update(mut w: World, inp: simkit.Input) {
     let throttle_new = inp.keys.throttle && !w.throttle_was
     w.throttle_was = inp.keys.throttle
     w.mix.key(inp.mute_key)
+
+    let busy = inp.px.len() > 0 || inp.codes.len() > 0 || inp.keys.throttle || inp.keys.back
+    w.idle = if busy || w.menu { 0.0 } else { w.idle + dt }
 
     if pressed(touch.pressed, PAD_MENU) {
         w.menu = !w.menu

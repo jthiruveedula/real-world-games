@@ -1,0 +1,48 @@
+namespace train
+
+fn wait(mut w: World, frames: u32) {
+    for _ in 0..frames {
+        let raw: Vec<f32> = []
+        for _ in 0..32 {
+            raw.push(0.0)
+        }
+        raw[0] = 0.05
+        raw[1] = 390.0
+        raw[2] = 844.0
+        raw[3] = 1.0
+        w.update(simkit.read_input(raw))
+    }
+}
+
+fn on_screen(w: World, id: u32) -> bool {
+    for b in simkit.pad_layout(w.pads(), 390.0, 844.0) {
+        if b.id == id {
+            return true
+        }
+    }
+    false
+}
+
+test "a child who waits is shown which button to press, in every stage" {
+    for stage in 0..3 {
+        let w = world_new(3)
+        w.load(stage.to_u32(), 1)
+        wait(mut w, 20)
+        assert(w.nudge() == NUDGE_NONE)
+        wait(mut w, 80)
+        assert(on_screen(w, w.nudge()))
+    }
+}
+
+test "no glow while the picker is open, and none for a snail already on its way" {
+    let w = world_new(3)
+    wait(mut w, 100)
+    assert(w.nudge() == PAD_GO)
+    w.menu = true
+    wait(mut w, 100)
+    assert(w.nudge() == NUDGE_NONE)
+    w.menu = false
+    w.play.running = true
+    wait(mut w, 100)
+    assert(w.nudge() == NUDGE_NONE)
+}
