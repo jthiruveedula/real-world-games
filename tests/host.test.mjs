@@ -9,15 +9,16 @@ const shim = readFileSync(new URL('../host-shim/shim.js', import.meta.url), 'utf
 
 async function boot(options = {}) {
   const { haptic = true, vibrate = true, store = {} } = options;
-  const heard = {}, calls = { vibrate: [], samples: [], audio: [], programs: 0 };
+  const heard = {}, calls = { vibrate: [], samples: [], audio: [], texture: [], programs: 0 };
   const on = (key) => (type, f) => (heard[key + type] ||= []).push(f);
   const element = (id) => ({ id, style: {}, children: [], attrs: {}, textContent: 'AA==', hidden: id === 'shake' || id === 'easy' || id === 'error',
     clientWidth: 400, clientHeight: 800, offsetLeft: 10, width: 0, height: 0,
-    addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() {},
+    addEventListener: on(id + ':'), setAttribute(k, v) { this.attrs[k] = String(v); }, append() {}, setPointerCapture() { if (options.gone) throw new Error('NotFoundError'); },
     getContext: () => gl });
   const gl = new Proxy({}, { get: (_, k) => {
     if (k === 'createProgram') return () => (calls.programs++, {});
     if (k === 'renderbufferStorageMultisample') return (target, samples) => calls.samples.push(samples);
+    if (k === 'texParameteri') return (target, name, value) => calls.texture.push([name, value]);
     if (k === 'getParameter') return () => 4;
     if (k === 'checkFramebufferStatus') return () => options.status || 'FRAMEBUFFER_COMPLETE';
     if (k === 'isContextLost') return () => false;
@@ -61,7 +62,7 @@ async function boot(options = {}) {
     navigator: { getGamepads: () => options.pads || [], ...(vibrate && { vibrate: (p) => calls.vibrate.push(p) }) },
     AudioContext,
     localStorage: { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = String(v); } },
-    matchMedia: () => ({ matches: true }), addEventListener: on(''), devicePixelRatio: 3,
+    onerror: () => {}, matchMedia: () => ({ matches: true }), addEventListener: on(''), devicePixelRatio: 3,
     requestAnimationFrame: (f) => { tick = f; return 1; }, cancelAnimationFrame: () => { tick = null; },
     performance: { now: () => now }, WebAssembly: { instantiate: async () => ({ instance: { exports: x } }) },
     atob, TextDecoder, Uint8Array, Float32Array, Math, Number, Array, Set, Map,
@@ -77,7 +78,7 @@ async function boot(options = {}) {
     run: (seconds, ms = 16) => { for (let i = 0; i < seconds * 1000 / ms && tick; i++) tick(now += ms); },
     buzz: (ms) => { cue = ms; },
     mix: (values) => { mix = values; },
-    running: () => !!tick,
+    running: () => !!tick, onerror: () => context.onerror,
   };
 }
 
@@ -203,6 +204,24 @@ test('fingers get small numbers of their own, whatever the browser calls them', 
   g.fire('view:pointerdown', finger(16777219, 90));
   g.run(0.016);
   assert.deepEqual(ids(g), [2, 3, 1]);
+});
+
+test('a finger gone before it can be captured is one quick tap, not an error', async () => {
+  const g = await boot({ gone: true });
+  g.fire('view:pointerdown', finger(5, 50));
+  g.run(0.016);
+  assert.deepEqual(ids(g), [1]);
+  g.run(0.05);
+  assert.deepEqual(ids(g), []);
+});
+
+test('once the game has started, a stray error no longer says it could not start', async () => {
+  assert.equal((await boot()).onerror(), null);
+});
+
+test('a game without a sky map still asks for a texture level that exists', async () => {
+  const levels = (await boot()).calls.texture.filter(([name]) => name === 'TEXTURE_MAX_LEVEL');
+  assert.deepEqual(levels, [['TEXTURE_MAX_LEVEL', 0]]);
 });
 
 test('the game is told once that the player has been away', async () => {
